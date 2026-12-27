@@ -21,7 +21,7 @@ internal fun CockpitActivity.buildTopBar(): LinearLayout {
         setBackgroundColor(Color.TRANSPARENT)
         clipToPadding = false
         clipChildren = false
-        setPadding(dp(12), dp(8), dp(12), dp(6))
+        setPadding(0, dp(8), 0, dp(6))
     }
     val topRow = row().apply {
         gravity = Gravity.CENTER_VERTICAL
@@ -114,18 +114,23 @@ internal fun CockpitActivity.buildTopBar(): LinearLayout {
         addView(topRow, android.widget.FrameLayout.LayoutParams(-1, -2))
     }
     topBarGlassContainer = topGlass
-    topBar.addView(topGlass, LinearLayout.LayoutParams(-1, -2))
+    topBar.addView(
+        topGlass,
+        LinearLayout.LayoutParams(-1, -2).apply { leftMargin = dp(12); rightMargin = dp(12) },
+    )
     topBar.addView(
         buildUpdateBanner(),
-        LinearLayout.LayoutParams(-1, -2).apply { topMargin = dp(6) },
+        LinearLayout.LayoutParams(-1, -2).apply { topMargin = dp(6); leftMargin = dp(12); rightMargin = dp(12) },
     )
 
     runningStripRow = row().apply {
         gravity = Gravity.CENTER_VERTICAL
-        setPadding(dp(2), dp(4), dp(2), dp(2))
+        setPadding(dp(12), dp(4), dp(12), dp(2))
     }
     runningStripScroll = HorizontalScrollView(this).apply {
         isHorizontalScrollBarEnabled = false
+        clipToPadding = false
+        clipChildren = false
         visibility = View.GONE
         addView(runningStripRow, LinearLayout.LayoutParams(-2, -2))
     }
@@ -250,21 +255,26 @@ internal fun CockpitActivity.buildPairingView(): ScrollView {
 internal fun CockpitActivity.buildComposerDock(): LinearLayout {
     dockContainer = column().apply {
         setBackgroundColor(Color.TRANSPARENT)
-        setPadding(dp(12), dp(6), dp(12), dp(12))
+        clipToPadding = false
+        clipChildren = false
+        setPadding(0, dp(6), 0, dp(12))
     }
     dockContainer.addView(
         buildLiveVoiceHud(),
-        LinearLayout.LayoutParams(-1, -2).apply { bottomMargin = dp(8) },
+        LinearLayout.LayoutParams(-1, -2).apply { leftMargin = dp(12); rightMargin = dp(12); bottomMargin = dp(8) },
     )
     dockContainer.addView(
         buildDictationStrip(),
-        LinearLayout.LayoutParams(-1, -2).apply { bottomMargin = dp(8) },
+        LinearLayout.LayoutParams(-1, -2).apply { leftMargin = dp(12); rightMargin = dp(12); bottomMargin = dp(8) },
     )
     suggestionRow = row().apply {
         gravity = Gravity.CENTER_VERTICAL
+        setPadding(dp(12), 0, dp(12), 0)
     }
     suggestionScroll = android.widget.HorizontalScrollView(this).apply {
         isHorizontalScrollBarEnabled = false
+        clipToPadding = false
+        clipChildren = false
         visibility = View.GONE
         addView(suggestionRow, LinearLayout.LayoutParams(-2, -2))
     }
@@ -438,7 +448,10 @@ internal fun CockpitActivity.buildComposerDock(): LinearLayout {
         addView(composerCardView, android.widget.FrameLayout.LayoutParams(-1, -2))
     }
     composerGlassContainer = composerGlass
-    dockContainer.addView(composerGlass, LinearLayout.LayoutParams(-1, -2))
+    dockContainer.addView(
+        composerGlass,
+        LinearLayout.LayoutParams(-1, -2).apply { leftMargin = dp(12); rightMargin = dp(12) },
+    )
     composerExpanded = false
     return dockContainer
 }
