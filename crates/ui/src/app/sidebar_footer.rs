@@ -23,10 +23,6 @@ impl AgentCockpitApp {
             )
         );
         h_flex()
-            .absolute()
-            .left_0()
-            .right_0()
-            .bottom_0()
             .w_full()
             .flex_shrink_0()
             .px(ui_px(BODY_INSET))
@@ -110,6 +106,12 @@ impl AgentCockpitApp {
                                     .text_color(muted)
                                     .child(subtitle.clone()),
                             ),
+                    )
+                    .child(
+                        Icon::new(LucideIconName::Settings)
+                            .size(ui_px(14.))
+                            .flex_shrink_0()
+                            .text_color(gpui::Hsla { alpha: 0.60, ..muted }),
                     ),
             )
             .child(self.render_footer_quota_rings(cx))

@@ -620,14 +620,19 @@ impl AgentCockpitApp {
                         let soft_pill = |c: gpui::Hsla| gpui::Hsla { alpha: if is_dark { 0.14 } else { 0.12 }, ..c };
 
                         div()
-                            .id("threads-scroll-list")
+                            .relative()
                             .flex_1()
                             .min_h_0()
-                            .overflow_y_scroll()
-                            .px(ui_px(BODY_INSET))
-                            .pt_1()
-                            .pb(ui_px(72.))
+                            .w_full()
                             .child(
+                                div()
+                                    .id("threads-scroll-list")
+                                    .size_full()
+                                    .overflow_y_scroll()
+                                    .px(ui_px(BODY_INSET))
+                                    .pt_1()
+                                    .pb(ui_px(24.))
+                                    .child(
                                 v_flex()
                                     .gap(ui_px(12.))
                                     // Section 0: Attention Inbox (misma estética limpia sin caja pesada que Fijados/Proyectos/Recientes)
@@ -1427,23 +1432,24 @@ impl AgentCockpitApp {
                                             })
                                     }),
                             )
+                            )
+                            .child({
+                                let fade_base: gpui::Hsla = if is_overlay {
+                                    gpui::rgb_to_hsla(pal.popover)
+                                } else {
+                                    gpui::rgb_to_hsla(pal.card)
+                                };
+                                let fade_alpha = if native_glass {
+                                    0.55
+                                } else if simulated_glass {
+                                    0.92
+                                } else {
+                                    0.98
+                                };
+                                main_chat::chat_scrim(fade_base, fade_alpha, 32., false)
+                            })
                     }),
             )
-            .child({
-                let fade_base: gpui::Hsla = if is_overlay {
-                    gpui::rgb_to_hsla(pal.popover)
-                } else {
-                    gpui::rgb_to_hsla(pal.card)
-                };
-                let fade_alpha = if native_glass {
-                    0.55
-                } else if simulated_glass {
-                    0.88
-                } else {
-                    0.98
-                };
-                main_chat::chat_scrim(fade_base, fade_alpha, 76., false)
-            })
             .child(self.render_sidebar_footer(is_fullscreen, cx))
     }
 

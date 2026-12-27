@@ -229,10 +229,7 @@ pub(crate) fn sync_window_glass_fullscreen(window: &gpui::Window, is_fullscreen:
         if !has_native_glass_view() {
             return;
         }
-        update_macos_glass_corner_radius(
-            window,
-            if is_fullscreen { 0.0 } else { crate::theme::radius::WINDOW as f64 },
-        );
+        update_macos_glass_fullscreen(window, is_fullscreen);
     }
     #[cfg(target_os = "windows")]
     {
@@ -384,6 +381,8 @@ mod imp {
         last_bg_hex: u32,
         /// Cached last applied window outer corner radius.
         last_window_radius: Option<f64>,
+        /// Cached last applied fullscreen state (decoupled from corner radius).
+        last_is_fullscreen: Option<bool>,
         /// Cached last applied window active/focused state (inactive -> solid backdrop).
         last_is_active: bool,
         /// Cached last applied panel layout.
@@ -420,24 +419,106 @@ mod imp {
         };
         // Read the current state after the frame boundary so a cancelled or
         // reversed transition cannot leave the windowed toolbar hidden.
-        let visible = !window.is_fullscreen();
+        let is_fullscreen = window.is_fullscreen();
+        let visible = !is_fullscreen;
         // SAFETY: GPUI runs frame callbacks on the main thread. NSWindow owns
         // the toolbar and neither native pointer escapes this callback.
         unsafe {
             let get: unsafe extern "C" fn(*mut c_void, *mut c_void) -> *mut c_void =
                 std::mem::transmute(objc_msgSend as *const ());
             let toolbar = get(ns_window, sel_registerName(c"toolbar".as_ptr()));
-            if toolbar.is_null() {
-                return;
-            }
-            let is_visible: unsafe extern "C" fn(*mut c_void, *mut c_void) -> i8 =
-                std::mem::transmute(objc_msgSend as *const ());
-            let current = is_visible(toolbar, sel_registerName(c"isVisible".as_ptr())) != 0;
-            if current != visible {
-                let set_visible: unsafe extern "C" fn(*mut c_void, *mut c_void, i8) =
+            if !toolbar.is_null() {
+                let is_visible: unsafe extern "C" fn(*mut c_void, *mut c_void) -> i8 =
                     std::mem::transmute(objc_msgSend as *const ());
-                set_visible(toolbar, sel_registerName(c"setVisible:".as_ptr()), visible as i8);
+                let current = is_visible(toolbar, sel_registerName(c"isVisible".as_ptr())) != 0;
+                if current != visible {
+                    let set_visible: unsafe extern "C" fn(*mut c_void, *mut c_void, i8) =
+                        std::mem::transmute(objc_msgSend as *const ());
+                    set_visible(toolbar, sel_registerName(c"setVisible:".as_ptr()), visible as i8);
+                }
             }
+            let win_key = ns_window as usize;
+            let has_glass_stack = GLASS_VIEWS
+                .lock()
+                .unwrap_or_else(|e| e.into_inner())
+                .contains_key(&win_key);
+            let radius = sync_content_view_corner_radius(ns_window, is_fullscreen, has_glass_stack);
+            if has_glass_stack
+                && let Ok(mut map) = GLASS_VIEWS.lock()
+                && let Some(st) = map.get_mut(&win_key)
+            {
+                st.last_window_radius = Some(radius);
+                st.last_is_fullscreen = Some(is_fullscreen);
+            }
+        }
+    }
+
+    /// Queries AppKit's actual runtime window corner radius (`NSWindow._cornerRadius` /
+    /// `NSThemeFrame._cornerRadius`) so `contentView` never clips tighter than the real OS
+    /// window frame (avoiding black/white double outer borders on macOS 15 or SDK-15 builds).
+    unsafe fn resolve_macos_window_corner_radius(
+        ns_window: *mut c_void,
+        is_fullscreen: bool,
+    ) -> f64 {
+        if is_fullscreen || ns_window.is_null() {
+            return 0.0;
+        }
+        unsafe {
+            let send_0: unsafe extern "C" fn(*mut c_void, *mut c_void) -> *mut c_void =
+                std::mem::transmute(objc_msgSend as *const ());
+            let send_responds: unsafe extern "C" fn(*mut c_void, *mut c_void, *mut c_void) -> i8 =
+                std::mem::transmute(objc_msgSend as *const ());
+            let send_f64: unsafe extern "C" fn(*mut c_void, *mut c_void) -> f64 =
+                std::mem::transmute(objc_msgSend as *const ());
+
+            let responds_sel = sel_registerName(c"respondsToSelector:".as_ptr());
+            let corner_sel = sel_registerName(c"_cornerRadius".as_ptr());
+
+            if send_responds(ns_window, responds_sel, corner_sel) != 0 {
+                let r = send_f64(ns_window, corner_sel);
+                if r.is_finite() && r > 0.0 && r <= 40.0 {
+                    return r;
+                }
+            }
+            let content = send_0(ns_window, sel_registerName(c"contentView".as_ptr()));
+            if !content.is_null() {
+                let theme_frame = send_0(content, sel_registerName(c"superview".as_ptr()));
+                if !theme_frame.is_null()
+                    && send_responds(theme_frame, responds_sel, corner_sel) != 0
+                {
+                    let r = send_f64(theme_frame, corner_sel);
+                    if r.is_finite() && r > 0.0 && r <= 40.0 {
+                        return r;
+                    }
+                }
+            }
+            0.0
+        }
+    }
+
+    /// Aligns `contentView.layer` corner masking with AppKit's actual window frame radius while
+    /// native glass is active, or clears masking (`0.0`) when glass is off or fullscreen.
+    unsafe fn sync_content_view_corner_radius(
+        ns_window: *mut c_void,
+        is_fullscreen: bool,
+        has_glass_stack: bool,
+    ) -> f64 {
+        if ns_window.is_null() {
+            return 0.0;
+        }
+        unsafe {
+            let radius = if has_glass_stack {
+                resolve_macos_window_corner_radius(ns_window, is_fullscreen)
+            } else {
+                0.0
+            };
+            let get: unsafe extern "C" fn(*mut c_void, *mut c_void) -> *mut c_void =
+                std::mem::transmute(objc_msgSend as *const ());
+            let content = get(ns_window, sel_registerName(c"contentView".as_ptr()));
+            if !content.is_null() {
+                apply_layer_corner_radius(content, radius);
+            }
+            radius
         }
     }
 
@@ -456,17 +537,23 @@ mod imp {
             let send_responds: unsafe extern "C" fn(*mut c_void, *mut c_void, *mut c_void) -> i8 =
                 std::mem::transmute(objc_msgSend as *const ());
 
+            if radius <= 0.0 {
+                let layer = send_0(view, sel_registerName(c"layer".as_ptr()));
+                if layer.is_null() {
+                    return;
+                }
+                send_set_f64(layer, sel_registerName(c"setCornerRadius:".as_ptr()), 0.0);
+                send_set_bool(layer, sel_registerName(c"setMasksToBounds:".as_ptr()), 0);
+                return;
+            }
+
             send_set_bool(view, sel_registerName(c"setWantsLayer:".as_ptr()), 1);
             let layer = send_0(view, sel_registerName(c"layer".as_ptr()));
             if layer.is_null() {
                 return;
             }
             send_set_f64(layer, sel_registerName(c"setCornerRadius:".as_ptr()), radius);
-            send_set_bool(
-                layer,
-                sel_registerName(c"setMasksToBounds:".as_ptr()),
-                if radius > 0.0 { 1 } else { 0 },
-            );
+            send_set_bool(layer, sel_registerName(c"setMasksToBounds:".as_ptr()), 1);
             let set_curve = sel_registerName(c"setCornerCurve:".as_ptr());
             let responds_sel = sel_registerName(c"respondsToSelector:".as_ptr());
             if send_responds(layer, responds_sel, set_curve) != 0 {
@@ -1179,6 +1266,7 @@ mod imp {
                             last_opacity_pct: glass_opacity_pct,
                             last_bg_hex: bg_hex,
                             last_window_radius: None,
+                            last_is_fullscreen: None,
                             last_is_active: true,
                             last_layout: None,
                         },
@@ -1188,15 +1276,12 @@ mod imp {
             };
 
             let is_fullscreen = window.is_fullscreen();
-            let radius: f64 = if is_fullscreen { 0.0 } else { crate::theme::radius::WINDOW as f64 };
-            let content = send_0(ns_window, sel_registerName(c"contentView".as_ptr()));
-            if !content.is_null() {
-                apply_layer_corner_radius(content, radius);
-            }
+            let radius = sync_content_view_corner_radius(ns_window, is_fullscreen, true);
             if let Ok(mut map) = GLASS_VIEWS.lock()
                 && let Some(st) = map.get_mut(&win_key)
             {
                 st.last_window_radius = Some(radius);
+                st.last_is_fullscreen = Some(is_fullscreen);
             }
 
             let send_void: unsafe extern "C" fn(*mut c_void, *mut c_void) =
@@ -1255,7 +1340,7 @@ mod imp {
                 st.sidebar_glass as *mut c_void,
                 st.right_glass as *mut c_void,
                 st.last_bg_hex,
-                st.last_window_radius.is_some_and(|r| r <= 0.1),
+                st.last_is_fullscreen.unwrap_or(false),
                 st.last_is_active,
             )
         };
@@ -1336,28 +1421,29 @@ mod imp {
         }
     }
 
-    pub(super) fn update_macos_glass_corner_radius(window: &gpui::Window, radius: f64) {
+    pub(super) fn update_macos_glass_fullscreen(window: &gpui::Window, is_fullscreen: bool) {
         let Some((_, ns_window)) = resolve_ns_view_and_window(window) else {
             return;
         };
-        // One clip for the GPUI surface, native glass panels and the behind-window blur.
-        unsafe {
-            let get: unsafe extern "C" fn(*mut c_void, *mut c_void) -> *mut c_void =
-                std::mem::transmute(objc_msgSend as *const ());
-            let content = get(ns_window, sel_registerName(c"contentView".as_ptr()));
-            if !content.is_null() {
-                apply_layer_corner_radius(content, radius);
-            }
-        }
         let win_key = ns_window as usize;
+        let has_glass_stack = GLASS_VIEWS
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .contains_key(&win_key);
+        // Align `contentView` clipping with AppKit's actual window frame radius while native glass
+        // is active, or clear masking (`0.0`) when glass is off / fullscreen.
+        let radius =
+            unsafe { sync_content_view_corner_radius(ns_window, is_fullscreen, has_glass_stack) };
         let targets = {
             let mut map = GLASS_VIEWS.lock().unwrap_or_else(|e| e.into_inner());
             let Some(st) = map.get_mut(&win_key) else {
                 return;
             };
-            if st.last_window_radius == Some(radius) {
+            if st.last_is_fullscreen == Some(is_fullscreen) && st.last_window_radius == Some(radius)
+            {
                 return;
             }
+            st.last_is_fullscreen = Some(is_fullscreen);
             st.last_window_radius = Some(radius);
             (
                 st.bg_view as *mut c_void,
@@ -1391,7 +1477,6 @@ mod imp {
             ) = targets;
             let color_cls = objc_getClass(c"NSColor".as_ptr());
             if !color_cls.is_null() {
-                let is_fullscreen = radius <= 0.1;
                 apply_glass_appearance_params(
                     bg_view,
                     bg_blur,
@@ -1437,7 +1522,7 @@ mod imp {
                 st.right_glass as *mut c_void,
                 st.last_opacity_pct,
                 st.last_bg_hex,
-                st.last_window_radius.is_some_and(|r| r <= 0.1),
+                st.last_is_fullscreen.unwrap_or(false),
                 st.last_layout,
             )
         };
@@ -1497,6 +1582,11 @@ mod imp {
         let Some((_, ns_window)) = resolve_ns_view_and_window(window) else {
             return;
         };
+        // Always clear `contentView` corner clipping when leaving native glass so opaque
+        // windows never keep a stale rounded mask over `NSWindow`'s solid backing.
+        unsafe {
+            sync_content_view_corner_radius(ns_window, true, false);
+        }
         let existing = {
             let mut map = GLASS_VIEWS.lock().unwrap_or_else(|e| e.into_inner());
             map.remove(&(ns_window as usize))
@@ -1550,5 +1640,5 @@ mod imp {
 #[cfg(target_os = "macos")]
 use imp::{
     remove_macos_glass_view, sync_macos_window_appearance, update_macos_glass_active,
-    update_macos_glass_corner_radius, update_macos_glass_panels, upsert_macos_glass_view,
+    update_macos_glass_fullscreen, update_macos_glass_panels, upsert_macos_glass_view,
 };
