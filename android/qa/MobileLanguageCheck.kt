@@ -2,6 +2,10 @@ package com.cockpit.mobile
 
 // JVM smoke test. Run against the compiled mobile classes without an Android device.
 fun main() {
+    val requests = listOf(REQUEST_DICTATION, REQUEST_QR_SCAN, REQUEST_ATTACH_PICK, REQUEST_WALLPAPER_PICK)
+    check(requests.distinct().size == requests.size) { "Duplicate activity request codes: $requests" }
+    println("PASS wallpaper, QR, attachment and dictation results have distinct codes")
+
     val session = RefreshSession()
     check(session.current == null)
     session.start()

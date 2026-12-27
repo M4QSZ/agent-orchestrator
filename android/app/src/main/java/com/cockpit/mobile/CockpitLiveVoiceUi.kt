@@ -1,5 +1,7 @@
 package com.cockpit.mobile
 
+// cockpit-size: Voice controls and their audio callbacks share the same recording session and UI teardown sequence.
+
 import android.Manifest
 import android.content.Intent
 import android.content.pm.PackageManager
@@ -110,7 +112,7 @@ internal fun CockpitActivity.launchLegacyVoiceIntent() {
         putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL, RecognizerIntent.LANGUAGE_MODEL_FREE_FORM)
         putExtra(RecognizerIntent.EXTRA_PROMPT, uiText("Speak your instructions for Cockpit", "Habla tu instrucción para Cockpit"))
     }
-    runCatching { startActivityForResult(intent, 7041) }
+    runCatching { startActivityForResult(intent, REQUEST_DICTATION) }
         .onFailure {
             showNotice(uiText("Dictation is not available on this device", "Dictado de voz no disponible en este equipo"))
         }

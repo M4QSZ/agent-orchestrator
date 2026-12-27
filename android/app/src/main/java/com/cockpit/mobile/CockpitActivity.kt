@@ -1,5 +1,7 @@
 package com.cockpit.mobile
 
+// cockpit-size: Activity lifecycle callbacks share initialized views and session state across Android result delivery.
+
 import android.app.Activity
 import android.app.Notification
 import android.app.NotificationChannel
@@ -1264,7 +1266,7 @@ class CockpitActivity : Activity() {
     @Deprecated("Activity result")
     override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
         super.onActivityResult(requestCode, resultCode, data)
-        if (requestCode == 7041 && resultCode == RESULT_OK) {
+        if (requestCode == REQUEST_DICTATION && resultCode == RESULT_OK) {
             val spoken = data?.getStringArrayListExtra(RecognizerIntent.EXTRA_RESULTS)?.firstOrNull().orEmpty()
             if (spoken.isNotBlank()) {
                 val cur = input.text.toString()
@@ -2128,7 +2130,5 @@ class CockpitActivity : Activity() {
     companion object {
         internal const val EXTRA_OPEN_THREAD_ID = "cockpit_open_thread_id"
         private const val REQUEST_POST_NOTIFICATIONS = 402
-        private const val REQUEST_WALLPAPER_PICK = 7042
-        private const val REQUEST_ATTACH_PICK = 7043
     }
 }

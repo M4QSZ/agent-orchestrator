@@ -15,8 +15,6 @@ import java.net.URI
 import java.net.UnknownHostException
 import org.json.JSONObject
 
-internal const val REQUEST_QR_SCAN = 7042
-
 /**
  * Emparejamiento con equipos de escritorio mediante escaneo QR nativo (Camera2 + ZXing),
  * descubrimiento automático por Wi-Fi LAN (`LanDiscovery`) o código manual de 8 dígitos.
