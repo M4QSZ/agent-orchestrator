@@ -1,3 +1,4 @@
+// cockpit-size: Las secciones de conexión y rutas dependen de una misma instantánea del estado de la VPN.
 //! Modal dedicado de configuración de Proton VPN (encendido/apagado, perfiles y selección por CLI).
 
 use crate::readability::ui_px;
@@ -166,9 +167,9 @@ impl AgentCockpitApp {
                     .p_3()
                     .gap_2()
                     .rounded(crate::theme::radius::surface())
-                    .bg(card_bg)
-                    .border_1()
-                    .border_color(border)
+                    .when(pal.high_contrast, |group| {
+                        group.bg(card_bg).border_1().border_color(border)
+                    })
                     .child(
                         h_flex()
                             .w_full()
@@ -349,9 +350,9 @@ impl AgentCockpitApp {
                     .p_3()
                     .gap_2()
                     .rounded(crate::theme::radius::surface())
-                    .bg(cx.theme().secondary)
-                    .border_1()
-                    .border_color(border)
+                    .when(pal.high_contrast, |group| {
+                        group.bg(card_bg).border_1().border_color(border)
+                    })
                     .child(
                         h_flex()
                             .w_full()
@@ -506,9 +507,9 @@ impl AgentCockpitApp {
                     .justify_between()
                     .gap_2()
                     .rounded(crate::theme::radius::surface())
-                    .bg(card_bg)
-                    .border_1()
-                    .border_color(border)
+                    .when(pal.high_contrast, |group| {
+                        group.bg(card_bg).border_1().border_color(border)
+                    })
                     .child(
                         v_flex()
                             .flex_1()

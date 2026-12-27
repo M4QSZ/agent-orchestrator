@@ -1,4 +1,5 @@
 //! Inicialización de `AgentCockpitApp`, restauración de sesión y tareas de fondo.
+// cockpit-size: Input subscriptions must capture the window entities constructed before the root state is moved.
 
 use super::*;
 
@@ -431,6 +432,13 @@ impl AgentCockpitApp {
                 "Correo o cuenta para reconocerte en otros equipos…",
             ))
         });
+        for field in [&profile_name_input, &profile_email_input] {
+            cx.observe(field, |this, _, cx| {
+                if this.active_modal == Some(ActiveModal::Profile) {
+                    cx.notify();
+                }
+            }).detach();
+        }
         let license_state = orchestrator_runtime::license::load_license();
         let license_key_input = cx.new(|cx| {
             InputState::new(window, cx).placeholder(crate::i18n::t(
@@ -1296,6 +1304,8 @@ impl AgentCockpitApp {
             agy_last_auto_code: None,
             user_profile: orchestrator_runtime::user_profile::load_user_profile(),
             avatar_revision: 0,
+            profile_initial_values: Default::default(),
+            profile_login_expanded: false,
             profile_name_input,
             profile_email_input,
             profile_notice: None,

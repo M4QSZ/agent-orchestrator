@@ -1,3 +1,4 @@
+// cockpit-size: Los selectores de tema comparten la paleta resuelta y las previsualizaciones reactivas del mismo árbol GPUI.
 //! Modal selector de apariencia y paletas (23 presets en 5 grupos + acento monocromo + alto contraste).
 
 use crate::readability::ui_px;
@@ -396,9 +397,9 @@ impl AgentCockpitApp {
                                     .px_3()
                                     .py_1p5()
                                     .rounded_full()
-                                    .bg(pal.pill_bg)
-                                    .border_1()
-                                    .border_color(gpui::rgb_to_hsla(pal.hairline))
+                                    .when(hc_now, |row| {
+                                        row.border_1().border_color(gpui::rgb_to_hsla(pal.hairline))
+                                    })
                                     .items_center()
                                     .justify_between()
                                     .gap_1p5()
@@ -458,9 +459,10 @@ impl AgentCockpitApp {
                                     .px_3()
                                     .py_1p5()
                                     .rounded_full()
-                                    .bg(if is_en { pal.pill_active_bg } else { pal.pill_bg })
-                                    .border_1()
-                                    .border_color(if is_en { accent } else { gpui::rgb_to_hsla(pal.hairline) })
+                                    .when(is_en, |row| row.bg(pal.pill_active_bg))
+                                    .when(hc_now, |row| {
+                                        row.border_1().border_color(gpui::rgb_to_hsla(pal.hairline))
+                                    })
                                     .items_center()
                                     .justify_between()
                                     .gap_1p5()
@@ -512,9 +514,9 @@ impl AgentCockpitApp {
                                     .px_3()
                                     .py_1p5()
                                     .rounded_full()
-                                    .bg(pal.pill_bg)
-                                    .border_1()
-                                    .border_color(gpui::rgb_to_hsla(pal.hairline))
+                                    .when(hc_now, |row| {
+                                        row.border_1().border_color(gpui::rgb_to_hsla(pal.hairline))
+                                    })
                                     .items_center()
                                     .justify_between()
                                     .gap_1p5()
@@ -579,9 +581,10 @@ impl AgentCockpitApp {
                                     .px_3()
                                     .py_1p5()
                                     .rounded_full()
-                                    .bg(if glass_now { pal.pill_active_bg } else { pal.pill_bg })
-                                    .border_1()
-                                    .border_color(if glass_now { accent } else { gpui::rgb_to_hsla(pal.hairline) })
+                                    .when(glass_now, |row| row.bg(pal.pill_active_bg))
+                                    .when(hc_now, |row| {
+                                        row.border_1().border_color(gpui::rgb_to_hsla(pal.hairline))
+                                    })
                                     .items_center()
                                     .justify_between()
                                     .gap_1p5()
@@ -654,9 +657,10 @@ impl AgentCockpitApp {
                                     .px_3()
                                     .py_1p5()
                                     .rounded_full()
-                                    .bg(if mono_now { pal.pill_active_bg } else { pal.pill_bg })
-                                    .border_1()
-                                    .border_color(if mono_now { accent } else { gpui::rgb_to_hsla(pal.hairline) })
+                                    .when(mono_now, |row| row.bg(pal.pill_active_bg))
+                                    .when(hc_now, |row| {
+                                        row.border_1().border_color(gpui::rgb_to_hsla(pal.hairline))
+                                    })
                                     .items_center()
                                     .justify_between()
                                     .gap_1p5()
@@ -708,9 +712,10 @@ impl AgentCockpitApp {
                                     .px_3()
                                     .py_1p5()
                                     .rounded_full()
-                                    .bg(if hc_now { pal.pill_active_bg } else { pal.pill_bg })
-                                    .border_1()
-                                    .border_color(if hc_now { accent } else { gpui::rgb_to_hsla(pal.hairline) })
+                                    .when(hc_now, |row| row.bg(pal.pill_active_bg))
+                                    .when(hc_now, |row| {
+                                        row.border_1().border_color(gpui::rgb_to_hsla(pal.hairline))
+                                    })
                                     .items_center()
                                     .justify_between()
                                     .gap_1p5()

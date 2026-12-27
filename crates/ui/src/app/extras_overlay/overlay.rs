@@ -22,177 +22,7 @@ impl AgentCockpitApp {
         let scrim = if is_dark { rgba(0x00000084) } else { rgba(0x00000038) };
         let row_hover = pal.row_hover;
 
-        let (icon, title): (LucideIconName, String) = match modal {
-            ActiveModal::Bridges => (
-                LucideIconName::Plug,
-                bridges_header_title(lang).into(),
-            ),
-            ActiveModal::Skills => (
-                LucideIconName::Sparkles,
-                crate::i18n::tr(lang, "Skills", "Skills").into(),
-            ),
-            ActiveModal::Models => (
-                LucideIconName::SlidersHorizontal,
-                crate::i18n::tr(lang, "Custom Models", "Modelos personalizados").into(),
-            ),
-            ActiveModal::Changes => (
-                LucideIconName::FileText,
-                crate::i18n::tr(lang, "Code Changes (Diff)", "Cambios en el Código (Diff)").into(),
-            ),
-            ActiveModal::Accounts => (
-                LucideIconName::LogIn,
-                crate::i18n::tr(lang, "Accounts & Sign-In", "Cuentas e Inicio de Sesión").into(),
-            ),
-            ActiveModal::Quotas => (
-                LucideIconName::Zap,
-                crate::i18n::tr(lang, "Live Quotas", "Cuotas en vivo").into(),
-            ),
-            ActiveModal::Usage => (
-                LucideIconName::Flame,
-                crate::i18n::tr(lang, "Usage & Stats", "Uso y estadísticas").into(),
-            ),
-            ActiveModal::Colab => (
-                LucideIconName::Sparkles,
-                "Google Colab GPU".into(),
-            ),
-            ActiveModal::Benchmarks => (
-                LucideIconName::Sparkles,
-                crate::i18n::tr(lang, "Benchmarks & Comparison", "Benchmarks y Comparativa Real").into(),
-            ),
-            ActiveModal::Commands => (
-                LucideIconName::SquareTerminal,
-                crate::i18n::tr(lang, "Command Queue", "Cola de comandos").into(),
-            ),
-            ActiveModal::RemotePairing => (
-                LucideIconName::Monitor,
-                crate::i18n::tr(lang, "Devices & Phone QR", "Equipos y QR para teléfono").into(),
-            ),
-            ActiveModal::ImportHistory => (
-                LucideIconName::Clock,
-                crate::i18n::tr(lang, "Import Existing Chats", "Traer conversaciones existentes").into(),
-            ),
-            ActiveModal::BugReport => (
-                LucideIconName::Bug,
-                crate::i18n::tr(lang, "Bug Detector (0 tokens)", "Detector de bugs (sin tokens)").into(),
-            ),
-            ActiveModal::QuickSearch => (
-                LucideIconName::Search,
-                crate::i18n::tr(lang, "Global Chat Search", "Búsqueda global en chats").into(),
-            ),
-            ActiveModal::CommandPalette => (
-                LucideIconName::Search,
-                crate::i18n::tr(lang, "Command Palette", "Paleta de comandos").into(),
-            ),
-            ActiveModal::Onboarding => (
-                LucideIconName::Sparkles,
-                crate::i18n::tr(lang, "Getting Started", "Asistente inicial").into(),
-            ),
-            ActiveModal::Accessibility => (
-                LucideIconName::Eye,
-                crate::i18n::tr(lang, "Accessibility", "Accesibilidad").into(),
-            ),
-            ActiveModal::ComputerControl => (
-                LucideIconName::Monitor,
-                crate::i18n::tr(
-                    lang,
-                    "Dive In Mode · Cursor, Voice & Browser",
-                    "Modo Dive In · Cursor, Voz y Navegador",
-                )
-                .into(),
-            ),
-            ActiveModal::Vpn => (
-                if self.vpn_info.state.is_protected() {
-                    LucideIconName::ShieldCheck
-                } else {
-                    LucideIconName::ShieldOff
-                },
-                crate::i18n::tr(
-                    lang,
-                    "Proton VPN · Per-CLI Routing",
-                    "Proton VPN · Enrutado por CLI",
-                )
-                .into(),
-            ),
-            ActiveModal::Appearance => (
-                LucideIconName::Palette,
-                crate::i18n::tr(lang, "Personalization & Themes (23 presets)", "Personalización y temas (23 paletas)").into(),
-            ),
-            ActiveModal::Profile => (
-                LucideIconName::User,
-                crate::i18n::tr(lang, "Your Profile & Account", "Tu perfil y cuenta").into(),
-            ),
-            ActiveModal::GitPublish => (
-                LucideIconName::FileText,
-                crate::i18n::tr(lang, "Git Publish · Commit, Push & PR", "Git Publish · Commit, Push y PR").into(),
-            ),
-            ActiveModal::TriageInbox => (
-                LucideIconName::List,
-                crate::i18n::tr(lang, "Triage Inbox (Active Chats)", "Bandeja Triage (Chats activos)").into(),
-            ),
-            ActiveModal::Presets => (
-                LucideIconName::Sparkles,
-                crate::i18n::tr(lang, "1-Click Presets (Pro & Simple)", "Presets 1-clic (Pro y Modo Simple)").into(),
-            ),
-            ActiveModal::BlindCompare => (
-                LucideIconName::Zap,
-                crate::i18n::tr(lang, "Blind A/B Compare + Synthesis", "Comparativa A/B ciega + Síntesis").into(),
-            ),
-            ActiveModal::LiveVoice => (
-                LucideIconName::Mic,
-                crate::i18n::tr(lang, "Live Voice (Gemini Live · BYOK)", "Voz en Vivo (Gemini Live · BYOK)").into(),
-            ),
-            ActiveModal::Projects => (
-                LucideIconName::FolderOpen,
-                crate::i18n::tr(lang, "Projects & Rules", "Proyectos y reglas").into(),
-            ),
-            ActiveModal::Spaces => (
-                LucideIconName::SlidersHorizontal,
-                crate::i18n::tr(lang, "Modes & Spaces", "Modos y espacios").into(),
-            ),
-            ActiveModal::ProjectSettings => {
-                let dir = self.current_modal_project_dir();
-                let pname = dir
-                    .file_name()
-                    .map(|n| n.to_string_lossy().to_string())
-                    .filter(|s| !s.is_empty())
-                    .unwrap_or_else(|| dir.display().to_string());
-                (
-                    LucideIconName::SlidersHorizontal,
-                    format!(
-                        "{pname} · {}",
-                        crate::i18n::tr(lang, "Project Settings", "Ajustes del proyecto")
-                    ),
-                )
-            }
-            ActiveModal::AssistantBot => (
-                LucideIconName::Sparkles,
-                crate::i18n::tr(lang, "Personal assistant", "Asistente personal").into(),
-            ),
-            ActiveModal::WhatsNew => (
-                LucideIconName::Sparkles,
-                crate::i18n::tr(lang, "Updates & what's new", "Actualizaciones y novedades").into(),
-            ),
-            ActiveModal::ChatRules => (
-                LucideIconName::Pin,
-                crate::i18n::tr(lang, "Chat rules", "Reglas del chat").into(),
-            ),
-            ActiveModal::Drafts => (
-                LucideIconName::Pencil,
-                format!("{} ({})", crate::i18n::tr(lang, "Drafts", "Borradores"), self.draft_count()),
-            ),
-            ActiveModal::StarredOutputs => (
-                LucideIconName::Sparkles,
-                crate::i18n::tr(lang, "Starred outputs", "Outputs favoritos").into(),
-            ),
-            ActiveModal::TodoList => (
-                LucideIconName::Check,
-                crate::i18n::tr(lang, "To-Do List", "Lista de Tareas").into(),
-            ),
-            ActiveModal::Trash => (
-                LucideIconName::Close,
-                crate::i18n::tr(lang, "Trash", "Papelera").into(),
-            ),
-        };
+        let (icon, title) = self.modal_heading(modal);
 
         let modal_seq = self.modal_anim_seq;
         let show_hub_sidebar = should_show_hub_sidebar(modal, self.modal_standalone);
@@ -216,9 +46,21 @@ impl AgentCockpitApp {
         } else {
             (MODAL_MAX_W, MODAL_MAX_H)
         };
+        let narrow_vp = self.last_viewport_w > 0.0 && self.last_viewport_w < 460.0;
+        let page_width = (self.last_viewport_w - 32.).min(modal_max_w) - rail;
+        let inset = if narrow_vp {
+            12.
+        } else if modal == ActiveModal::Profile && page_width >= 720. {
+            60.
+        } else if show_hub_sidebar {
+            ((page_width - 520.) * 0.18).clamp(20., 52.)
+        } else {
+            20.
+        };
+        let content_width = (page_width - 2. * inset - 2.).max(200.);
+        let roomy = show_hub_sidebar && page_width >= 600.;
         let reserve_top_win_bar =
             !is_fullscreen && !cfg!(target_os = "macos") && !prefers_left_window_controls();
-        let narrow_vp = self.last_viewport_w > 0.0 && self.last_viewport_w < 460.0;
         let pad_x = if narrow_vp { ui_px(8.) } else { ui_px(16.) };
         let pad_y = if reserve_top_win_bar {
             px(46.).max(ui_px(46.))
@@ -293,8 +135,12 @@ impl AgentCockpitApp {
                     .when(!cfg!(target_os = "windows"), |d| d.rounded_smoothing_ios())
                     .when(modal_glass, |d| d.backdrop_blur(px(18.)))
                     .bg(modal_bg)
-                    .border_1()
-                    .border_color(pal.border)
+                    .when(show_hub_sidebar && !modal_glass && !theme_pal.high_contrast, |card| {
+                        card.bg(cx.theme().background)
+                    })
+                    .when(!show_hub_sidebar || theme_pal.high_contrast, |card| {
+                        card.border_1().border_color(pal.border)
+                    })
                     .shadow(floating_card_shadow(is_dark, true))
                     .overflow_hidden()
                     .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
@@ -313,9 +159,9 @@ impl AgentCockpitApp {
                                     .w_full()
                                     .flex_shrink_0()
                                     .occlude()
-                                    .pt(if narrow_vp { ui_px(10.) } else { ui_px(12.) })
-                                    .pb(ui_px(6.))
-                                    .pl(if narrow_vp { ui_px(12.) } else { ui_px(16.) })
+                                    .pt(if roomy { ui_px(32.) } else { ui_px(12.) })
+                                    .pb(if roomy { ui_px(12.) } else { ui_px(6.) })
+                                    .pl(ui_px(if show_hub_sidebar { inset } else { inset.min(16.) }))
                                     .pr(if narrow_vp { ui_px(10.) } else { ui_px(12.) })
                                     .items_center()
                                     .justify_between()
@@ -326,10 +172,8 @@ impl AgentCockpitApp {
                                             .min_w_0()
                                             .items_center()
                                             .gap_2p5()
-                                            .when(show_hub_sidebar, |row| {
-                                                let label = if rail > 0. {
-                                                    crate::i18n::tr(lang, "Hide settings menu", "Ocultar menú de ajustes")
-                                                } else if menu_visible {
+                                            .when(show_hub_sidebar && rail == 0., |row| {
+                                                let label = if menu_visible {
                                                     crate::i18n::tr(lang, "Back", "Volver")
                                                 } else {
                                                     crate::i18n::tr(lang, "Settings menu", "Menú de ajustes")
@@ -340,7 +184,7 @@ impl AgentCockpitApp {
                                                             .small()
                                                             .rounded_full()
                                                             .ghost()
-                                                            .icon(if menu_visible || rail > 0. {
+                                                            .icon(if menu_visible {
                                                                 LucideIconName::ChevronLeft
                                                             } else {
                                                                 LucideIconName::List
@@ -431,6 +275,9 @@ impl AgentCockpitApp {
                                                     .min_w_0()
                                                     .truncate()
                                                     .text_sm()
+                                                    .when(show_hub_sidebar, |label| {
+                                                        label.text_size(ui_px(if roomy { 23. } else { 17. }))
+                                                    })
                                                     .font_weight(gpui::FontWeight::SEMIBOLD)
                                                     .text_color(fg)
                                                     .child(title),
@@ -442,7 +289,7 @@ impl AgentCockpitApp {
                                             .map(|b| cockpit_button::keyboard_button(b, crate::i18n::tr(lang, "Close", "Cerrar")))
                                             .size(ui_px(32.))
                                             .flex_shrink_0()
-                                            .bg(pal.pill_bg)
+                                            .when(!show_hub_sidebar, |close| close.bg(pal.pill_bg))
                                             .rounded_full()
                                             .flex()
                                             .items_center()
@@ -485,7 +332,7 @@ impl AgentCockpitApp {
                                             .min_w_0()
                                             .min_h_0()
                                             .overflow_hidden()
-                                            .child(self.render_profile_modal(cx))
+                                            .child(self.render_profile_modal(inset, cx))
                                             .into_any_element()
                                     } else {
                                         div()
@@ -503,12 +350,12 @@ impl AgentCockpitApp {
                                             .min_h_0()
                                             .overflow_y_scroll()
                                             .overflow_x_hidden()
-                                            .px(if narrow_vp { ui_px(12.) } else { ui_px(20.) })
+                                            .px(ui_px(inset))
                                             .pt(if narrow_vp { ui_px(10.) } else { ui_px(14.) })
                                             .pb(ui_px(28.))
                                             .child(match modal {
                                                 ActiveModal::Bridges => self.render_bridges_modal(cx).into_any_element(),
-                                                ActiveModal::Skills => self.render_skills_modal((self.last_viewport_w - 32.).min(modal_max_w) - rail - 42., cx).into_any_element(),
+                                                ActiveModal::Skills => self.render_skills_modal(content_width, cx).into_any_element(),
                                                 ActiveModal::Models => self.render_models_modal(cx).into_any_element(),
                                                 ActiveModal::Changes => self.render_changes_modal(cx).into_any_element(),
                                                 ActiveModal::Accounts => self.render_accounts_modal(cx).into_any_element(),
@@ -547,7 +394,7 @@ impl AgentCockpitApp {
                                                     self.render_vpn_modal(cx).into_any_element()
                                                 }
                                                 ActiveModal::Appearance => {
-                                                    let width = ((self.last_viewport_w - 32.).min(modal_max_w) - rail - 42.).max(200.0);
+                                                    let width = content_width;
                                                     self.render_appearance_modal(width, cx).into_any_element()
                                                 }
                                                 ActiveModal::Profile | ActiveModal::AssistantBot => unreachable!(),

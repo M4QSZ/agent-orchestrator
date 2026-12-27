@@ -3,12 +3,13 @@
 use crate::readability::ui_px;
 use super::*;
 
+mod heading;
 mod overlay;
 mod starred;
 
-// Reserve enough space for a settings page alongside the 268px rail.
+// Reserve enough space for a settings page alongside the 258px rail.
 pub(super) const HUB_INLINE_WIDTH: f32 = 720.;
-const HUB_RAIL_WIDTH: f32 = 268.;
+const HUB_RAIL_WIDTH: f32 = 258.;
 
 pub(super) fn inline_rail_width(enabled: bool, viewport: f32, collapsed: bool) -> f32 {
     if enabled && viewport >= HUB_INLINE_WIDTH && !collapsed {
@@ -85,20 +86,45 @@ impl AgentCockpitApp {
                     .h_full()
                     .shadow(floating_card_shadow(is_dark, true))
             })
-            .when(!is_narrow_drawer, |col| col.w(ui_px(HUB_RAIL_WIDTH - 8.)))
+            .when(!is_narrow_drawer, |col| col.w(ui_px(HUB_RAIL_WIDTH)))
             .flex_shrink_0()
-            .my_2()
-            .ml_2()
             .min_h_0()
-            .rounded(crate::theme::controls::concentric_radius(
-                crate::theme::radius::PANEL,
-                8.0,
-            ))
-            .when(!cfg!(target_os = "windows"), |d| d.rounded_smoothing_ios())
             .overflow_hidden()
+            // GPUI clips children to a rectangle. Paint both outside corners on the rail itself.
+            .rounded_tl(crate::theme::radius::panel())
+            .rounded_bl(crate::theme::radius::panel())
+            .when(is_narrow_drawer, |rail| rail.rounded(crate::theme::radius::panel()))
             .bg(theme.glass_sidebar_bg())
-            .border_1()
-            .border_color(theme.glass_panel_border())
+            .when(theme.high_contrast, |col| {
+                col.border_r_1().border_color(theme.glass_panel_border())
+            })
+            .when(!is_narrow_drawer, |col| {
+                col.child(
+                    h_flex()
+                        .flex_shrink_0()
+                        .items_center()
+                        .justify_between()
+                        .pl(ui_px(24.))
+                        .pr(ui_px(14.))
+                        .pt(ui_px(24.))
+                        .pb(ui_px(14.))
+                        .text_size(ui_px(18.))
+                        .font_weight(gpui::FontWeight::SEMIBOLD)
+                        .text_color(fg)
+                        .child(crate::i18n::tr(lang, "Settings", "Configuración"))
+                        .child(
+                            Button::new("collapse-settings-rail")
+                                .small()
+                                .ghost()
+                                .icon(LucideIconName::ChevronLeft)
+                                .tooltip(crate::i18n::tr(lang, "Hide settings menu", "Ocultar menú de ajustes"))
+                                .on_click(cx.listener(|this, _, _, cx| {
+                                    this.modal_rail_collapsed = true;
+                                    cx.notify();
+                                })),
+                        ),
+                )
+            })
             .when(is_narrow_drawer, |col| {
                 col.child(
                     h_flex()
@@ -153,9 +179,9 @@ impl AgentCockpitApp {
                             .px(ui_px(10.))
                             .py(ui_px(4.))
                             .rounded_full()
-                            .bg(pal.pill_bg)
-                            .border_1()
-                            .border_color(pal.hairline)
+                            .when(theme.high_contrast, |button| {
+                                button.border_1().border_color(pal.hairline)
+                            })
                             .items_center()
                             .gap_1()
                             .cursor_pointer()

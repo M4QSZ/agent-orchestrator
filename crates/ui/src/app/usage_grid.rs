@@ -1,3 +1,4 @@
+// cockpit-size: Las filas y cabeceras dependen de las mismas métricas de columnas y del orden de proveedores.
 //! Grilla determinista de cuotas por motor, barras de progreso y métricas de disco/sesión.
 
 use crate::readability::ui_px;
@@ -498,9 +499,7 @@ impl AgentCockpitApp {
                     .gap_2()
                     .rounded(crate::theme::radius::surface())
                     .when(!cfg!(target_os = "windows"), |d| d.rounded_smoothing_ios())
-                    .bg(surface)
-                    .border_1()
-                    .border_color(pal.hairline)
+                    .map(|group| settings_section(group, surface, pal.hairline))
                     .child(
                         h_flex()
                             .w_full()
@@ -688,9 +687,7 @@ pub(in crate::app) fn render_usage_2x2_grid(
             .gap_2()
             .rounded(crate::theme::radius::surface())
             .when(!cfg!(target_os = "windows"), |d| d.rounded_smoothing_ios())
-            .bg(surface)
-            .border_1()
-            .border_color(pal.hairline)
+            .map(|group| settings_section(group, surface, pal.hairline))
             .child(
                 h_flex()
                     .w_full()

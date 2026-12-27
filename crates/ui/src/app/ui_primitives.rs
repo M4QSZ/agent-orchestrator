@@ -83,6 +83,19 @@ pub(in crate::app) fn modal_section_label(title: impl Into<gpui::SharedString>, 
         .child(title.into())
 }
 
+/// Settings use spacing between groups. Retain the full outline in contrast mode.
+pub(in crate::app) fn settings_section<T: gpui::Styled>(
+    group: T,
+    surface: gpui::Rgba,
+    edge: gpui::Rgba,
+) -> T {
+    if crate::theme::current_palette().high_contrast {
+        group.bg(surface).border_1().border_color(edge)
+    } else {
+        group
+    }
+}
+
 /// Subtle inset section surface for cards inside floating modals (adapts to theme + HC).
 pub(in crate::app) fn modal_surface_bg(is_dark: bool) -> gpui::Rgba {
     let pal = crate::theme::current_palette();

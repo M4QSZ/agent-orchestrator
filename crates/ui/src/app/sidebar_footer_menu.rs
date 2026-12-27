@@ -1,5 +1,6 @@
 //! Menú principal compacto del pie de barra lateral con grupos plegables y ajustes de sesión.
 
+// cockpit-size: Las rutas comparten cierres GPUI que capturan el contexto, el foco y el cierre de ambos menús.
 use crate::readability::ui_px;
 use super::*;
 use crate::theme::controls::{MENU_ROW, MENU_ICON, MENU_GAP};
@@ -23,6 +24,41 @@ const WORKSPACE_INBOX_ITEMS: [(&str, ActiveModal, LucideIconName, &str, &str); 2
 ];
 
 impl AgentCockpitApp {
+    fn external_profile_card(&self, cx: &mut Context<Self>) -> impl IntoElement {
+        let view = cx.entity().clone();
+        let (name, subtitle, initial, avatar_path) = self.resolved_user_identity();
+        let dark = cx.theme().is_dark();
+        let hover = floating_palette(dark).row_hover;
+        let label = crate::i18n::tr(self.ui_language, "Profile and account", "Perfil y cuenta");
+        div()
+            .id(("opt-profile-card", 0usize))
+            .map(|b| cockpit_button::keyboard_button(b, label))
+            .aria_toggled(false.into())
+            .w_full()
+            .flex_shrink_0()
+            .rounded_full()
+            .cursor_pointer()
+            .hover(move |s| s.bg(hover))
+            .on_click(move |_, window, cx| {
+                view.update(cx, |this, cx| {
+                    this.sidebar_menu_open = false;
+                    this.open_profile_modal(window, cx);
+                });
+            })
+            .child(sidebar_footer::render_footer_menu_chrome_top(
+                "sb-menu-avatar",
+                self.avatar_revision as usize,
+                avatar_path,
+                initial,
+                name,
+                subtitle,
+                false,
+                dark,
+                cx.theme().foreground,
+                cx.theme().muted_foreground,
+            ))
+    }
+
     /// Unified account & settings menu rendered inside every floating submenu/modal window's
     /// persistent left navigation rail (`active_modal == Some(current)`), so every option is 1 click away.
     pub(in crate::app) fn render_account_menu_contents(
@@ -39,9 +75,6 @@ impl AgentCockpitApp {
         } else {
             self.sidebar_menu_scroll.clone()
         };
-        let (profile_name, profile_subtitle, profile_initial, profile_avatar_path) =
-            self.resolved_user_identity();
-        let avatar_rev = self.avatar_revision as usize;
         let has_update_now = self.available_update.is_some();
         let collapsed_groups = self.sidebar_menu_collapsed_groups.clone();
 
@@ -111,11 +144,17 @@ impl AgentCockpitApp {
         let active_space_label = spaces::space_display_name(self.spaces.current(), ui_language);
         let hc_now = crate::theme::current_palette().high_contrast;
         let section_hdr = |group_key: &'static str, label: &'static str, first: bool| {
+            let label = if in_modal {
+                gpui::SharedString::from(label)
+            } else {
+                gpui::SharedString::from(label.to_uppercase())
+            };
             let expanded = !collapsed_groups.contains(group_key);
             let v_toggle = view.clone();
             v_flex()
                 .w_full()
-                .when(!first, |col| {
+                .when(in_modal && !first, |col| col.mt(ui_px(10.)))
+                .when(!in_modal && !first, |col| {
                     col.mt(ui_px(6.))
                         .pt(ui_px(6.))
                         .border_t_1()
@@ -124,7 +163,7 @@ impl AgentCockpitApp {
                 .child(
                     h_flex()
                         .id((group_key, id_scope))
-                        .map(|b| cockpit_button::keyboard_button(b, label))
+                        .map(|b| cockpit_button::keyboard_button(b, label.clone()))
                         .aria_expanded(expanded)
                         .w_full()
                         .min_h(ui_px(28.))
@@ -170,7 +209,10 @@ impl AgentCockpitApp {
                          badge: String,
                          dismiss_after: bool,
                          on_pick: std::rc::Rc<dyn Fn(&mut Window, &mut gpui::App)>| {
-            let is_active_row = in_modal && target_modal.is_some() && active_modal == target_modal;
+            let section_matches = target_modal != Some(ActiveModal::Profile)
+                || (id == "opt-privacy") == (self.profile_section == ProfileSection::PrivacyApp);
+            let is_active_row = in_modal && target_modal.is_some()
+                && active_modal == target_modal && section_matches;
             let is_active_badge = badge == "ON"
                 || badge.ends_with(" ON")
                 || badge == "Activa"
@@ -186,11 +228,11 @@ impl AgentCockpitApp {
                 .w_full()
                 .px_2p5()
                 .min_h(ui_px(MENU_ROW)).flex().items_center().flex_shrink_0()
-                .rounded_full()
+                .when(in_modal, |d| d.rounded(ui_px(12.)))
+                .when(!in_modal, |d| d.rounded_full())
                 .when(is_active_row, |d| {
                     d.bg(pal.row_active)
-                        .border_1()
-                        .border_color(pal.row_active_border)
+                        .when(hc_now, |d| d.border_1().border_color(pal.row_active_border))
                 })
                 .when(!is_active_row, |d| {
                     d.border_1()
@@ -240,7 +282,13 @@ impl AgentCockpitApp {
                                         _ => Icon::new(icon),
                                     }
                                         .size(ui_px(MENU_ICON)).flex_shrink_0()
-                                        .text_color(if is_active_row { pfg } else { pm }),
+                                        .text_color(if !is_active_row {
+                                            pm
+                                        } else if hc_now {
+                                            pfg
+                                        } else {
+                                            primary
+                                        }),
                                 )
                                 .child(
                                     div()
@@ -262,7 +310,7 @@ impl AgentCockpitApp {
                                         .child(label),
                                 ),
                         )
-                        .when(!badge.is_empty(), |r| {
+                        .when(!in_modal && !badge.is_empty(), |r| {
                             r.child(menu_pill_badge(badge, is_active_badge, true, dark_now, pfg, pm))
                         }),
                 )
@@ -285,7 +333,7 @@ impl AgentCockpitApp {
                 .min_h(ui_px(MENU_ROW)).flex().items_center().flex_shrink_0()
                 .rounded_full()
                 .border_1().border_color(rgba(0x00000000))
-                .when(is_open, |d| d.bg(pal.row_active).border_color(pal.row_active_border))
+                .when(!in_modal && is_open, |d| d.bg(pal.row_active).border_color(pal.row_active_border))
                 .cursor_pointer()
                 .hover(move |s| s.bg(row_hover))
                 .on_click(move |_, _, cx| {
@@ -311,7 +359,7 @@ impl AgentCockpitApp {
                                 .child(
                                     Icon::new(icon)
                                         .size(ui_px(MENU_ICON)).flex_shrink_0()
-                                        .text_color(if is_open { primary } else { pm }),
+                                        .text_color(if !in_modal && is_open { primary } else { pm }),
                                 )
                                 .child(
                                     div()
@@ -338,7 +386,7 @@ impl AgentCockpitApp {
                                 .flex_shrink_0()
                                 .items_center()
                                 .gap_1p5()
-                                .when(!badge.is_empty(), |r| {
+                                .when(!in_modal && !badge.is_empty(), |r| {
                                     r.child(menu_pill_badge(
                                         badge,
                                         active_badge,
@@ -398,7 +446,6 @@ impl AgentCockpitApp {
         let v_help = view.clone();
 
         let gm_peer_name = peer_name_now.clone();
-        let profile_active = active_modal == Some(ActiveModal::Profile);
         v_flex()
             .flex_1()
             .min_w_0()
@@ -408,42 +455,7 @@ impl AgentCockpitApp {
             .pt(if in_modal { ui_px(10.) } else { ui_px(2.) })
             .pb_2p5()
             .gap(ui_px(6.))
-            .child(
-                // 1. Tarjeta de perfil (única: el pie inferior desaparece mientras el menú está abierto)
-                div()
-                    .id(("opt-profile-card", id_scope))
-                    .map(|b| cockpit_button::keyboard_button(b, crate::i18n::tr(ui_language, "Profile and account", "Perfil y cuenta")))
-                    .aria_toggled(profile_active.into())
-                    .w_full()
-                    .flex_shrink_0()
-                    .rounded_full()
-                    .cursor_pointer()
-                    .hover(move |s| s.bg(row_hover))
-                    .on_click(move |_, window, cx| {
-                        v_profile.update(cx, |this, cx| {
-                            if !in_modal {
-                                this.sidebar_menu_open = false;
-                            }
-                            this.open_profile_modal(window, cx);
-                        });
-                    })
-                    .child(sidebar_footer::render_footer_menu_chrome_top(
-                        if in_modal {
-                            "modal-menu-avatar"
-                        } else {
-                            "sb-menu-avatar"
-                        },
-                        avatar_rev,
-                        profile_avatar_path.clone(),
-                        profile_initial.clone(),
-                        profile_name.clone(),
-                        profile_subtitle.clone(),
-                        profile_active,
-                        dark_now,
-                        pfg,
-                        pm,
-                    )),
-            )
+            .when(!in_modal, |menu| menu.child(self.external_profile_card(cx)))
             .child(
                 // 2. Cuerpo principal compacto con scroll automático ocupando toda la altura disponible de la barra lateral
                 div()
@@ -465,10 +477,38 @@ impl AgentCockpitApp {
                                     // ── ACCOUNT ────────────────────────────────────────────────
                                     .child(section_hdr(
                                         PRIMARY_SECTIONS[0],
-                                        crate::i18n::tr(ui_language, "ACCOUNT", "CUENTA"),
+                                        crate::i18n::tr(ui_language, "Account", "Cuenta"),
                                         true,
                                     ))
                                     .when(!collapsed_groups.contains(PRIMARY_SECTIONS[0]), |col| {
+                                        let col = col.when(in_modal, |col| {
+                                            let entries = [
+                                                ("opt-profile", ProfileSection::Identity, LucideIconName::User,
+                                                 crate::i18n::tr(ui_language, "Profile and cloud", "Perfil y nube")),
+                                                ("opt-privacy", ProfileSection::PrivacyApp, LucideIconName::ShieldCheck,
+                                                 crate::i18n::tr(ui_language, "Preferences & privacy", "Preferencias y privacidad")),
+                                            ];
+                                            entries.into_iter().fold(col, |col, (id, section, icon, label)| {
+                                                let view = v_profile.clone();
+                                                col.child(menu_item(
+                                                    id,
+                                                    Some(ActiveModal::Profile),
+                                                    icon,
+                                                    label.into(),
+                                                    String::new(),
+                                                    true,
+                                                    std::rc::Rc::new(move |window, cx| {
+                                                        view.update(cx, |this, cx| {
+                                                            if this.active_modal != Some(ActiveModal::Profile) {
+                                                                this.open_profile_modal(window, cx);
+                                                            }
+                                                            this.profile_section = section;
+                                                            cx.notify();
+                                                        });
+                                                    }),
+                                                ))
+                                            })
+                                        });
                                         ACCOUNT_RAIL_MODALS.into_iter().fold(col, |col, modal| match modal {
                                             ActiveModal::Accounts => {
                                                 let v_acc = v_accounts.clone();
@@ -559,7 +599,7 @@ impl AgentCockpitApp {
                                     // ── AI & TOOLS ─────────────────────────────────────────────
                                     .child(section_hdr(
                                         PRIMARY_SECTIONS[1],
-                                        crate::i18n::tr(ui_language, "AI & TOOLS", "IA Y HERRAMIENTAS"),
+                                        crate::i18n::tr(ui_language, "AI & tools", "IA y herramientas"),
                                         false,
                                     ))
                                     .when(!collapsed_groups.contains(PRIMARY_SECTIONS[1]), |col| {
@@ -686,7 +726,7 @@ impl AgentCockpitApp {
                                     // ── WORKSPACE ──────────────────────────────────────────────
                                     .child(section_hdr(
                                         PRIMARY_SECTIONS[2],
-                                        crate::i18n::tr(ui_language, "WORKSPACE", "ESPACIO DE TRABAJO"),
+                                        crate::i18n::tr(ui_language, "Workspace", "Espacio de trabajo"),
                                         false,
                                     ))
                                     .when(!collapsed_groups.contains(PRIMARY_SECTIONS[2]), |col| {
@@ -760,8 +800,8 @@ impl AgentCockpitApp {
                                         PRIMARY_SECTIONS[3],
                                         crate::i18n::tr(
                                             ui_language,
-                                            "TESTING & DIAGNOSTICS",
-                                            "PRUEBAS Y DIAGNÓSTICO",
+                                            "Testing & diagnostics",
+                                            "Pruebas y diagnóstico",
                                         ),
                                         false,
                                     ))
@@ -853,8 +893,8 @@ impl AgentCockpitApp {
                                         PRIMARY_SECTIONS[4],
                                         crate::i18n::tr(
                                             ui_language,
-                                            "SYSTEM & PREFERENCES",
-                                            "SISTEMA Y PREFERENCIAS",
+                                            "System & preferences",
+                                            "Sistema y preferencias",
                                         ),
                                         false,
                                     ))

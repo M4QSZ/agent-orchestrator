@@ -1,3 +1,4 @@
+// cockpit-size: La cuadrícula comparte filtros, estado de conexión y callbacks GPUI con la barra de búsqueda.
 //! Modal visual en cuadrícula de 3 columnas con íconos oficiales HiDPI, barra superior sobria,
 //! búsqueda instantánea y filtros segmentados por categoría para administrar puentes MCP.
 
@@ -511,9 +512,7 @@ impl AgentCockpitApp {
                         .p_3()
                         .gap_2()
                         .rounded(crate::theme::radius::surface()).when(!cfg!(target_os = "windows"), |d| d.rounded_smoothing_ios())
-                        .border_1()
-                        .border_color(pal.border)
-                        .bg(surface)
+                        .map(|group| settings_section(group, surface, pal.border))
                         .child(modal_section_label(
                             crate::i18n::t(
                                 "ADD CUSTOM MCP CONNECTION (STDIO OR HTTP)",
@@ -562,9 +561,7 @@ impl AgentCockpitApp {
                             .p_2p5()
                             .gap_1p5()
                             .rounded(crate::theme::radius::control())
-                            .border_1()
-                            .border_color(pal.border)
-                            .bg(surface)
+                            .map(|group| settings_section(group, surface, pal.border))
                             .child(
                                 div()
                                     .text_size(ui_px(11.))
@@ -731,9 +728,7 @@ impl AgentCockpitApp {
                         .p_6()
                         .rounded(crate::theme::radius::surface())
                         .when(!cfg!(target_os = "windows"), |d| d.rounded_smoothing_ios())
-                        .border_1()
-                        .border_color(pal.hairline)
-                        .bg(surface)
+                        .map(|group| settings_section(group, surface, pal.hairline))
                         .items_center()
                         .justify_between()
                         .gap_3()
@@ -777,9 +772,7 @@ impl AgentCockpitApp {
                 div()
                     .p_6()
                     .rounded(crate::theme::radius::surface()).when(!cfg!(target_os = "windows"), |d| d.rounded_smoothing_ios())
-                    .border_1()
-                    .border_color(pal.hairline)
-                    .bg(surface)
+                    .map(|group| settings_section(group, surface, pal.hairline))
                     .text_xs()
                     .text_color(muted)
                     .child(crate::i18n::tr(
@@ -817,9 +810,7 @@ impl AgentCockpitApp {
                             .p_3()
                             .gap_2()
                             .rounded(crate::theme::radius::surface()).when(!cfg!(target_os = "windows"), |d| d.rounded_smoothing_ios())
-                            .border_1()
-                            .border_color(card_border)
-                            .bg(surface)
+                            .map(|entry| settings_section(entry, surface, card_border))
                             .justify_between()
                             .child(
                                 v_flex()

@@ -54,9 +54,7 @@ impl AgentCockpitApp {
                     .flex_wrap()
                     .items_center()
                     .rounded(crate::theme::radius::control())
-                    .bg(pal.pill_bg)
-                    .border_1()
-                    .border_color(pal.hairline)
+                    .map(|tabs| settings_section(tabs, pal.pill_bg, pal.hairline))
                     .child(
                         tab_pill(
                             "eq-tab-local".into(),
@@ -107,23 +105,25 @@ impl AgentCockpitApp {
         v_flex()
             .gap_3()
             .child(self.render_cloud_session_card(true, cx))
+            .child(div().h(ui_px(1.)).my_2().bg(pal.hairline))
             .child(
                 div()
-                    .text_sm()
+                    .text_base()
                     .font_weight(gpui::FontWeight::SEMIBOLD)
-                    .child(crate::i18n::t("Control another computer with Cockpit (local Wi-Fi or 4G relay without extra apps)", "Controlar otro equipo con Cockpit (Wi-Fi local o 4G Relay sin apps externas)")),
+                    .child(crate::i18n::t("Link another computer", "Vincular otro equipo")),
             )
-            .child(div().text_xs().text_color(muted).whitespace_normal().child(
-                crate::i18n::t("1. On the other computer (Windows, Linux or macOS), open Devices › This computer. To set permissions here, enable Trusted computer.\n2. On Wi-Fi, choose a computer below or paste its address (http://192.168.x.x:47823).\n3. On mobile data, paste its 4G link (https://...workers.dev/n/ckpt-...) and the 8-digit code (expires in 120 seconds). Select Pair.", "1. En el otro equipo (Windows, Linux o macOS) abre Equipos › Este equipo. Si quieres elegir permisos desde aquí, activa «Equipo de confianza».\n2. Por Wi-Fi: elige el equipo detectado abajo (o pega su IP http://192.168.x.x:47823).\n3. Por 4G / Datos: pega su enlace 4G (https://...workers.dev/n/ckpt-...) junto con el código de 8 dígitos (caduca en 120 s) y pulsa Emparejar."),
-            ))
+            .child(
+                div().text_sm().text_color(muted).whitespace_normal().child(crate::i18n::t(
+                    "Open Devices → This computer on the other PC. Select it on Wi-Fi or enter its link and 8-digit code.",
+                    "Abre Equipos → Este equipo en el otro PC. Selecciónalo por Wi-Fi o introduce su enlace y código de 8 dígitos.",
+                )),
+            )
             .child(
                 v_flex()
                     .gap_2()
-                    .p_3()
+                    .py_3()
                     .rounded(crate::theme::radius::surface()).when(!cfg!(target_os = "windows"), |d| d.rounded_smoothing_ios())
-                    .border_1()
-                    .border_color(pal.hairline)
-                    .bg(surface)
+                    .map(|group| settings_section(group, surface, pal.hairline))
                     .child(
                         h_flex()
                             .items_center()

@@ -269,9 +269,7 @@ impl AgentCockpitApp {
                         .gap_2()
                         .rounded(crate::theme::radius::surface())
                         .when(!cfg!(target_os = "windows"), |d| d.rounded_smoothing_ios())
-                        .border_1()
-                        .border_color(pal.border)
-                        .bg(surface)
+                        .map(|group| settings_section(group, surface, pal.border))
                         .child(modal_section_label(
                             crate::i18n::tr(
                                 lang,
@@ -304,9 +302,7 @@ impl AgentCockpitApp {
                         .p_4()
                         .rounded(crate::theme::radius::surface())
                         .when(!cfg!(target_os = "windows"), |d| d.rounded_smoothing_ios())
-                        .border_1()
-                        .border_color(pal.hairline)
-                        .bg(surface)
+                        .map(|group| settings_section(group, surface, pal.hairline))
                         .text_xs()
                         .text_color(muted)
                         .child(if has_query {
@@ -385,9 +381,9 @@ impl AgentCockpitApp {
                             .min_w_0().overflow_hidden()
                             .px_2p5().py_2().gap_1()
                             .rounded(crate::theme::radius::control())
-                            .cursor_pointer().border_1()
-                            .border_color(if pinned { primary } else { gpui::rgb_to_hsla(pal.hairline) })
-                            .bg(if pinned { pal.row_active } else { surface })
+                            .cursor_pointer()
+                            .map(|row| settings_section(row, surface, pal.hairline))
+                            .when(pinned, |row| row.bg(pal.row_active).border_color(primary))
                             .hover(move |st| st.bg(row_hover).border_color(primary))
                             .tooltip(move |w, cx| make_wrapped_tooltip(detail.clone(), w, cx))
                             .on_click(cx.listener(move |this, _, window, cx| {

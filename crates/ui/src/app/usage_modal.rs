@@ -1,3 +1,4 @@
+// cockpit-size: Las pestañas GPUI comparten selección temporal y datos de sesión con sus paneles de detalle.
 //! Modal de estadísticas globales, ahorro de tokens, cuotas en vivo, desglose por modelo y benchmarks.
 
 use crate::readability::ui_px;
@@ -217,9 +218,7 @@ impl AgentCockpitApp {
                             .p(ui_px(3.))
                             .gap(ui_px(2.))
                             .rounded_full()
-                            .bg(surface)
-                            .border_1()
-                            .border_color(pal.hairline)
+                            .map(|group| settings_section(group, surface, pal.hairline))
                             .children(UsageModalTab::ALL.into_iter().enumerate().map(|(ix, tab)| {
                                 let sel = active_tab == tab;
                                 div()
@@ -368,9 +367,7 @@ impl AgentCockpitApp {
                         .gap_3()
                         .rounded(crate::theme::radius::surface())
                         .when(!cfg!(target_os = "windows"), |d| d.rounded_smoothing_ios())
-                        .border_1()
-                        .border_color(pal.hairline)
-                        .bg(surface)
+                        .map(|group| settings_section(group, surface, pal.hairline))
                         .child(
                             h_flex()
                                 .justify_between()
@@ -508,9 +505,7 @@ impl AgentCockpitApp {
                                         .p_2p5()
                                         .gap_0p5()
                                         .rounded(crate::theme::radius::control())
-                                        .bg(tile_bg)
-                                        .border_1()
-                                        .border_color(pal.hairline)
+                                        .map(|metric| settings_section(metric, tile_bg, pal.hairline))
                                         .child(
                                             div()
                                                 .text_size(ui_px(10.5))
@@ -543,9 +538,7 @@ impl AgentCockpitApp {
                                         .p_2p5()
                                         .gap_0p5()
                                         .rounded(crate::theme::radius::control())
-                                        .bg(tile_bg)
-                                        .border_1()
-                                        .border_color(pal.hairline)
+                                        .map(|metric| settings_section(metric, tile_bg, pal.hairline))
                                         .child(
                                             div()
                                                 .text_size(ui_px(10.5))
@@ -581,9 +574,7 @@ impl AgentCockpitApp {
                                         .p_2p5()
                                         .gap_0p5()
                                         .rounded(crate::theme::radius::control())
-                                        .bg(tile_bg)
-                                        .border_1()
-                                        .border_color(pal.hairline)
+                                        .map(|metric| settings_section(metric, tile_bg, pal.hairline))
                                         .child(
                                             div()
                                                 .text_size(ui_px(10.5))
@@ -801,9 +792,7 @@ impl AgentCockpitApp {
                     .gap_2p5()
                     .rounded(crate::theme::radius::surface())
                     .when(!cfg!(target_os = "windows"), |d| d.rounded_smoothing_ios())
-                    .bg(surface)
-                    .border_1()
-                    .border_color(pal.hairline)
+                    .map(|group| settings_section(group, surface, pal.hairline))
                     // Hero tokens + ~$API + cache hit % + strip In/Out/Cache
                     .child(
                         v_flex()
@@ -811,9 +800,7 @@ impl AgentCockpitApp {
                             .p_2p5()
                             .gap_2()
                             .rounded(crate::theme::radius::control())
-                            .bg(tile_bg)
-                            .border_1()
-                            .border_color(pal.hairline)
+                            .map(|metric| settings_section(metric, tile_bg, pal.hairline))
                             .child(
                                 h_flex()
                                     .w_full()
@@ -897,9 +884,7 @@ impl AgentCockpitApp {
                                 .px_2p5()
                                 .py_3()
                                 .rounded(crate::theme::radius::control())
-                                .bg(tile_bg)
-                                .border_1()
-                                .border_color(pal.hairline)
+                                .map(|metric| settings_section(metric, tile_bg, pal.hairline))
                                 .text_size(ui_px(11.))
                                 .text_color(muted)
                                 .child(empty_text),
@@ -971,9 +956,7 @@ impl AgentCockpitApp {
                                             .py_2()
                                             .gap_1p5()
                                             .rounded(crate::theme::radius::control())
-                                            .bg(tile_bg)
-                                            .border_1()
-                                            .border_color(pal.hairline)
+                                            .map(|metric| settings_section(metric, tile_bg, pal.hairline))
                                             .tooltip(move |w, cx| {
                                                 make_wrapped_tooltip(row_tip.clone(), w, cx)
                                             })
@@ -1123,9 +1106,7 @@ impl AgentCockpitApp {
                             .p(ui_px(3.))
                             .gap(ui_px(2.))
                             .rounded_full()
-                            .bg(surface)
-                            .border_1()
-                            .border_color(pal.hairline)
+                            .map(|group| settings_section(group, surface, pal.hairline))
                             .children(BenchmarksModalTab::ALL.into_iter().enumerate().map(
                                 |(ix, tab)| {
                                     let sel = active_tab == tab;

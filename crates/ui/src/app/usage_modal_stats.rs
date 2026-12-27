@@ -1,3 +1,4 @@
+// cockpit-size: La vista estadística comparte la agregación por periodo con las gráficas y etiquetas de cada fila.
 //! Sección de tendencias por período, eficiencia, telemetría de calidad y gasto por proyecto/modelo.
 
 use crate::readability::ui_px;
@@ -179,9 +180,7 @@ impl AgentCockpitApp {
             .gap_2p5()
             .rounded(crate::theme::radius::surface())
             .when(!cfg!(target_os = "windows"), |d| d.rounded_smoothing_ios())
-            .border_1()
-            .border_color(pal.hairline)
-            .bg(surface)
+            .map(|group| settings_section(group, surface, pal.hairline))
             .child(
                 h_flex()
                     .justify_between()

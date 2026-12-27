@@ -84,9 +84,7 @@ impl AgentCockpitApp {
                     .p_3()
                     .gap_2()
                     .rounded(crate::theme::radius::surface()).when(!cfg!(target_os = "windows"), |d| d.rounded_smoothing_ios())
-                    .bg(tile_bg)
-                    .border_1()
-                    .border_color(pal.hairline)
+                    .map(|group| settings_section(group, tile_bg, pal.hairline))
                     .child(
                         h_flex()
                             .w_full()
@@ -178,9 +176,7 @@ impl AgentCockpitApp {
                     .p_3()
                     .gap_2p5()
                     .rounded(crate::theme::radius::surface()).when(!cfg!(target_os = "windows"), |d| d.rounded_smoothing_ios())
-                    .bg(tile_bg)
-                    .border_1()
-                    .border_color(pal.hairline)
+                    .map(|group| settings_section(group, tile_bg, pal.hairline))
                     .child(modal_section_label(
                         crate::i18n::tr(lang, "VOICE & AUDIO", "VOZ Y AUDIO"),
                         muted,

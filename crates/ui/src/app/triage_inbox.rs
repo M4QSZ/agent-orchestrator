@@ -1,3 +1,4 @@
+// cockpit-size: Las filas de clasificación y presets comparten acciones sobre el hilo activo y foco GPUI.
 //! Bandeja Triage (Inbox) para múltiples chats en paralelo + selector de Presets 1-clic (Pro y Modo Simple).
 
 use crate::readability::ui_px;
@@ -200,9 +201,7 @@ impl AgentCockpitApp {
                     .px_3()
                     .py_2p5()
                     .rounded(crate::theme::radius::control())
-                    .bg(surface)
-                    .border_1()
-                    .border_color(float_pal.hairline)
+                    .map(|row| settings_section(row, surface, float_pal.hairline))
                     .justify_between()
                     .items_center()
                     .gap_2()
@@ -369,9 +368,10 @@ impl AgentCockpitApp {
                     .px_3()
                     .py_2p5()
                     .rounded(crate::theme::radius::surface()).when(!cfg!(target_os = "windows"), |d| d.rounded_smoothing_ios())
-                    .bg(surface)
-                    .border_1()
-                    .border_color(if is_active { float_pal.row_active_border } else { float_pal.hairline })
+                    .map(|row| settings_section(row, surface, float_pal.hairline))
+                    .when(is_active, |row| {
+                        row.bg(float_pal.row_active).border_color(float_pal.row_active_border)
+                    })
                     .justify_between()
                     .items_center()
                     .gap_2()

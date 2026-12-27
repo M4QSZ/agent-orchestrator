@@ -1,3 +1,4 @@
+// cockpit-size: La navegación de permisos comparte estado de disponibilidad y callbacks de autorización con cada panel.
 //! Integrated Dive In Mode settings modal (macOS, Windows & Linux desktop only):
 //! - Live theme-synced glowing rounded-arrow cursor preview (`@shot-2.png`)
 //! - Custom Cockpit cursor, under-glow, destructive confirmation, and live cursor flight demo
@@ -205,9 +206,7 @@ impl AgentCockpitApp {
                     .p_3()
                     .rounded(crate::theme::radius::surface())
                     .when(!cfg!(target_os = "windows"), |d| d.rounded_smoothing_ios())
-                    .bg(tile_bg)
-                    .border_1()
-                    .border_color(pal.hairline)
+                    .map(|group| settings_section(group, tile_bg, pal.hairline))
                     .child(
                         div()
                             .size(ui_px(64.))
@@ -394,9 +393,7 @@ impl AgentCockpitApp {
                             .gap_2()
                             .rounded(crate::theme::radius::surface())
                             .when(!cfg!(target_os = "windows"), |d| d.rounded_smoothing_ios())
-                            .bg(tile_bg)
-                            .border_1()
-                            .border_color(pal.hairline)
+                            .map(|group| settings_section(group, tile_bg, pal.hairline))
                             .child(modal_section_label(
                                 crate::i18n::tr(lang, "CURSOR APPEARANCE", "APARIENCIA DEL CURSOR"),
                                 muted,
@@ -492,9 +489,7 @@ impl AgentCockpitApp {
                             .gap_2()
                             .rounded(crate::theme::radius::surface())
                             .when(!cfg!(target_os = "windows"), |d| d.rounded_smoothing_ios())
-                            .bg(tile_bg)
-                            .border_1()
-                            .border_color(pal.hairline)
+                            .map(|group| settings_section(group, tile_bg, pal.hairline))
                             .child(
                                 h_flex()
                                     .w_full()
@@ -666,9 +661,7 @@ impl AgentCockpitApp {
                             .gap_2p5()
                             .rounded(crate::theme::radius::surface())
                             .when(!cfg!(target_os = "windows"), |d| d.rounded_smoothing_ios())
-                            .bg(tile_bg)
-                            .border_1()
-                            .border_color(pal.hairline)
+                            .map(|group| settings_section(group, tile_bg, pal.hairline))
                             .child(
                                 h_flex()
                                     .w_full()
@@ -828,9 +821,7 @@ impl AgentCockpitApp {
                             .gap_2()
                             .rounded(crate::theme::radius::surface())
                             .when(!cfg!(target_os = "windows"), |d| d.rounded_smoothing_ios())
-                            .bg(tile_bg)
-                            .border_1()
-                            .border_color(pal.hairline)
+                            .map(|group| settings_section(group, tile_bg, pal.hairline))
                             .child(modal_section_label(
                                 crate::i18n::tr(lang, "SAFETY GUARDRAILS", "GUARDARRAÍLES DE SEGURIDAD"),
                                 muted,
@@ -904,9 +895,7 @@ impl AgentCockpitApp {
                             .gap_2()
                             .rounded(crate::theme::radius::surface())
                             .when(!cfg!(target_os = "windows"), |d| d.rounded_smoothing_ios())
-                            .bg(tile_bg)
-                            .border_1()
-                            .border_color(pal.hairline)
+                            .map(|group| settings_section(group, tile_bg, pal.hairline))
                             .child(modal_section_label(
                                 crate::i18n::tr(lang, "OS PERMISSIONS", "PERMISOS DEL SISTEMA"),
                                 muted,

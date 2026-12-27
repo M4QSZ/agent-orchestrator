@@ -1,70 +1,15 @@
 //! Verificación automática de turnos (Stop-Gate + Anti-Reward-Hacking + Critic ciego),
+// cockpit-size: El ciclo de verificación comparte los estados por turno y los callbacks GPUI de autorreparación.
 //! estilo Markdown y caché de bloques copiables.
 
 use crate::readability::ui_px;
 use super::*;
 
-fn path_is_within_root(path: &Path, root: &Path, canon_root: Option<&Path>) -> bool {
-    if path.starts_with(root) {
-        return true;
-    }
-    if let (Some(croot), Ok(cpath)) = (canon_root, std::fs::canonicalize(path)) {
-        return cpath.starts_with(croot);
-    }
-    false
-}
+mod cargo_checks;
+mod command;
 
-fn detect_workspace_cargo_packages(cwd: &Path, files: &[String]) -> Vec<String> {
-    let mut pkgs = std::collections::BTreeSet::new();
-    let canon_cwd = std::fs::canonicalize(cwd).ok();
-    for f in files {
-        let norm = f.replace('\\', "/");
-        if !norm.ends_with(".rs") {
-            continue;
-        }
-        let abs = if Path::new(f).is_absolute() {
-            PathBuf::from(f)
-        } else {
-            cwd.join(f)
-        };
-        if !path_is_within_root(&abs, cwd, canon_cwd.as_deref()) {
-            continue;
-        }
-        let mut cur = abs.parent().map(Path::to_path_buf);
-        for _ in 0..8 {
-            let Some(dir) = cur.take() else { break };
-            let manifest = dir.join("Cargo.toml");
-            if manifest.is_file() {
-                if let Ok(raw) = std::fs::read_to_string(&manifest) {
-                    let mut in_pkg = false;
-                    for line in raw.lines() {
-                        let t = line.trim();
-                        if t.starts_with('[') {
-                            in_pkg = t == "[package]";
-                            continue;
-                        }
-                        if in_pkg
-                            && let Some(rest) = t.strip_prefix("name")
-                            && let Some((_, val)) = rest.split_once('=')
-                        {
-                            let clean = val.trim().trim_matches(['"', '\'']);
-                            if !clean.is_empty() {
-                                pkgs.insert(clean.to_string());
-                            }
-                            break;
-                        }
-                    }
-                }
-                break;
-            }
-            if dir == cwd {
-                break;
-            }
-            cur = dir.parent().map(Path::to_path_buf);
-        }
-    }
-    pkgs.into_iter().collect()
-}
+#[cfg(test)]
+use cargo_checks::detect_workspace_cargo_packages;
 
 fn resolve_manifest_root(
     cwd: &Path,
@@ -325,16 +270,13 @@ impl AgentCockpitApp {
                         let (shell, shell_args) = ("sh", vec!["-c".into(), custom_cmd.clone()]);
                         (shell, shell_args, custom_cmd, true, effective_cwd.clone())
                     } else if let Some(cargo_root) = rust_root {
-                        let pkgs = detect_workspace_cargo_packages(&cargo_root, &files);
-                        let mut a = vec!["check".into()];
-                        if !pkgs.is_empty() && pkgs.len() <= 3 {
-                            for p in &pkgs {
-                                a.push("-p".into());
-                                a.push(p.clone());
+                        for (workspace, args) in cargo_checks::plan(&cwd, &cargo_root, &files) {
+                            let result = command::run("cargo", args, "cargo check".into(), true, workspace);
+                            if !matches!(result.0, TurnCheckState::Passed) {
+                                return result;
                             }
                         }
-                        a.extend(["-q".into(), "-j".into(), "2".into()]);
-                        ("cargo", a, "cargo check".into(), true, cargo_root)
+                        return (TurnCheckState::Passed, false);
                     } else if let Some(tsconfig_root) = ts_root {
                         (
                             if cfg!(windows) { "npx.cmd" } else { "npx" },
@@ -356,103 +298,7 @@ impl AgentCockpitApp {
                         );
                     };
 
-                    let _permit = if needs_heavy_lock {
-                        match orchestrator_runtime::resource_guard::wait_permit(
-                            &run_cwd,
-                            std::time::Duration::from_secs(45),
-                        ) {
-                            Ok(p) => Some(p),
-                            Err(orchestrator_runtime::resource_guard::PermitDenied::LockBusy) => {
-                                return (
-                                    TurnCheckState::Busy(
-                                        "Otro proceso pesado sigue activo (heavy-work.lock); pulsa para reintentar.".into(),
-                                    ),
-                                    false,
-                                );
-                            }
-                            Err(orchestrator_runtime::resource_guard::PermitDenied::ResourcePressure(label)) => {
-                                return (
-                                    TurnCheckState::Busy(format!(
-                                        "Recursos del equipo al límite ({label}); pulsa para reintentar."
-                                    )),
-                                    false,
-                                );
-                            }
-                            Err(orchestrator_runtime::resource_guard::PermitDenied::Io(e)) => {
-                                return (
-                                    TurnCheckState::Busy(format!(
-                                        "No se pudo adquirir heavy-work.lock ({e}); pulsa para reintentar."
-                                    )),
-                                    false,
-                                );
-                            }
-                        }
-                    } else {
-                        None
-                    };
-
-                    let home_dir = std::env::var_os("HOME")
-                        .or_else(|| std::env::var_os("USERPROFILE"))
-                        .map(PathBuf::from);
-                    let (resolved_prog, augmented_path) = resolve_verify_program_and_path(
-                        prog,
-                        std::env::var_os("PATH").as_deref(),
-                        home_dir.as_deref(),
-                    );
-                    let mut cmd = std::process::Command::new(&resolved_prog);
-                    cmd.args(&args).current_dir(&run_cwd);
-                    if let Some(path_env) = augmented_path {
-                        cmd.env("PATH", path_env);
-                    }
-                    #[cfg(windows)]
-                    {
-                        use std::os::windows::process::CommandExt;
-                        cmd.creation_flags(0x0800_0000);
-                    }
-                    match cmd.output() {
-                        Ok(out) => {
-                            let combined = format!(
-                                "{}{}",
-                                String::from_utf8_lossy(&out.stdout),
-                                String::from_utf8_lossy(&out.stderr),
-                            );
-                            let ok = out.status.success();
-                            orchestrator_runtime::cli_filter::record_compiler_outcome(&run_cwd, &combined, ok);
-                            if ok {
-                                (TurnCheckState::Passed, false)
-                            } else {
-                                let filtered = orchestrator_runtime::cli_filter::filter_cli_output(
-                                    Some(hint.as_str()),
-                                    &combined,
-                                    Some(900),
-                                );
-                                let detail = if !filtered.text.trim().is_empty() {
-                                    filtered.text
-                                } else {
-                                    clip_chars(combined.trim(), 900)
-                                };
-                                if detail.trim().is_empty() {
-                                    let code_txt = out
-                                        .status
-                                        .code()
-                                        .map(|c| format!("exit {c}"))
-                                        .unwrap_or_else(|| "exit ?".into());
-                                    (
-                                        TurnCheckState::Failed(format!(
-                                            "`{hint}` terminó con error ({code_txt}) sin salida diagnóstica."
-                                        )),
-                                        false,
-                                    )
-                                } else {
-                                    (TurnCheckState::Failed(detail), true)
-                                }
-                            }
-                        }
-                        Err(e) => (
-                            TurnCheckState::Failed(format!("No se pudo ejecutar `{prog}`: {e}")),
-                            false,
-                        ),
-                    }
+                    command::run(prog, args, hint, needs_heavy_lock, run_cwd)
                 })
                 .await;
 

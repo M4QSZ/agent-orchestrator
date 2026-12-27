@@ -100,9 +100,7 @@ impl AgentCockpitApp {
                             .p_3()
                             .rounded(crate::theme::radius::surface())
                             .when(!cfg!(target_os = "windows"), |d| d.rounded_smoothing_ios())
-                            .border_1()
-                            .border_color(pal.hairline)
-                            .bg(surface)
+                            .map(|group| settings_section(group, surface, pal.hairline))
                             .justify_between()
                             .items_center()
                             .gap_3()
@@ -166,9 +164,7 @@ impl AgentCockpitApp {
                                 .p_4()
                                 .rounded(crate::theme::radius::surface())
                                 .when(!cfg!(target_os = "windows"), |d| d.rounded_smoothing_ios())
-                                .border_1()
-                                .border_color(pal.hairline)
-                                .bg(surface)
+                                .map(|group| settings_section(group, surface, pal.hairline))
                                 .text_xs()
                                 .text_color(muted)
                                 .child(crate::i18n::tr(
@@ -201,9 +197,7 @@ impl AgentCockpitApp {
                                         .items_center()
                                         .gap_2()
                                         .rounded(crate::theme::radius::control())
-                                        .border_1()
-                                        .border_color(pal.hairline)
-                                        .bg(surface)
+                                        .map(|group| settings_section(group, surface, pal.hairline))
                                         .child(
                                             v_flex()
                                                 .flex_1()
@@ -272,9 +266,7 @@ impl AgentCockpitApp {
                             .gap_2p5()
                             .rounded(crate::theme::radius::surface())
                             .when(!cfg!(target_os = "windows"), |d| d.rounded_smoothing_ios())
-                            .border_1()
-                            .border_color(pal.border)
-                            .bg(surface)
+                            .map(|group| settings_section(group, surface, pal.border))
                             .child(modal_section_label(
                                 crate::i18n::tr(lang, "ADD OR EDIT CUSTOM MODEL", "AÑADIR O EDITAR MODELO PERSONALIZADO"),
                                 muted,
@@ -351,9 +343,7 @@ impl AgentCockpitApp {
                                 .p_4()
                                 .rounded(crate::theme::radius::surface())
                                 .when(!cfg!(target_os = "windows"), |d| d.rounded_smoothing_ios())
-                                .border_1()
-                                .border_color(pal.hairline)
-                                .bg(surface)
+                                .map(|group| settings_section(group, surface, pal.hairline))
                                 .text_xs()
                                 .text_color(muted)
                                 .child(crate::i18n::tr(
@@ -382,9 +372,7 @@ impl AgentCockpitApp {
                                 .items_center()
                                 .gap_2()
                                 .rounded(crate::theme::radius::control())
-                                .border_1()
-                                .border_color(pal.hairline)
-                                .bg(surface)
+                                .map(|group| settings_section(group, surface, pal.hairline))
                                 .child(
                                     v_flex()
                                         .flex_1()

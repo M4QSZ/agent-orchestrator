@@ -1,4 +1,5 @@
 //! Definición del estado principal de la aplicación (`AgentCockpitApp`).
+// cockpit-size: GPUI stores the root entity and its input handles together for shared window callbacks.
 
 use super::*;
 
@@ -409,6 +410,8 @@ pub struct AgentCockpitApp {
     pub(in crate::app) agy_last_auto_code: Option<u64>,
     pub(in crate::app) user_profile: orchestrator_runtime::user_profile::UserProfile,
     pub(in crate::app) avatar_revision: u64,
+    pub(in crate::app) profile_initial_values: (String, String),
+    pub(in crate::app) profile_login_expanded: bool,
     pub(in crate::app) profile_name_input: Entity<InputState>,
     pub(in crate::app) profile_email_input: Entity<InputState>,
     pub(in crate::app) profile_notice: Option<String>,

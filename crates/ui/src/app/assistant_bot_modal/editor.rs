@@ -1,3 +1,4 @@
+// cockpit-size: La previsualización del asistente comparte estado de animación y los controles de edición del mismo formulario.
 //! Only the form scrolls. The title and save actions stay in the standard modal.
 //! Offers vector-only companion customization, 3 independent toggleable presets,
 //! and a full Memory viewer/editor/delete/clear tab.
@@ -152,9 +153,7 @@ impl AgentCockpitApp {
             .p_1()
             .gap_1()
             .rounded_full()
-            .bg(pal.pill_bg)
-            .border_1()
-            .border_color(pal.hairline)
+            .map(|group| settings_section(group, pal.pill_bg, pal.hairline))
             .child(
                 Button::new("bot-tab-customize")
                     .small()
@@ -546,9 +545,7 @@ impl AgentCockpitApp {
                     .justify_center()
                     .gap_1p5()
                     .rounded(crate::theme::radius::surface())
-                    .border_1()
-                    .border_color(pal.hairline)
-                    .bg(pal.pill_bg)
+                    .map(|group| settings_section(group, pal.pill_bg, pal.hairline))
                     .child(
                         Icon::empty()
                             .data(desktop_pet::controls_memory_svg())

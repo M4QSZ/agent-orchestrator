@@ -1,3 +1,4 @@
+// cockpit-size: Las acciones de hilo comparten los identificadores y los cierres GPUI de enrutamiento de comandos.
 //! Acciones de hilo: envío de prompts, citas de código, rollback, nuevos chats y cola.
 
 use super::*;
@@ -760,9 +761,7 @@ impl AgentCockpitApp {
                     .p_3()
                     .gap_2()
                     .rounded(crate::theme::radius::surface()).when(!cfg!(target_os = "windows"), |d| d.rounded_smoothing_ios())
-                    .bg(surface)
-                    .border_1()
-                    .border_color(pal.hairline)
+                    .map(|group| settings_section(group, surface, pal.hairline))
                     .child(modal_section_label("SALIDA Y COLA DE COMANDOS", muted))
                     .child(
                         div()

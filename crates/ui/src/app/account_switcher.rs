@@ -1,3 +1,4 @@
+// cockpit-size: El selector comparte estado de perfiles y eventos de autenticación entre el menú y la página.
 //! Selector de cuentas por motor y enrutador del panel lateral derecho.
 
 use crate::readability::ui_px;
@@ -184,9 +185,7 @@ impl AgentCockpitApp {
                     .p(if compact { ui_px(9.) } else { ui_px(12.) })
                     .gap_2p5()
                     .rounded(crate::theme::radius::surface()).when(!cfg!(target_os = "windows"), |d| d.rounded_smoothing_ios())
-                    .bg(surface)
-                    .border_1()
-                    .border_color(pal.hairline)
+                    .map(|group| settings_section(group, surface, pal.hairline))
                     .items_center()
                     .child(
                         div()
@@ -283,9 +282,7 @@ impl AgentCockpitApp {
                                 .py(ui_px(3.))
                                 .gap_1p5()
                                 .rounded_full()
-                                .bg(pal.pill_bg)
-                                .border_1()
-                                .border_color(pal.hairline)
+                                .map(|group| settings_section(group, pal.pill_bg, pal.hairline))
                                 .items_center()
                                 .child(crate::usage_ring::provider_mark_for_model(
                                     AgentKind::OpenCode,
@@ -597,9 +594,7 @@ impl AgentCockpitApp {
                 .gap_2()
                 .rounded(crate::theme::radius::surface())
                 .when(!cfg!(target_os = "windows"), |d| d.rounded_smoothing_ios())
-                .bg(pal.pill_bg)
-                .border_1()
-                .border_color(pal.hairline)
+                .map(|group| settings_section(group, pal.pill_bg, pal.hairline))
                 .child(
                     h_flex()
                         .w_full()
@@ -800,9 +795,7 @@ impl AgentCockpitApp {
                 .gap_2()
                 .rounded(crate::theme::radius::surface())
                 .when(!cfg!(target_os = "windows"), |d| d.rounded_smoothing_ios())
-                .bg(pal.pill_bg)
-                .border_1()
-                .border_color(pal.hairline)
+                .map(|group| settings_section(group, pal.pill_bg, pal.hairline))
                 .child(
                     h_flex()
                         .w_full()
