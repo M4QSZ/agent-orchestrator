@@ -84,6 +84,7 @@ impl AutocompleteUsage {
             return;
         }
         if let Some(clean) = extract_clean_phrase(raw_prompt) {
+            self.style_profile.observe_prompt(&clean);
             let key = fold_spanish(&clean);
             let is_long_prompt = clean.chars().count() > MAX_SHORT_ONE_OFF_PHRASE_CHARS;
             if is_long_prompt && !self.phrases.contains_key(&key) {

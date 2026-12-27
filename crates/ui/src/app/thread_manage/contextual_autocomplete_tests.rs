@@ -801,3 +801,79 @@ fn suppressed_top_candidate_falls_back_cleanly_to_next_best_scored_candidate() {
         "suppressed #1 must fall back to #2 terminal-error contextual candidate"
     );
 }
+
+#[test]
+fn interaction_cost_gate_quiets_curated_under_fatigue_but_keeps_habits() {
+    use orchestrator_runtime::autocomplete_usage::AutocompleteUsage;
+    use orchestrator_runtime::predictive::SuggestionTier;
+
+    let now = 1_800_000_000u64;
+    let mut usage = AutocompleteUsage::default();
+    for _ in 0..3 {
+        usage.record_phrase_at("compila el proyecto completo", "/proj/app", now - 20);
+    }
+    let empty_prior = HashSet::new();
+    let ctx = ContextualAutocompleteInput {
+        trimmed: "explic",
+        prefer_spanish: true,
+        has_ai_turn: false,
+        last_ai_markdown: "",
+        has_error: false,
+        next_plan_step: None,
+        modified_files: &[],
+        analyzed_files: &[],
+        project_label: Some("app"),
+        prior_user_folded: &empty_prior,
+    };
+
+    // Under normal state, curated cold-start suggestion works.
+    let before = predict_ghost_suggestion_pipeline(&GhostPredictionInput {
+        current_line: "explic",
+        trimmed: "explic",
+        usage: &usage,
+        active_project_dir: "/proj/app",
+        now_secs: now,
+        thread_user_phrases: &[],
+        workspace_files: &[],
+        contextual: &ctx,
+        turn_index: None,
+        entity_index: None,
+    });
+    assert!(before.is_some());
+
+    // After consecutive implicit rejections, low-score curated/base guesses stay quiet...
+    usage.record_implicit_reject_with_tier("abc ", "xyz", Some(SuggestionTier::Curated));
+    usage.record_implicit_reject_with_tier("def ", "uvw", Some(SuggestionTier::Curated));
+    usage.record_implicit_reject_with_tier("ghi ", "rst", Some(SuggestionTier::Curated));
+    let during_fatigue = predict_ghost_suggestion_pipeline(&GhostPredictionInput {
+        current_line: "explic",
+        trimmed: "explic",
+        usage: &usage,
+        active_project_dir: "/proj/app",
+        now_secs: now,
+        thread_user_phrases: &[],
+        workspace_files: &[],
+        contextual: &ctx,
+        turn_index: None,
+        entity_index: None,
+    });
+    assert!(
+        during_fatigue.is_none(),
+        "expected silence for low-confidence fallback under fatigue, got {during_fatigue:?}"
+    );
+
+    // ...while high-confidence personal habits still appear!
+    let habit = predict_ghost_suggestion_pipeline(&GhostPredictionInput {
+        current_line: "compil",
+        trimmed: "compil",
+        usage: &usage,
+        active_project_dir: "/proj/app",
+        now_secs: now,
+        thread_user_phrases: &[],
+        workspace_files: &[],
+        contextual: &ctx,
+        turn_index: None,
+        entity_index: None,
+    });
+    assert_eq!(habit.as_deref(), Some("a el proyecto completo"));
+}

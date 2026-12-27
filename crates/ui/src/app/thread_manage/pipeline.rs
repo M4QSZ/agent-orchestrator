@@ -108,10 +108,23 @@ pub(super) fn predict_ghost_suggestion_with_tier(
     input: &GhostPredictionInput<'_>,
     is_non_dev_chat: bool,
 ) -> (Option<String>, bool) {
+    let (sfx, tier) = predict_ghost_suggestion_detailed(input, is_non_dev_chat);
+    (
+        sfx,
+        tier.is_some_and(orchestrator_runtime::predictive::SuggestionTier::is_curated),
+    )
+}
+
+pub(super) fn predict_ghost_suggestion_detailed(
+    input: &GhostPredictionInput<'_>,
+    is_non_dev_chat: bool,
+) -> (Option<String>, Option<orchestrator_runtime::predictive::SuggestionTier>) {
+    use orchestrator_runtime::predictive::SuggestionTier;
+
     let trimmed = input.trimmed;
     let trimmed_chars = trimmed.chars().count();
     if trimmed_chars < 2 {
-        return (None, false);
+        return (None, None);
     }
     let is_slash = trimmed.starts_with('/');
     let has_space = trimmed.chars().any(char::is_whitespace);
@@ -123,9 +136,9 @@ pub(super) fn predict_ghost_suggestion_with_tier(
         .unwrap_or("");
     let last_word_chars = last_word.chars().count();
 
-    // Unified scored candidate pool: `(score, suffix, from_curated)`.
+    // Unified scored candidate pool: `(score, suffix, tier)`.
     // Allows suppressed #1 candidates to fall back cleanly to the next-best candidate.
-    let mut candidates: Vec<(i32, String, bool)> = Vec::new();
+    let mut candidates: Vec<(i32, String, SuggestionTier)> = Vec::new();
 
     // (1) Prefijo exacto/sin tildes desde hábitos repetidos (`count >= 2`) + historial del hilo actual.
     if !is_slash && trimmed_chars >= 3 {
@@ -137,7 +150,7 @@ pub(super) fn predict_ghost_suggestion_with_tier(
             input.now_secs,
             2,
         ) {
-            candidates.push((520 + raw_sc.clamp(0, 180), suffix, false));
+            candidates.push((520 + raw_sc.clamp(0, 180), suffix, SuggestionTier::PhrasePrefix));
         }
         for (ix, phrase) in input.thread_user_phrases.iter().enumerate() {
             let p_chars = phrase.chars().count();
@@ -151,7 +164,7 @@ pub(super) fn predict_ghost_suggestion_with_tier(
             let suffix: String = phrase.chars().skip(trimmed_chars).collect();
             if !suffix.is_empty() {
                 let score = 560 - (ix as i32 * 8).min(80);
-                candidates.push((score, suffix, false));
+                candidates.push((score, suffix, SuggestionTier::ThreadPhrase));
             }
         }
         // (1b) Plantillas con slots (`{FILE}`, `{CMD}`, `{SYM}`, `{ERR}`, `{REPO}`, `{SKILL}`, ...)
@@ -164,7 +177,7 @@ pub(super) fn predict_ghost_suggestion_with_tier(
                 input.now_secs,
             )
         {
-            candidates.push((500 + raw_sc.clamp(0, 180), suffix, false));
+            candidates.push((500 + raw_sc.clamp(0, 180), suffix, SuggestionTier::Template));
         }
     }
 
@@ -180,7 +193,7 @@ pub(super) fn predict_ghost_suggestion_with_tier(
         } else {
             375 + (raw_sc - 220).clamp(0, 110)
         };
-        candidates.push((mapped, suffix, false));
+        candidates.push((mapped, suffix, SuggestionTier::Entity));
     }
 
     // (3a) Inyección contextual de archivo modificado/diff/analizado tras preposición + espacio.
@@ -188,7 +201,7 @@ pub(super) fn predict_ghost_suggestion_with_tier(
         && !is_non_dev_chat
         && let Some(file_sfx) = suggest_trailing_context_file(input)
     {
-        candidates.push((460, file_sfx, false));
+        candidates.push((460, file_sfx, SuggestionTier::FileCue));
     }
 
     // (3b) Completado de palabra parcial + archivos contextuales del turno / diff / backticks / workspace.
@@ -271,7 +284,7 @@ pub(super) fn predict_ghost_suggestion_with_tier(
 
             tok_cands.sort_by(|a, b| b.0.cmp(&a.0));
             for (raw_sc, suffix) in tok_cands.into_iter().take(4) {
-                candidates.push((320 + raw_sc.clamp(0, 220), suffix, false));
+                candidates.push((320 + raw_sc.clamp(0, 220), suffix, SuggestionTier::FileCue));
             }
         }
     }
@@ -298,7 +311,7 @@ pub(super) fn predict_ghost_suggestion_with_tier(
             .into_iter()
             .take(4)
         {
-            candidates.push((180 + live_bonus + raw_sc, suffix, false));
+            candidates.push((180 + live_bonus + raw_sc, suffix, SuggestionTier::Contextual));
         }
     }
 
@@ -325,7 +338,7 @@ pub(super) fn predict_ghost_suggestion_with_tier(
             input.now_secs,
         ) && !wrong_lang_prose(&suffix)
         {
-            candidates.push((300 + raw_sc.clamp(0, 110), suffix, false));
+            candidates.push((300 + raw_sc.clamp(0, 110), suffix, SuggestionTier::SimilarPhrase));
         }
         if !input.thread_user_phrases.is_empty() {
             let thread_scored: Vec<(String, i32)> = input
@@ -341,23 +354,24 @@ pub(super) fn predict_ghost_suggestion_with_tier(
                 )
                 && !wrong_lang_prose(&suffix)
             {
-                candidates.push((300 + raw_sc.clamp(0, 110), suffix, false));
+                candidates.push((300 + raw_sc.clamp(0, 110), suffix, SuggestionTier::SimilarPhrase));
             }
         }
     }
 
-    // (6) Predictor Markov personal verificado (trigramas -> bigramas `count >= 2`, consciente del proyecto).
+    // (6) Predictor Markov personal 2026 (interpolación trigrama+bigrama + contexto del turno + confianza).
     if !is_slash
         && (ends_with_space || last_word_chars >= 2)
-        && let Some(markov) = input.usage.predict_next_phrase_in_project(
+        && let Some((markov_sc, markov)) = input.usage.predict_next_phrase_contextual_scored(
             trimmed,
             input.active_project_dir,
+            input.turn_index,
             input.now_secs,
         )
         && !markov.trim().is_empty()
         && !wrong_lang_prose(&markov)
     {
-        candidates.push((310, markov, false));
+        candidates.push((markov_sc, markov, SuggestionTier::Markov));
     }
 
     // (6b) Inflexión verbal activa ES/EN (`está corr` -> `iendo`, `is run` -> `ning`, `ha rot` -> `o`).
@@ -377,7 +391,7 @@ pub(super) fn predict_ghost_suggestion_with_tier(
                     draft_prefer_es,
                 )
             {
-                candidates.push((295, inflected_sfx, false));
+                candidates.push((295, inflected_sfx, SuggestionTier::Morphology));
             }
         }
     }
@@ -393,7 +407,7 @@ pub(super) fn predict_ghost_suggestion_with_tier(
                 is_non_dev_chat,
             )
     {
-        candidates.push((280, mid_clause, false));
+        candidates.push((280, mid_clause, SuggestionTier::Bilingual));
     }
 
     // (8) Completado de palabra contextual (TurnPredictionIndex zero-scan con filtro gramatical -> fallback markdown + vocab ES/EN).
@@ -421,7 +435,7 @@ pub(super) fn predict_ghost_suggestion_with_tier(
                     )
                 };
                 if !wrong_lang_word {
-                    candidates.push((265, word_sfx, false));
+                    candidates.push((265, word_sfx, SuggestionTier::DomainWord));
                 }
             }
         }
@@ -437,7 +451,7 @@ pub(super) fn predict_ghost_suggestion_with_tier(
                 is_non_dev_chat,
             )
         {
-            candidates.push((255, word_sfx, false));
+            candidates.push((255, word_sfx, SuggestionTier::DomainWord));
         }
     }
 
@@ -451,7 +465,7 @@ pub(super) fn predict_ghost_suggestion_with_tier(
         )
     {
         let base_score = if base_pred.contains(' ') { 270 } else { 240 };
-        candidates.push((base_score, base_pred, false));
+        candidates.push((base_score, base_pred, SuggestionTier::BaseNgram));
     }
 
     // (9) Contexto de chat nuevo (sin turno IA previo) + frase reciente `count == 1`.
@@ -460,7 +474,7 @@ pub(super) fn predict_ghost_suggestion_with_tier(
             .into_iter()
             .take(3)
         {
-            candidates.push((60 + raw_sc, suffix, false));
+            candidates.push((60 + raw_sc, suffix, SuggestionTier::Contextual));
         }
     }
     if !is_slash && trimmed_chars >= 3 {
@@ -472,7 +486,7 @@ pub(super) fn predict_ghost_suggestion_with_tier(
             input.now_secs,
             1,
         ) {
-            candidates.push((220 + raw_sc.clamp(0, 60), suffix, false));
+            candidates.push((220 + raw_sc.clamp(0, 60), suffix, SuggestionTier::RecentPhrase));
         }
     }
 
@@ -494,30 +508,49 @@ pub(super) fn predict_ghost_suggestion_with_tier(
             )
         };
         if let Some(sfx) = curated {
-            candidates.push((150, sfx, true));
+            candidates.push((150, sfx, SuggestionTier::Curated));
         }
     }
 
-    // Rank descending by score, preferring non-curated on ties, and skip suppressed candidates
-    // so a dismissed #1 cleanly yields to the next-best candidate.
-    candidates.sort_by(|a, b| b.0.cmp(&a.0).then_with(|| a.2.cmp(&b.2)));
-    for (_, raw_suffix, from_curated) in candidates {
-        let suffix = if !is_slash
+    // Calibración adaptativa por tier (Beta-Bernoulli), orden descendente y gate de coste de interacción.
+    let max_clause_chars = input
+        .usage
+        .style_profile
+        .effective_max_clause_chars(&input.usage.telemetry);
+    for (score, _, tier) in &mut candidates {
+        *score += input.usage.tier_score_adjustment(*tier);
+    }
+    candidates.sort_by(|a, b| b.0.cmp(&a.0).then_with(|| a.2.is_curated().cmp(&b.2.is_curated())));
+    for (adj_score, raw_suffix, tier) in candidates {
+        let truncated = if !is_slash
             && !trimmed.starts_with('@')
-            && raw_suffix.chars().count()
-                > orchestrator_runtime::predictive::MAX_GHOST_CLAUSE_CHARS
+            && raw_suffix.chars().count() > max_clause_chars
         {
             orchestrator_runtime::predictive::truncate_ghost_to_clause(
                 &raw_suffix,
-                orchestrator_runtime::predictive::MAX_GHOST_CLAUSE_CHARS,
+                max_clause_chars,
             )
         } else {
             raw_suffix
         };
-        if !suffix.is_empty() && !input.usage.is_suggestion_suppressed(trimmed, &suffix) {
-            return (Some(suffix), from_curated);
+        let suffix = input
+            .usage
+            .style_profile
+            .adapt_suffix_casing(trimmed, &truncated, tier);
+        let suffix_chars = suffix.chars().count();
+        if !suffix.is_empty()
+            && !input.usage.is_suggestion_suppressed(trimmed, &suffix)
+            && orchestrator_runtime::predictive::passes_interaction_cost_gate(
+                tier,
+                adj_score,
+                suffix_chars,
+                input.usage.session_consecutive_rejects,
+                input.usage.tier_calibration_entry(tier),
+            )
+        {
+            return (Some(suffix), Some(tier));
         }
     }
 
-    (None, false)
+    (None, None)
 }

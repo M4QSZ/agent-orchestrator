@@ -34,7 +34,9 @@ pub(in crate::app) use matching::{
     strip_prefix_case_insensitive_suffix,
 };
 use matching::{complete_slash_ghost_arg, is_prefixed_at_entity_query};
-use pipeline::{GhostPredictionInput, is_file_action_cue_word, predict_ghost_suggestion_with_tier};
+use pipeline::{
+    GhostPredictionInput, is_file_action_cue_word, predict_ghost_suggestion_detailed,
+};
 #[cfg(test)]
 use pipeline::predict_ghost_suggestion_pipeline;
 use suggestions::clamp_char_boundary;

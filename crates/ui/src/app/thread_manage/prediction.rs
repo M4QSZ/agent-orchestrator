@@ -103,8 +103,20 @@ impl AgentCockpitApp {
         text: &str,
         cursor: usize,
     ) -> (Option<String>, bool) {
+        let (sfx, tier) = self.compute_inline_ghost_suggestion_detailed(text, cursor);
+        (
+            sfx,
+            tier.is_some_and(orchestrator_runtime::predictive::SuggestionTier::is_curated),
+        )
+    }
+
+    pub(in crate::app) fn compute_inline_ghost_suggestion_detailed(
+        &self,
+        text: &str,
+        cursor: usize,
+    ) -> (Option<String>, Option<orchestrator_runtime::predictive::SuggestionTier>) {
         if self.autocomplete.is_some() {
-            return (None, false);
+            return (None, None);
         }
         let mut cursor_byte = cursor.min(text.len());
         while cursor_byte > 0 && !text.is_char_boundary(cursor_byte) {
@@ -113,7 +125,7 @@ impl AgentCockpitApp {
         // Solo sugiere si el cursor está al final del texto o al final de la línea actual.
         let tail_after_cursor = &text[cursor_byte..];
         if !tail_after_cursor.is_empty() && !tail_after_cursor.starts_with('\n') {
-            return (None, false);
+            return (None, None);
         }
         let before_cursor = &text[..cursor_byte];
         let line_start = before_cursor.rfind('\n').map_or(0, |i| i + 1);
@@ -121,7 +133,7 @@ impl AgentCockpitApp {
         let trimmed = current_line.trim_start();
         let trimmed_chars = trimmed.chars().count();
         if trimmed_chars < 2 {
-            return (None, false);
+            return (None, None);
         }
 
         // 1. Argumentos frecuentes y dinámicos de comandos `/slash` (ES + EN, insensible a mayúsculas).
@@ -178,9 +190,12 @@ impl AgentCockpitApp {
                 &peer_names,
                 &model_ids,
             ) {
-                return (Some(suffix), false);
+                return (
+                    Some(suffix),
+                    Some(orchestrator_runtime::predictive::SuggestionTier::SlashArg),
+                );
             }
-            return (None, false);
+            return (None, None);
         }
 
         // Contexto vivo del hilo activo (última respuesta del asistente, archivos, errores, plan).
@@ -356,6 +371,6 @@ impl AgentCockpitApp {
             turn_index: Some(turn_index.as_ref()),
             entity_index: Some(self.workspace_entity_index.as_ref()),
         };
-        predict_ghost_suggestion_with_tier(&pipeline_input, is_non_dev_chat)
+        predict_ghost_suggestion_detailed(&pipeline_input, is_non_dev_chat)
     }
 }

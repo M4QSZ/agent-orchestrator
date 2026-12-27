@@ -431,9 +431,12 @@ impl AgentCockpitApp {
         self.autocomplete = None;
         self.dismissed_ghost_prefix = None;
         self.set_composer_text_and_cursor(next.clone(), next_cursor, window, cx);
-        let (next_g, from_cur) = self.compute_inline_ghost_suggestion_with_tier(&next, next_cursor);
+        let (next_g, next_tier) =
+            self.compute_inline_ghost_suggestion_detailed(&next, next_cursor);
         self.inline_ghost_suggestion = next_g;
-        self.inline_ghost_from_curated = from_cur;
+        self.inline_ghost_tier = next_tier;
+        self.inline_ghost_from_curated =
+            next_tier.is_some_and(orchestrator_runtime::predictive::SuggestionTier::is_curated);
         cx.notify();
     }
 }

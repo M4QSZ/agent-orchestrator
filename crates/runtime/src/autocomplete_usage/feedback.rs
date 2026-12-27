@@ -18,7 +18,25 @@ impl AutocompleteUsage {
     /// Penaliza una sugerencia rechazada explícitamente con `Esc` en TODOS los tiers (frases,
     /// Markov, mid-clause, contextual y curadas) y persiste la supresión entre reinicios.
     pub fn record_dismiss(&mut self, draft: &str, dismissed_suffix: &str) {
-        self.record_dismiss_at(draft, dismissed_suffix, now_unix_secs());
+        self.record_dismiss_with_tier(draft, dismissed_suffix, None, now_unix_secs());
+    }
+
+    pub fn record_dismiss_with_tier(
+        &mut self,
+        draft: &str,
+        dismissed_suffix: &str,
+        tier: Option<crate::predictive::SuggestionTier>,
+        now_secs: u64,
+    ) {
+        self.record_dismiss_at(draft, dismissed_suffix, now_secs);
+        if let Some(t) = tier {
+            let entry = self
+                .tier_calibration
+                .entry(t.as_key().to_string())
+                .or_default();
+            entry.rejects = entry.rejects.saturating_add(2).min(5_000);
+            entry.last_updated_secs = now_secs;
+        }
     }
 
     pub fn record_dismiss_at(&mut self, draft: &str, dismissed_suffix: &str, now_secs: u64) {
@@ -50,11 +68,22 @@ impl AutocompleteUsage {
             now_secs,
         );
         self.telemetry.dismiss_esc = self.telemetry.dismiss_esc.saturating_add(1);
+        self.session_consecutive_rejects = self.session_consecutive_rejects.saturating_add(2).min(12);
     }
 
     /// Registra aceptación explícita (`Tab` o `Ctrl+→`) para cerrar el ciclo de retroalimentación:
     /// acumula telemetría local (KSR) y limpia cualquier supresión previa de esa sugerencia.
     pub fn record_accept(&mut self, draft: &str, accepted_suffix: &str, is_word_accept: bool) {
+        self.record_accept_with_tier(draft, accepted_suffix, is_word_accept, None);
+    }
+
+    pub fn record_accept_with_tier(
+        &mut self,
+        draft: &str,
+        accepted_suffix: &str,
+        is_word_accept: bool,
+        tier: Option<crate::predictive::SuggestionTier>,
+    ) {
         let trimmed_sfx = accepted_suffix.trim();
         if trimmed_sfx.is_empty() {
             return;
@@ -68,6 +97,16 @@ impl AutocompleteUsage {
             .telemetry
             .chars_saved
             .saturating_add(accepted_suffix.chars().count() as u64);
+        self.session_consecutive_rejects = 0;
+
+        if let Some(t) = tier {
+            let entry = self
+                .tier_calibration
+                .entry(t.as_key().to_string())
+                .or_default();
+            entry.accepts = entry.accepts.saturating_add(1).min(5_000);
+            entry.last_updated_secs = now_unix_secs();
+        }
 
         let rkey = Self::rejection_key(draft, accepted_suffix);
         self.session_rejected.remove(&rkey);
@@ -88,8 +127,27 @@ impl AutocompleteUsage {
 
     /// Registra un rechazo implícito cuando el usuario escribe divergiendo de la sugerencia mostrada.
     pub fn record_implicit_reject(&mut self, draft: &str, shown_suffix: &str) {
+        self.record_implicit_reject_with_tier(draft, shown_suffix, None);
+    }
+
+    pub fn record_implicit_reject_with_tier(
+        &mut self,
+        draft: &str,
+        shown_suffix: &str,
+        tier: Option<crate::predictive::SuggestionTier>,
+    ) {
         if shown_suffix.trim().is_empty() {
             return;
+        }
+        self.telemetry.implicit_reject = self.telemetry.implicit_reject.saturating_add(1);
+        self.session_consecutive_rejects = self.session_consecutive_rejects.saturating_add(1).min(12);
+        if let Some(t) = tier {
+            let entry = self
+                .tier_calibration
+                .entry(t.as_key().to_string())
+                .or_default();
+            entry.rejects = entry.rejects.saturating_add(1).min(5_000);
+            entry.last_updated_secs = now_unix_secs();
         }
         if self.session_rejected.len() >= 128 {
             self.session_rejected.retain(|_, v| *v >= 2);
@@ -100,6 +158,18 @@ impl AutocompleteUsage {
         let rkey = Self::rejection_key(draft, shown_suffix);
         let count = self.session_rejected.entry(rkey).or_insert(0);
         *count = count.saturating_add(1).min(6);
+    }
+
+    pub fn tier_calibration_entry(
+        &self,
+        tier: crate::predictive::SuggestionTier,
+    ) -> Option<&crate::predictive::TierCalibrationEntry> {
+        self.tier_calibration.get(tier.as_key())
+    }
+
+    pub fn tier_score_adjustment(&self, tier: crate::predictive::SuggestionTier) -> i32 {
+        self.tier_calibration_entry(tier)
+            .map_or(0, crate::predictive::TierCalibrationEntry::score_adjustment)
     }
 
     /// Devuelve `true` si la sugerencia `(draft, suffix)` fue descartada con `Esc` o ignorada

@@ -658,3 +658,83 @@ fn round5_me_he_homograph_and_nunca_base_ngrams_regressions() {
     assert_eq!(predict_base_ngram("nunca has ", false).as_deref(), Some("probado"));
     assert_eq!(predict_base_ngram("siempre has ", false).as_deref(), Some("probado"));
 }
+
+#[test]
+fn adaptive_calibration_style_profile_and_context_markov() {
+    use crate::predictive::{SuggestionTier, passes_interaction_cost_gate};
+
+    let now = 1_800_000_000u64;
+    let mut usage = AutocompleteUsage::default();
+
+    // 1. Style profile learns lowercase preference and word-accept length tightening.
+    for _ in 0..5 {
+        usage.record_phrase_at("revisa el modulo de red", "/proj/a", now);
+    }
+    assert!(usage.style_profile.prefers_lowercase());
+    assert_eq!(
+        usage
+            .style_profile
+            .adapt_suffix_casing("listo. ", "Revisa los cambios", SuggestionTier::Curated),
+        "revisa los cambios"
+    );
+    assert_eq!(
+        usage
+            .style_profile
+            .adapt_suffix_casing("listo. ", "API endpoint", SuggestionTier::Curated),
+        "API endpoint"
+    );
+    for _ in 0..5 {
+        usage.record_accept_with_tier("revisa ", "el ", true, Some(SuggestionTier::Markov));
+    }
+    assert_eq!(
+        usage.style_profile.effective_max_clause_chars(&usage.telemetry),
+        42
+    );
+    assert!(usage.tier_score_adjustment(SuggestionTier::Markov) > 15);
+
+    // 2. Repeated dismissals on a tier demote it and activate fatigue gate on low-score fallbacks.
+    for _ in 0..4 {
+        usage.record_dismiss_with_tier("hola ", "mundo", Some(SuggestionTier::Curated), now);
+    }
+    assert!(usage.tier_score_adjustment(SuggestionTier::Curated) < -30);
+    assert!(!passes_interaction_cost_gate(
+        SuggestionTier::Curated,
+        150,
+        10,
+        usage.session_consecutive_rejects,
+        usage.tier_calibration_entry(SuggestionTier::Curated),
+    ));
+    // High-confidence personal habit still passes even under session fatigue.
+    assert!(passes_interaction_cost_gate(
+        SuggestionTier::PhrasePrefix,
+        560,
+        14,
+        usage.session_consecutive_rejects,
+        usage.tier_calibration_entry(SuggestionTier::PhrasePrefix),
+    ));
+    // 1-char generic fallback is suppressed (0 net keystrokes saved).
+    assert!(!passes_interaction_cost_gate(
+        SuggestionTier::BaseNgram,
+        240,
+        1,
+        0,
+        None,
+    ));
+
+    // 3. Context-boosted interpolated Markov prefers active-turn domain word on tied habits.
+    let mut m_usage = AutocompleteUsage::default();
+    for _ in 0..3 {
+        m_usage.record_phrase_at("revisa el parser ahora", "/proj/a", now - 60);
+        m_usage.record_phrase_at("revisa el router ahora", "/proj/a", now - 60);
+    }
+    let idx = TurnPredictionIndex::build(&TurnPredictionInput {
+        last_ai_markdown: "Modifique el `router` y los tests de router.".into(),
+        prefer_spanish_ui: true,
+        ..Default::default()
+    });
+    let (sc, pred) = m_usage
+        .predict_next_phrase_contextual_scored("revisa el ", "/proj/a", Some(&idx), now)
+        .expect("context-boosted markov must predict");
+    assert!(pred.starts_with("router"), "expected `router`, got `{pred}`");
+    assert!(sc >= 300, "expected calibrated trigram confidence >= 300, got {sc}");
+}

@@ -78,6 +78,8 @@ pub struct PredictiveTelemetry {
     #[serde(default)]
     pub dismiss_esc: u64,
     #[serde(default)]
+    pub implicit_reject: u64,
+    #[serde(default)]
     pub chars_saved: u64,
 }
 
@@ -136,10 +138,19 @@ pub struct AutocompleteUsage {
     /// Local acceptance / dismissal counters for offline KSR & Precision@Show diagnostics.
     #[serde(default)]
     pub telemetry: PredictiveTelemetry,
+    /// Calibración adaptativa Beta-Bernoulli por tier de sugerencia (`phrase_prefix`, `markov`, etc.).
+    #[serde(default, skip_serializing_if = "HashMap::is_empty")]
+    pub tier_calibration: HashMap<String, crate::predictive::TierCalibrationEntry>,
+    /// Perfil ligero de estilo del usuario (mayúsculas/minúsculas y longitud preferida).
+    #[serde(default)]
+    pub style_profile: crate::predictive::PredictiveStyleProfile,
     /// In-memory session suppression counts (explicit `Esc` = 3, typed-past ignore = +1)
     /// keyed by `(folded_tail, folded_suffix)` so unwanted suggestions across ALL tiers stay silent.
     #[serde(skip)]
     pub session_rejected: HashMap<String, u8>,
+    /// Rechazos consecutivos en la sesión actual (sube el umbral de confianza para respetar flujo).
+    #[serde(skip)]
+    pub session_consecutive_rejects: u8,
 }
 
 pub fn now_unix_secs() -> u64 {

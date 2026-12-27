@@ -16,6 +16,19 @@ impl AutocompleteUsage {
         active_project_dir: &str,
         now_secs: u64,
     ) -> Option<String> {
+        self.predict_next_phrase_contextual_scored(draft, active_project_dir, None, now_secs)
+            .map(|(_, s)| s)
+    }
+
+    /// Predictor Markov 2026 con interpolación trigrama+bigrama, boost por vocabulario del turno
+    /// activo (`TurnPredictionIndex`) y score de confianza calibrado (`260..=395`).
+    pub fn predict_next_phrase_contextual_scored(
+        &self,
+        draft: &str,
+        active_project_dir: &str,
+        turn_index: Option<&crate::predictive::TurnPredictionIndex>,
+        now_secs: u64,
+    ) -> Option<(i32, String)> {
         if self.next_word_bigrams.is_empty() && self.next_word_trigrams.is_empty() {
             return None;
         }
@@ -44,18 +57,23 @@ impl AutocompleteUsage {
                 None
             };
             let mut chain: Vec<String> = Vec::with_capacity(4);
+            let mut first_meta: Option<(bool, bool, f32)> = None;
             for step in 0..4 {
-                let Some((word, _from_trigram, strong)) = self.pick_best_next_word(
+                let Some((word, from_trigram, strong, top1_p)) = self.pick_best_next_word(
                     prev2.as_deref(),
                     &prev1,
                     None,
                     active_project_dir,
+                    turn_index,
                     now_secs,
                 ) else {
                     break;
                 };
                 if step > 0 && !strong {
                     break;
+                }
+                if first_meta.is_none() {
+                    first_meta = Some((from_trigram, strong, top1_p));
                 }
                 let folded_w = fold_spanish(&word);
                 if !used_folded.insert(folded_w) {
@@ -66,7 +84,12 @@ impl AutocompleteUsage {
                 prev2 = Some(prev1);
                 prev1 = next_key;
             }
-            (!chain.is_empty()).then(|| chain.join(" "))
+            if chain.is_empty() {
+                return None;
+            }
+            let (from_tri, strong, top1_p) = first_meta.unwrap_or((false, false, 0.4));
+            let score = markov_confidence_score(from_tri, strong, top1_p, chain.len().saturating_sub(1));
+            Some((score, chain.join(" ")))
         } else {
             let partial = spans.last()?;
             // Never append a word completion after trailing punctuation (e.g. `"revisa esto."` -> `"s"`).
@@ -119,11 +142,12 @@ impl AutocompleteUsage {
                 let mut cur_prev1 = matched_key.to_string();
                 let mut rest: Vec<String> = Vec::with_capacity(3);
                 for step in 0..3 {
-                    let Some((word, _from_trigram, strong)) = self.pick_best_next_word(
+                    let Some((word, _from_trigram, strong, _)) = self.pick_best_next_word(
                         cur_prev2.as_deref(),
                         &cur_prev1,
                         None,
                         active_project_dir,
+                        turn_index,
                         now_secs,
                     ) else {
                         break;
@@ -140,10 +164,11 @@ impl AutocompleteUsage {
                     cur_prev2 = Some(cur_prev1);
                     cur_prev1 = next_key;
                 }
+                let score = markov_confidence_score(false, !rest.is_empty(), 0.55, rest.len());
                 return if rest.is_empty() {
-                    Some(word_suffix)
+                    Some((score, word_suffix))
                 } else {
-                    Some(format!("{word_suffix} {}", rest.join(" ")))
+                    Some((score, format!("{word_suffix} {}", rest.join(" "))))
                 };
             }
             let prev1 = crate::predictive::ngram_key_spanish(spans[spans.len() - 2].raw);
@@ -154,11 +179,12 @@ impl AutocompleteUsage {
             } else {
                 None
             };
-            let (first_word, _, _) = self.pick_best_next_word(
+            let (first_word, first_tri, first_strong, first_top1_p) = self.pick_best_next_word(
                 prev2.as_deref(),
                 &prev1,
                 Some((&partial.folded, partial_chars)),
                 active_project_dir,
+                turn_index,
                 now_secs,
             )?;
             let word_suffix: String = first_word.chars().skip(partial_chars).collect();
@@ -172,11 +198,12 @@ impl AutocompleteUsage {
             let mut cur_prev1 = crate::predictive::ngram_key_spanish(&first_word);
             let mut rest: Vec<String> = Vec::with_capacity(3);
             for _ in 0..3 {
-                let Some((word, _from_trigram, strong)) = self.pick_best_next_word(
+                let Some((word, _from_trigram, strong, _)) = self.pick_best_next_word(
                     cur_prev2.as_deref(),
                     &cur_prev1,
                     None,
                     active_project_dir,
+                    turn_index,
                     now_secs,
                 ) else {
                     break;
@@ -193,10 +220,11 @@ impl AutocompleteUsage {
                 cur_prev2 = Some(cur_prev1);
                 cur_prev1 = next_key;
             }
+            let score = markov_confidence_score(first_tri, first_strong, first_top1_p, rest.len());
             if rest.is_empty() {
-                Some(word_suffix)
+                Some((score, word_suffix))
             } else {
-                Some(format!("{word_suffix} {}", rest.join(" ")))
+                Some((score, format!("{word_suffix} {}", rest.join(" "))))
             }
         }
     }
@@ -207,9 +235,16 @@ impl AutocompleteUsage {
         prev1: &str,
         partial_prefix: Option<(&str, usize)>,
         active_project_dir: &str,
+        turn_index: Option<&crate::predictive::TurnPredictionIndex>,
         now_secs: u64,
-    ) -> Option<(String, bool, bool)> {
-        // 1. Trigram lookup first (preserve Spanish diacritics; fallback to folded key for legacy data).
+    ) -> Option<(String, bool, bool, f32)> {
+        let bi_entries_opt = self.next_word_bigrams.get(prev1).or_else(|| {
+            let folded = fold_spanish(prev1);
+            (folded != prev1)
+                .then(|| self.next_word_bigrams.get(&folded))
+                .flatten()
+        });
+        // 1. Trigram lookup first (interpolado con bigrama + contexto del turno activo).
         if let Some(p2) = prev2 {
             let tri_key = format!("{p2} {prev1}");
             let entries_opt = self.next_word_trigrams.get(&tri_key).or_else(|| {
@@ -221,10 +256,12 @@ impl AutocompleteUsage {
             if let Some(entries) = entries_opt
                 && let Some(best) = best_entry_matching(
                     entries,
+                    bi_entries_opt.map(Vec::as_slice),
                     Some(p2),
                     prev1,
                     partial_prefix,
                     active_project_dir,
+                    turn_index,
                     now_secs,
                 )
                 && (best.count >= 2 || partial_prefix.is_some())
@@ -233,23 +270,19 @@ impl AutocompleteUsage {
                 let strong = best.count >= 2
                     && entropy <= MAX_ENTROPY_CHAIN_BITS
                     && top1_p >= MIN_TOP1_PROB_CHAIN;
-                return Some((best.word.clone(), true, strong));
+                return Some((best.word.clone(), true, strong, top1_p));
             }
         }
         // 2. Backoff to bigram lookup (require >= 2 occurrences so one-off typos/rants never chain).
-        let bi_entries_opt = self.next_word_bigrams.get(prev1).or_else(|| {
-            let folded = fold_spanish(prev1);
-            (folded != prev1)
-                .then(|| self.next_word_bigrams.get(&folded))
-                .flatten()
-        });
         if let Some(entries) = bi_entries_opt
             && let Some(best) = best_entry_matching(
                 entries,
+                None,
                 prev2,
                 prev1,
                 partial_prefix,
                 active_project_dir,
+                turn_index,
                 now_secs,
             )
             && best.count >= 2
@@ -258,7 +291,7 @@ impl AutocompleteUsage {
             let strong = best.count >= 2
                 && entropy <= MAX_ENTROPY_CHAIN_BITS
                 && top1_p >= MIN_TOP1_PROB_CHAIN;
-            return Some((best.word.clone(), false, strong));
+            return Some((best.word.clone(), false, strong, top1_p));
         }
         // 3. Backoff O(k) por lema verbal (`corre los tests` -> `está corriendo ` sugiere `los tests`).
         if let Some(lemma) = crate::predictive::morphology::lemmatize_verb(prev1) {
@@ -316,11 +349,47 @@ impl AutocompleteUsage {
                 }
             }
             if let Some((_, word, strong)) = best_lemma {
-                return Some((word, false, strong));
+                return Some((word, false, strong, 0.45));
             }
         }
         None
     }
+}
+
+fn markov_confidence_score(from_trigram: bool, strong: bool, top1_p: f32, extra_words: usize) -> i32 {
+    let tri_bonus = if from_trigram { 35 } else { 0 };
+    let strong_bonus = if strong { 25 } else { 0 };
+    let prob_bonus = (top1_p.clamp(0.0, 1.0) * 30.0).round() as i32;
+    let chain_bonus = (extra_words.min(3) as i32) * 14;
+    260 + tri_bonus + strong_bonus + prob_bonus + chain_bonus
+}
+
+fn context_word_bonus(word: &str, turn_index: Option<&crate::predictive::TurnPredictionIndex>) -> i32 {
+    let Some(tidx) = turn_index else {
+        return 0;
+    };
+    let folded = fold_spanish(word);
+    if folded.len() < 3 {
+        return 0;
+    }
+    if tidx.domain_words.iter().any(|(w, _, _)| w == &folded) {
+        return 24;
+    }
+    if tidx
+        .backtick_symbols
+        .iter()
+        .any(|s| fold_spanish(s) == folded)
+    {
+        return 28;
+    }
+    if tidx.recent_files.iter().any(|p| {
+        let base = p.rsplit('/').next().unwrap_or(p);
+        let stem = base.split('.').next().unwrap_or(base);
+        fold_spanish(stem) == folded
+    }) {
+        return 26;
+    }
+    0
 }
 
 fn distribution_entropy_and_top1_prob(entries: &[NextWordEntry], best_count: u32) -> (f32, f32) {
@@ -353,10 +422,12 @@ fn ngram_project_bonus(entry_project: &str, active_project_dir: &str) -> i32 {
 
 fn best_entry_matching<'a>(
     entries: &'a [NextWordEntry],
+    bigram_interp: Option<&[NextWordEntry]>,
     prev2: Option<&str>,
     prev1: &str,
     partial_prefix: Option<(&str, usize)>,
     active_project_dir: &str,
+    turn_index: Option<&crate::predictive::TurnPredictionIndex>,
     now_secs: u64,
 ) -> Option<&'a NextWordEntry> {
     let mut best: Option<(i32, &NextWordEntry)> = None;
@@ -372,13 +443,21 @@ fn best_entry_matching<'a>(
                 continue;
             }
         }
-        let gram = crate::predictive::spanish_grammar_score(prev2, prev1, &e.word);
+        let gram = crate::predictive::spanish_grammar::bilingual_grammar_score(prev2, prev1, &e.word);
         if gram <= -90 {
             continue;
         }
+        let interp_bonus = bigram_interp.map_or(0, |bi| {
+            let e_fold = fold_spanish(&e.word);
+            bi.iter()
+                .find(|b| fold_spanish(&b.word) == e_fold)
+                .map_or(0, |b| (b.count.min(5) as i32 * 18) / 5)
+        });
         let sc = frecency_score(e.count, e.last_used_secs, now_secs)
             + gram
-            + ngram_project_bonus(&e.project_dir, active_project_dir);
+            + ngram_project_bonus(&e.project_dir, active_project_dir)
+            + interp_bonus
+            + context_word_bonus(&e.word, turn_index);
         if best.as_ref().is_none_or(|(b, _)| sc > *b) {
             best = Some((sc, e));
         }

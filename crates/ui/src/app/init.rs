@@ -1262,6 +1262,7 @@ impl AgentCockpitApp {
             autocomplete: None,
             inline_ghost_suggestion: None,
             inline_ghost_from_curated: false,
+            inline_ghost_tier: None,
             dismissed_ghost_prefix: None,
             last_ghost_text: String::new(),
             prediction_index_cache: std::sync::Mutex::new(None),

@@ -5,6 +5,7 @@ impl AgentCockpitApp {
         self.autocomplete = None;
         self.inline_ghost_suggestion = None;
         self.inline_ghost_from_curated = false;
+        self.inline_ghost_tier = None;
         self.dismissed_ghost_prefix = None;
         self.last_ghost_text.clear();
     }
@@ -13,12 +14,17 @@ impl AgentCockpitApp {
         let Some(dismissed) = self.inline_ghost_suggestion.take() else {
             return;
         };
+        let tier = self.inline_ghost_tier.take();
         let draft = self.prompt_input.read(cx).value().to_string();
         let current_line = draft.rsplit('\n').next().unwrap_or(&draft);
         let trimmed_line = current_line.trim_start().to_string();
         let trimmed_draft = draft.trim_start().to_string();
-        self.autocomplete_usage
-            .record_dismiss(&trimmed_line, &dismissed);
+        self.autocomplete_usage.record_dismiss_with_tier(
+            &trimmed_line,
+            &dismissed,
+            tier,
+            orchestrator_runtime::autocomplete_usage::now_unix_secs(),
+        );
         self.autocomplete_usage.save_async();
         self.inline_ghost_from_curated = false;
         self.dismissed_ghost_prefix = Some(trimmed_draft);
@@ -54,6 +60,7 @@ impl AgentCockpitApp {
         let Some(suffix) = self.inline_ghost_suggestion.take() else {
             return false;
         };
+        let tier = self.inline_ghost_tier.take();
         let (current, cursor) = {
             let input = self.prompt_input.read(cx);
             (input.value().to_string(), input.cursor())
@@ -65,15 +72,19 @@ impl AgentCockpitApp {
             .next()
             .unwrap_or(&current)
             .trim_start();
-        self.autocomplete_usage.record_accept(cur_line, &suffix, false);
+        self.autocomplete_usage
+            .record_accept_with_tier(cur_line, &suffix, false, tier);
         self.autocomplete_usage.save_async();
         let (next, next_cursor) = apply_inline_ghost_full(&current, cursor, &suffix);
         self.last_ghost_text = next.clone();
         self.dismissed_ghost_prefix = None;
         self.set_composer_text_and_cursor(next.clone(), next_cursor, window, cx);
-        let (next_g, from_cur) = self.compute_inline_ghost_suggestion_with_tier(&next, next_cursor);
+        let (next_g, next_tier) =
+            self.compute_inline_ghost_suggestion_detailed(&next, next_cursor);
         self.inline_ghost_suggestion = next_g;
-        self.inline_ghost_from_curated = from_cur;
+        self.inline_ghost_tier = next_tier;
+        self.inline_ghost_from_curated =
+            next_tier.is_some_and(orchestrator_runtime::predictive::SuggestionTier::is_curated);
         cx.notify();
         true
     }
@@ -87,6 +98,7 @@ impl AgentCockpitApp {
         let Some(suffix) = self.inline_ghost_suggestion.take() else {
             return false;
         };
+        let tier = self.inline_ghost_tier;
         let (current, cursor) = {
             let input = self.prompt_input.read(cx);
             (input.value().to_string(), input.cursor())
@@ -102,16 +114,18 @@ impl AgentCockpitApp {
         let accepted_len = suffix.len().saturating_sub(rest.len());
         let accepted_chunk = &suffix[..accepted_len];
         self.autocomplete_usage
-            .record_accept(cur_line, accepted_chunk, true);
+            .record_accept_with_tier(cur_line, accepted_chunk, true, tier);
         self.autocomplete_usage.save_async();
         self.last_ghost_text = next.clone();
         self.dismissed_ghost_prefix = None;
         self.set_composer_text_and_cursor(next.clone(), next_cursor, window, cx);
         if rest.is_empty() {
-            let (next_g, from_cur) =
-                self.compute_inline_ghost_suggestion_with_tier(&next, next_cursor);
+            let (next_g, next_tier) =
+                self.compute_inline_ghost_suggestion_detailed(&next, next_cursor);
             self.inline_ghost_suggestion = next_g;
-            self.inline_ghost_from_curated = from_cur;
+            self.inline_ghost_tier = next_tier;
+            self.inline_ghost_from_curated =
+                next_tier.is_some_and(orchestrator_runtime::predictive::SuggestionTier::is_curated);
         } else {
             self.inline_ghost_suggestion = Some(rest);
         }

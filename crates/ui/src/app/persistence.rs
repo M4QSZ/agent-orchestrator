@@ -1040,7 +1040,7 @@ impl AgentCockpitApp {
             .dismissed_ghost_prefix
             .as_deref()
             .is_some_and(|d| trimmed_draft.starts_with(d));
-        let (next_ghost, next_from_curated) = if self.autocomplete.is_none()
+        let (next_ghost, next_tier) = if self.autocomplete.is_none()
             && !is_empty
             && !suppressed_by_esc
             && text_snap.len() <= 2_048
@@ -1059,9 +1059,9 @@ impl AgentCockpitApp {
                 )
             {
                 if trimmed_rest.is_empty() {
-                    self.compute_inline_ghost_suggestion_with_tier(&text_snap, cursor_snap)
+                    self.compute_inline_ghost_suggestion_detailed(&text_snap, cursor_snap)
                 } else {
-                    (Some(trimmed_rest), self.inline_ghost_from_curated)
+                    (Some(trimmed_rest), self.inline_ghost_tier)
                 }
             } else {
                 // Track implicit typed-through rejection when the user diverges >=2 chars past a
@@ -1080,16 +1080,21 @@ impl AgentCockpitApp {
                         .next()
                         .unwrap_or(&self.last_ghost_text)
                         .trim_start();
-                    self.autocomplete_usage
-                        .record_implicit_reject(prev_line, prev_ghost);
+                    self.autocomplete_usage.record_implicit_reject_with_tier(
+                        prev_line,
+                        prev_ghost,
+                        self.inline_ghost_tier,
+                    );
                 }
-                self.compute_inline_ghost_suggestion_with_tier(&text_snap, cursor_snap)
+                self.compute_inline_ghost_suggestion_detailed(&text_snap, cursor_snap)
             }
         } else {
-            (None, false)
+            (None, None)
         };
         self.last_ghost_text = text_snap.clone();
-        self.inline_ghost_from_curated = next_from_curated;
+        self.inline_ghost_tier = next_tier;
+        self.inline_ghost_from_curated =
+            next_tier.is_some_and(orchestrator_runtime::predictive::SuggestionTier::is_curated);
         let ghost_changed = self.inline_ghost_suggestion != next_ghost;
         if ghost_changed {
             self.inline_ghost_suggestion = next_ghost;
