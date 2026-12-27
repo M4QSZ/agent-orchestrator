@@ -487,7 +487,7 @@ internal fun CockpitActivity.addAssistantCard(
     analyzedFiles: JSONArray? = null,
     taskPlan: JSONObject? = null,
 ) {
-    val cardView = column().apply { setPadding(dp(2), dp(chatReading.answerTop), dp(2), dp(chatReading.answerBottom)) }
+    val cardView = column().apply { setPadding(0, dp(chatReading.answerTop), 0, dp(chatReading.answerBottom)) }
     val brand = CockpitBrandIcons.resolve(providerHint, modelLabel)
     val brandAccent = CockpitBrandIcons.accentColor(brand)
 
