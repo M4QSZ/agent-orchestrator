@@ -347,7 +347,6 @@ impl AgentCockpitApp {
     /// Indicador concéntrico de cuota en la tarjeta de perfil del pie lateral:
     /// anillo exterior = 5h / diaria, anillo interior = semanal (solo semanal si no hay diaria).
     pub(in crate::app) fn render_footer_quota_rings(&self, cx: &mut Context<Self>) -> impl IntoElement {
-        let is_dark = cx.theme().is_dark();
         let (active_kind, active_model_id) = if self.automatic_model() {
             let draft_txt = self.prompt_input.read(cx).value().to_string();
             let has_imgs = self.attachments.iter().any(|a| a.is_image);
@@ -363,7 +362,7 @@ impl AgentCockpitApp {
         };
         let (daily_5h, weekly) =
             Self::model_quota_ring_values(&self.account_telemetry, active_kind, &active_model_id);
-        let pal = floating_palette(is_dark);
+        let pal = crate::theme::current_palette();
         let row_hover = pal.row_hover;
         let hover_telemetry = self.account_telemetry.clone();
         let hover_model_id = active_model_id.clone();
@@ -373,8 +372,11 @@ impl AgentCockpitApp {
             crate::i18n::t("Live Quotas", "Cuotas en vivo").to_string(),
         )
         .flex_shrink_0()
-        .size(ui_px(26.))
+        .size(ui_px(44.))
         .rounded_full()
+        .bg(pal.pill_bg)
+        .border_1()
+        .border_color(pal.hairline)
         .flex()
         .items_center()
         .justify_center()
@@ -389,9 +391,7 @@ impl AgentCockpitApp {
                 cx,
             )
         })
-        .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
         .on_click(cx.listener(|this, _, _, cx| {
-            cx.stop_propagation();
             if this.active_modal == Some(ActiveModal::Quotas) {
                 this.active_modal = None;
                 this.modal_standalone = false;

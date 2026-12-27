@@ -626,7 +626,7 @@ impl AgentCockpitApp {
                             .overflow_y_scroll()
                             .px(ui_px(BODY_INSET))
                             .pt_1()
-                            .pb(ui_px(16.))
+                            .pb(ui_px(72.))
                             .child(
                                 v_flex()
                                     .gap(ui_px(12.))
@@ -1429,6 +1429,21 @@ impl AgentCockpitApp {
                             )
                     }),
             )
+            .child({
+                let fade_base: gpui::Hsla = if is_overlay {
+                    gpui::rgb_to_hsla(pal.popover)
+                } else {
+                    gpui::rgb_to_hsla(pal.card)
+                };
+                let fade_alpha = if native_glass {
+                    0.55
+                } else if simulated_glass {
+                    0.88
+                } else {
+                    0.98
+                };
+                main_chat::chat_scrim(fade_base, fade_alpha, 76., false)
+            })
             .child(self.render_sidebar_footer(is_fullscreen, cx))
     }
 
