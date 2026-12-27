@@ -1,6 +1,6 @@
 //! The navigation glyph is static. Only the full pet in a chat or editor
 //! listens for pointer movement, in window coordinates after layout.
-use super::{Playback, clip, simple};
+use super::{Playback, beta_raster, clip, simple};
 use crate::readability::ui_px;
 use gpui::*;
 use gpui_kit::component::ActiveTheme as _;
@@ -44,16 +44,26 @@ fn icon_image(id: &str, color: u32, pixels: u32) -> Arc<RenderImage> {
         .or_insert_with(|| {
             // Downsample the coverage mask once at the display's native scale.
             // Sampling the 128px artwork directly skips strokes on small icons.
-            let source = simple::glyph(Some(id), color);
+            let beta = beta_raster::BetaDesign::parse(id);
+            let source = match beta {
+                Some(design) => beta_raster::glyph(design, color),
+                None => simple::glyph(Some(id), color),
+            };
             let mut image = image::imageops::resize(
                 &source,
                 pixels,
                 pixels,
                 image::imageops::FilterType::CatmullRom,
             );
-            let [_, r, g, b] = color.to_be_bytes();
-            for p in image.pixels_mut() {
-                p.0[..3].copy_from_slice(&[b, g, r]);
+            if beta.is_some() {
+                for p in image.pixels_mut() {
+                    p.0.swap(0, 2);
+                }
+            } else {
+                let [_, r, g, b] = color.to_be_bytes();
+                for p in image.pixels_mut() {
+                    p.0[..3].copy_from_slice(&[b, g, r]);
+                }
             }
             Arc::new(RenderImage::new(vec![image::Frame::new(image)]))
         })

@@ -11,7 +11,7 @@ mod native;
 mod placement;
 pub(super) mod presets;
 mod stage;
-pub(super) use art::{has_art, icon, picker, simple, tracking_with_pose};
+pub(super) use art::{beta_raster, has_art, icon, picker, simple, tracking_with_pose};
 
 pub(super) const MEMORY_ICON_SVG: &[u8] = br#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M12 5a3 3 0 1 0-5.997.125 4 4 0 0 0-2.526 5.77 4 4 0 0 0 .556 6.588A4 4 0 1 0 12 18Z"/><path d="M12 5a3 3 0 1 1 5.997.125 4 4 0 0 1 2.526 5.77 4 4 0 0 1-.556 6.588A4 4 0 1 1 12 18Z"/><path d="M15 13a4.5 4.5 0 0 1-3-4 4.5 4.5 0 0 1-3 4"/><path d="M12 18v-5"/></svg>"#;
 
@@ -23,8 +23,13 @@ mod thumbnail;
 pub(super) use thumbnail::mobile_icon;
 
 /// Resolves any assistant profile (including legacy saved pixel IDs or icon-only profiles)
-/// to a smooth vector `simple:<shape>:<eyes>:<rrggbb>` identifier.
+/// to a smooth vector identifier (`simple:`, `glass:`, or `beta:`).
 pub(super) fn effective_pet_id(bot: &PersonalBotConfig) -> String {
+    if let Some(raw) = bot.pet_id()
+        && let Some(beta) = beta_raster::BetaDesign::parse(raw)
+    {
+        return beta.id();
+    }
     simple::Simple::resolve(bot.pet_id(), bot.accent_rgb_u32()).id()
 }
 

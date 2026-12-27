@@ -362,10 +362,10 @@ impl AgentCockpitApp {
                 selected,
                 draft.accent_rgb_u32(),
                 english,
-                |this: &mut Self, pet, color, _| {
+                |this: &mut Self, pet_id, color, _| {
                     let draft = &mut this.bot_draft;
-                    if let Some(pet) = pet {
-                        draft.pet_id = Some(pet.id());
+                    if let Some(pet_id) = pet_id {
+                        draft.pet_id = Some(pet_id);
                     }
                     draft.accent_hex = format!("#{color:06x}");
                 },

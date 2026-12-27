@@ -1,5 +1,5 @@
 //! Reusable vector thumbnails and sprite strips for paired devices.
-use super::simple;
+use super::{beta_raster, simple};
 use std::{
     collections::VecDeque,
     sync::{LazyLock, Mutex},
@@ -9,9 +9,25 @@ use std::{
 // the tenth is a blink. Paired clients animate locally without pointer traffic.
 fn mobile_gaze(id: &str) -> Option<image::RgbaImage> {
     use image::GenericImage;
-    let pet = simple::Simple::parse(id).or_else(|| simple::Simple::migrate_legacy(id, 0))?;
     let side = 128u32;
     let mut strip = image::RgbaImage::new(side * 5, side * 2);
+    if let Some(beta) = beta_raster::BetaDesign::parse(id) {
+        for frame in 0..10 {
+            let sprite = beta_raster::render_frame(
+                beta,
+                if frame == 9 { 4 } else { frame as usize },
+                frame == 9,
+                0,
+                false,
+                "idle",
+                0,
+                1,
+            );
+            strip.copy_from(&sprite, frame % 5 * side, frame / 5 * side).ok()?;
+        }
+        return Some(strip);
+    }
+    let pet = simple::Simple::parse(id).or_else(|| simple::Simple::migrate_legacy(id, 0))?;
     for frame in 0..10 {
         let sprite = pet.render(
             if frame == 9 { 4 } else { frame as usize },
@@ -30,9 +46,15 @@ fn mobile_gaze(id: &str) -> Option<image::RgbaImage> {
 // clock, so motion never depends on the network snapshot refresh rate.
 fn mobile_stride(id: &str) -> Option<image::RgbaImage> {
     use image::GenericImage;
-    let pet = simple::Simple::parse(id).or_else(|| simple::Simple::migrate_legacy(id, 0))?;
+    let resolved_id = if let Some(beta) = beta_raster::BetaDesign::parse(id) {
+        beta.id()
+    } else {
+        simple::Simple::parse(id)
+            .or_else(|| simple::Simple::migrate_legacy(id, 0))?
+            .id()
+    };
     let side = 128u32;
-    let clip = super::art::desktop_clip(&pet.id(), "walk", false)?;
+    let clip = super::art::desktop_clip(&resolved_id, "walk", false)?;
     let count = clip.frame_count() as u32;
     let mut strip = image::RgbaImage::new(side * 4, side);
     for i in 0..4 {
@@ -82,7 +104,13 @@ pub(in crate::app) fn mobile_icon(id: &str, action: &'static str, accent: u32) -
     } else if action == "gaze" {
         mobile_gaze(id)?
     } else if action == "head" {
-        simple::glyph(Some(id), accent)
+        if let Some(beta) = beta_raster::BetaDesign::parse(id) {
+            beta_raster::glyph(beta, accent)
+        } else {
+            simple::glyph(Some(id), accent)
+        }
+    } else if let Some(beta) = beta_raster::BetaDesign::parse(id) {
+        beta_raster::render_frame(beta, 4, false, 0, false, "idle", 0, 1)
     } else {
         let pet = simple::Simple::parse(id).or_else(|| simple::Simple::migrate_legacy(id, accent))?;
         pet.render(4, false, 0, false)

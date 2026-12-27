@@ -1,5 +1,6 @@
 //! One-shot editor for trusted phones. The regular state snapshot carries no
 //! editor thumbnails, personality, notes or local paths for this feature.
+use super::desktop_pet::beta_raster::BetaDesign;
 use super::desktop_pet::simple::{COLORS, EYES, SHAPES, Simple};
 use super::*;
 use serde_json::{Value, json};
@@ -19,6 +20,8 @@ fn preview(request: &Value) -> Result<Value, String> {
         .ok_or("Color inválido")?;
     let image = if id.is_empty() {
         desktop_pet::mobile_icon("", "head", color)
+    } else if let Some(beta) = BetaDesign::parse(id) {
+        desktop_pet::mobile_icon(&beta.with_color(color).id(), "idle", color)
     } else {
         let mut simple = Simple::parse(id).ok_or("Figura inválida")?;
         simple.color = color;
@@ -92,6 +95,9 @@ impl Save {
         }
         let pet = if self.pet.is_empty() {
             None
+        } else if let Some(beta) = BetaDesign::parse(&self.pet) {
+            let rgb = u32::from_str_radix(&color, 16).map_err(|_| "Color inválido")?;
+            Some(beta.with_color(rgb).id())
         } else if let Some(mut s) = Simple::parse(&self.pet) {
             s.color = u32::from_str_radix(&color, 16).map_err(|_| "Color inválido")?;
             Some(s.id())

@@ -3,6 +3,8 @@
 #[path = "head.rs"]
 mod head;
 pub(crate) use head::{icon, tracking_with_pose};
+#[path = "beta_raster.rs"]
+pub(crate) mod beta_raster;
 #[path = "simple.rs"]
 pub(crate) mod simple;
 #[path = "picker.rs"]
@@ -95,10 +97,10 @@ pub(crate) fn orient(mut pixels: image::RgbaImage, pose: &str) -> image::RgbaIma
 #[path = "cache.rs"]
 mod cache;
 
-/// Only original procedural vector pets (`simple:<shape>:<eyes>:<rrggbb>`) are supported
-/// in the catalog & picker. Pixel-art sprites are completely eliminated.
+/// Supports all three vector companion styles:
+/// Classic (`simple:`), Dark Glass + Neon (`glass:`), and Flat Geometric Glyph (`beta:`).
 pub(crate) fn has_art(id: &str) -> bool {
-    simple::Simple::parse(id).is_some()
+    simple::Simple::parse(id).is_some() || beta_raster::BetaDesign::parse(id).is_some()
 }
 
 pub(super) fn clip(
@@ -120,6 +122,9 @@ fn cached_clip(
     mono: bool,
     grounded: bool,
 ) -> Option<Arc<RenderImage>> {
+    if let Some(beta) = beta_raster::BetaDesign::parse(id) {
+        return Some(beta_raster::animation(beta, action, mono, grounded));
+    }
     let pet = simple::Simple::parse(id).or_else(|| simple::Simple::migrate_legacy(id, 0))?;
     Some(simple::animation(pet, action, mono, grounded))
 }
@@ -135,8 +140,21 @@ mod tests {
         assert!(has_art("simple:13:2:ffcb43")); // Luma
         assert!(has_art("simple:14:0:15b7f5")); // Dew
         assert!(has_art("simple:15:1:f56ba8")); // Mochi
-        for id in ["", "unknown", "rana", "gato", "robot", "simple:16:0:00acfe", "simple:11:3:bad", "\u{1f43e}"] {
+        assert!(has_art("glass:0:0:15bfa7"));
+        assert!(has_art("beta:0:2:5984ff"));
+        for id in ["", "unknown", "rana", "gato", "robot", "simple:16:0:00acfe", "glass:10:0:15bfa7", "beta:0:5:5984ff", "simple:11:3:bad", "\u{1f43e}"] {
             assert!(!has_art(id), "expected {id:?} to be rejected from catalog");
+        }
+    }
+
+    #[test]
+    fn beta_glass_and_flat_track_cursor_gaze_and_blink() {
+        for id in ["glass:0:0:15bfa7", "glass:3:3:5984ff", "beta:0:0:f56ba8", "beta:5:3:ffcb43"] {
+            let left = clip(id, "look-3", false, false).unwrap();
+            let right = clip(id, "look-5", false, false).unwrap();
+            assert_eq!(left.frame_count(), 6);
+            assert_ne!(left.as_bytes(0), right.as_bytes(0), "{id} eyes should follow cursor");
+            assert_ne!(left.as_bytes(0), left.as_bytes(1), "{id} should blink");
         }
     }
 

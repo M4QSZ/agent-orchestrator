@@ -1,5 +1,6 @@
 pub mod agent;
 pub mod ansi;
+pub mod pet_beta;
 pub mod vpn;
 
 pub use agent::{
