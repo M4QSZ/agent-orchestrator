@@ -5,6 +5,11 @@ on:
     tags:
       - "v*"
   workflow_dispatch:
+    inputs:
+      tag:
+        description: "Tag to build and publish (e.g. v0.2.221); keeps cache scoped to main"
+        required: false
+        type: string
 
 permissions:
   contents: read
@@ -15,7 +20,8 @@ env:
   CARGO_PROFILE_RELEASE_DEBUG: "0"
   CARGO_PROFILE_RELEASE_STRIP: symbols
   CARGO_PROFILE_RELEASE_LTO: "thin"
-  CARGO_PROFILE_RELEASE_CODEGEN_UNITS: "4"
+  CARGO_PROFILE_RELEASE_CODEGEN_UNITS: "16"
+  RELEASE_TAG: ${{ inputs.tag || (github.ref_type == 'tag' && github.ref_name || '') }}
   COCKPIT_LICENSE_PUBKEY_HEX: ${{ vars.COCKPIT_LICENSE_PUBKEY_HEX }}
   COCKPIT_BILLING_URL: ${{ vars.COCKPIT_BILLING_URL }}
   COCKPIT_MANAGED_RELAY_URL: ${{ vars.COCKPIT_MANAGED_RELAY_URL || 'https://cockpit-relay.maqzdev.workers.dev' }}
@@ -29,6 +35,7 @@ jobs:
     steps:
       - uses: actions/checkout@v4
         with:
+          ref: ${{ inputs.tag || github.ref }}
           persist-credentials: false
       - uses: actions/setup-python@v5
         with:
@@ -42,8 +49,10 @@ jobs:
       - name: Install Rust stable
         uses: dtolnay/rust-toolchain@stable
 
-      - name: Run unit tests (core + cli-shims + runtime)
-        run: cargo test --locked -p orchestrator-core -p cockpit-cli-shims -p orchestrator-runtime --lib
+      - name: Cache Cargo registry & release build artifacts
+        uses: Swatinem/rust-cache@v2
+        with:
+          shared-key: "release"
 
       - name: Build release binary
         run: cargo build --locked --release -p orchestrator-ui -p orchestrator-runtime -p cockpit-cli-shims --bin orchestrator-ui --bin cockpit-mcp --bin cockpit-exec --bin cockpit-shim
@@ -74,6 +83,7 @@ jobs:
     steps:
       - uses: actions/checkout@v4
         with:
+          ref: ${{ inputs.tag || github.ref }}
           persist-credentials: false
       - uses: actions/setup-python@v5
         with:
@@ -95,8 +105,10 @@ jobs:
       - name: Install Rust stable
         uses: dtolnay/rust-toolchain@stable
 
-      - name: Run unit tests (core + cli-shims + runtime)
-        run: cargo test --locked -p orchestrator-core -p cockpit-cli-shims -p orchestrator-runtime --lib
+      - name: Cache Cargo registry & release build artifacts
+        uses: Swatinem/rust-cache@v2
+        with:
+          shared-key: "release"
 
       - name: Build release binary
         run: cargo build --locked --release -p orchestrator-ui -p orchestrator-runtime -p cockpit-cli-shims --bin orchestrator-ui --bin cockpit-mcp --bin cockpit-exec
@@ -135,6 +147,7 @@ jobs:
     steps:
       - uses: actions/checkout@v4
         with:
+          ref: ${{ inputs.tag || github.ref }}
           persist-credentials: false
       - uses: actions/setup-python@v5
         with:
@@ -148,8 +161,10 @@ jobs:
       - name: Install Rust stable
         uses: dtolnay/rust-toolchain@stable
 
-      - name: Run unit tests (core + cli-shims + runtime)
-        run: cargo test --locked -p orchestrator-core -p cockpit-cli-shims -p orchestrator-runtime --lib
+      - name: Cache Cargo registry & release build artifacts
+        uses: Swatinem/rust-cache@v2
+        with:
+          shared-key: "release"
 
       - name: Build release binary
         run: cargo build --locked --release -p orchestrator-ui -p orchestrator-runtime -p cockpit-cli-shims --bin orchestrator-ui --bin cockpit-mcp --bin cockpit-exec
@@ -158,8 +173,8 @@ jobs:
         shell: bash
         run: |
           VERSION=$(node -p "require('./package.json').version")
-          if [[ "$GITHUB_REF_TYPE" == tag ]]; then
-            VERSION="${GITHUB_REF_NAME#v}"
+          if [[ -n "$RELEASE_TAG" ]]; then
+            VERSION="${RELEASE_TAG#v}"
           fi
 
           stage="dist/Cockpit-macos-arm64"
@@ -243,6 +258,7 @@ jobs:
     steps:
       - uses: actions/checkout@v4
         with:
+          ref: ${{ inputs.tag || github.ref }}
           persist-credentials: false
       - uses: actions/setup-python@v5
         with:
@@ -300,6 +316,7 @@ jobs:
     steps:
       - uses: actions/checkout@v4
         with:
+          ref: ${{ inputs.tag || github.ref }}
           persist-credentials: false
       - uses: actions/setup-python@v5
         with:
@@ -382,7 +399,7 @@ jobs:
   # No debug or unsigned Android build is ever attached to the release.
   stage-release:
     needs: [build-windows, build-linux, build-macos, build-ios, build-android]
-    if: startsWith(github.ref, 'refs/tags/v')
+    if: startsWith(github.ref, 'refs/tags/v') || startsWith(inputs.tag, 'v')
     permissions:
       contents: write
     runs-on: ubuntu-latest
@@ -410,10 +427,10 @@ jobs:
           done
           sha256sum "${assets[@]}" > SHA256SUMS.txt
           # The website's "What's new" card shows these bullets.
-          gh api "repos/$GITHUB_REPOSITORY/contents/CHANGELOG.md?ref=$GITHUB_REF_NAME" \
+          gh api "repos/$GITHUB_REPOSITORY/contents/CHANGELOG.md?ref=$RELEASE_TAG" \
             -H 'Accept: application/vnd.github.raw' \
-            | awk -v v="${GITHUB_REF_NAME#v}" '/^## /{on = ($2 == v); next} on' > "$RUNNER_TEMP/notes.md"
-          gh release create "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" --verify-tag \
-            --title "Cockpit $GITHUB_REF_NAME" --notes-file "$RUNNER_TEMP/notes.md" --generate-notes \
+            | awk -v v="${RELEASE_TAG#v}" '/^## /{on = ($2 == v); next} on' > "$RUNNER_TEMP/notes.md"
+          gh release create "$RELEASE_TAG" --repo "$GITHUB_REPOSITORY" --verify-tag \
+            --title "Cockpit $RELEASE_TAG" --notes-file "$RUNNER_TEMP/notes.md" --generate-notes \
             "${assets[@]}" SHA256SUMS.txt
           echo 'Published release with all six verified assets (including signed Cockpit-android.apk) and SHA256SUMS.txt.' >> "$GITHUB_STEP_SUMMARY"

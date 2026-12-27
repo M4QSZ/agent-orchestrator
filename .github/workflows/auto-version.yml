@@ -104,5 +104,5 @@ jobs:
         run: |
           set -euo pipefail
           gh api -X POST "repos/${GITHUB_REPOSITORY}/actions/workflows/release.yml/dispatches" \
-            -f ref="v$NEXT"
-          echo "Dispatched Build & Release Multi-OS on v$NEXT"
+            -f ref="main" -f "inputs[tag]=v$NEXT"
+          echo "Dispatched Build & Release Multi-OS on main for tag v$NEXT"
