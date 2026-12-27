@@ -40,6 +40,93 @@ pub(in crate::app) fn dedup_subagent_files(files: &[String], ws_root_norm: &str)
     out
 }
 
+pub(in crate::app) fn compact_subagent_model_label(kind: AgentKind, raw_model: &str) -> String {
+    let base = raw_model
+        .trim()
+        .rsplit('/')
+        .next()
+        .unwrap_or(raw_model.trim())
+        .trim_end_matches(":free")
+        .replace("-a55b", "");
+    if base.is_empty() {
+        return String::new();
+    }
+    if base.contains(' ') {
+        return compact_model_label(kind, &base);
+    }
+    let raw_parts: Vec<&str> = base.split('-').filter(|p| !p.is_empty()).collect();
+    if raw_parts.is_empty() {
+        return base;
+    }
+    let mut parts: Vec<&str> = raw_parts;
+    if parts.first().is_some_and(|p| p.eq_ignore_ascii_case("gemini")) && parts.len() > 1 {
+        parts.remove(0);
+        if parts.first().is_some_and(|p| *p == "4") && parts.len() > 1 {
+            let next_low = parts[1].to_ascii_lowercase();
+            let is_generic = matches!(
+                next_low.as_str(),
+                "flash" | "pro" | "ultra" | "mini" | "nano" | "lite" | "image" | "preview"
+            ) || next_low.chars().next().is_some_and(|c| c.is_ascii_digit());
+            if !is_generic {
+                parts.remove(0);
+            }
+        }
+    } else if parts.first().is_some_and(|p| p.eq_ignore_ascii_case("claude")) && parts.len() > 1 {
+        parts.remove(0);
+    } else if kind == AgentKind::CodexCli
+        && parts
+            .first()
+            .is_some_and(|p| p.eq_ignore_ascii_case("gpt") || p.eq_ignore_ascii_case("codex"))
+        && parts.len() > 1
+    {
+        parts.remove(0);
+    }
+    let mut out: Vec<String> = Vec::with_capacity(parts.len());
+    let mut i = 0;
+    while i < parts.len() {
+        let tok = parts[i];
+        let low = tok.to_ascii_lowercase();
+        if i + 1 < parts.len()
+            && tok.len() == 1
+            && tok.chars().all(|c| c.is_ascii_digit())
+            && parts[i + 1].len() == 1
+            && parts[i + 1].chars().all(|c| c.is_ascii_digit())
+        {
+            out.push(format!("{tok}.{}", parts[i + 1]));
+            i += 2;
+            continue;
+        }
+        let formatted = match low.as_str() {
+            "medium" => "Med".to_string(),
+            "xhigh" => "XHigh".to_string(),
+            "high" => "High".to_string(),
+            "low" => "Low".to_string(),
+            "deepseek" => "DeepSeek".to_string(),
+            "free" => {
+                i += 1;
+                continue;
+            }
+            _ if tok.chars().next().is_some_and(|c| c.is_ascii_digit()) => tok.to_string(),
+            _ => {
+                let mut chars = tok.chars();
+                match chars.next() {
+                    Some(first) => format!("{}{}", first.to_uppercase(), chars.as_str()),
+                    None => String::new(),
+                }
+            }
+        };
+        if !formatted.is_empty() {
+            out.push(formatted);
+        }
+        i += 1;
+    }
+    if out.is_empty() {
+        base
+    } else {
+        out.join(" ")
+    }
+}
+
 impl AgentCockpitApp {
     pub(in crate::app) fn render_subagent_panel(
         &self,
@@ -339,12 +426,7 @@ impl AgentCockpitApp {
                 }))
         };
         let win_ctrl_pad = self.right_panel_win_ctrl_pad();
-        let short_model = session
-            .model
-            .rsplit('/')
-            .next()
-            .unwrap_or(&session.model)
-            .to_string();
+        let short_model = compact_subagent_model_label(sub_kind, &session.model);
         let meta_strip = format!(
             "{} · {} in / {} out · {}",
             session.engine,
@@ -463,15 +545,15 @@ impl AgentCockpitApp {
             _ => String::new(),
         };
 
-        let token_badge_label = if session.input_tokens > 0 || session.output_tokens > 0 {
-            Some(format!(
+        let total_tokens = session.input_tokens.saturating_add(session.output_tokens);
+        let token_badge_compact = (total_tokens > 0).then(|| format!("{} tok", fmt_tokens(total_tokens)));
+        let token_badge_detail = (total_tokens > 0).then(|| {
+            format!(
                 "{} in / {} out",
                 fmt_tokens(session.input_tokens),
                 fmt_tokens(session.output_tokens),
-            ))
-        } else {
-            None
-        };
+            )
+        });
         let header_meta_tip = meta_strip;
         let steer_entries: Vec<orchestrator_runtime::coordination::SubagentSteer> = self
             .subagent_steers
@@ -479,6 +561,22 @@ impl AgentCockpitApp {
             .cloned()
             .unwrap_or_default();
         let has_peer_tabs = peer_sessions.len() > 1;
+        let sub_copied = self.copied_subagent.as_ref().is_some_and(|(id, at)| {
+            id == &session.run_id && at.elapsed() < std::time::Duration::from_secs(2)
+        });
+        let copy_payload = if !response_text.is_empty() {
+            response_text.clone()
+        } else {
+            format_subagent_session_report(session)
+        };
+        let steer_has_draft = !self.subagent_steer_input.read(cx).value().trim().is_empty();
+        let composer_bg = theme_pal.glass_composer_bg();
+        let composer_border = gpui::rgb_to_hsla(theme_pal.glass_composer_border());
+        let primary_bg = cx.theme().primary;
+        let primary_fg = cx.theme().primary_foreground;
+        let primary_hover = cx.theme().primary_hover;
+        let sel_bd = gpui::rgb_to_hsla(if is_dark { rgba(0xffffff42) } else { rgba(0x00000038) });
+        let sel_bg = gpui::rgb_to_hsla(if is_dark { rgba(0xffffff12) } else { rgba(0x0000000a) });
 
         v_flex()
             .size_full()
@@ -487,173 +585,115 @@ impl AgentCockpitApp {
             .child(
                 h_flex()
                     .flex_shrink_0()
-                    .px_3()
+                    .px_2p5()
                     .when(win_ctrl_pad > 0.0, |row| row.pr(ui_px(win_ctrl_pad)))
                     .py_2()
-                    .when(!has_peer_tabs, |row| {
-                        row.border_b_1().border_color(pal.hairline)
-                    })
+                    .border_b_1()
+                    .border_color(pal.hairline)
                     .items_center()
                     .justify_between()
                     .gap_2()
-                    .child(
+                    .child(if has_peer_tabs {
+                        h_flex()
+                            .flex_1()
+                            .min_w_0()
+                            .items_center()
+                            .gap_1()
+                            .flex_wrap()
+                            .children(peer_sessions.iter().enumerate().map(|(ix, ps)| {
+                                let is_sel = ps.run_id == session.run_id;
+                                let pk = Self::subagent_engine_kind(&ps.engine, &ps.model);
+                                let p_rgb = crate::usage_ring::brand_accent_for_model(pk, &ps.model, is_dark);
+                                let p_running =
+                                    !matches!(ps.status.as_str(), "Listo" | "Interrumpido" | "Error");
+                                let rid = ps.run_id.clone();
+                                let tab_model = compact_subagent_model_label(pk, &ps.model);
+                                let tab_label = format!("#{} · {}", ix + 1, clip_chars(&tab_model, 14));
+                                let clean_title =
+                                    orchestrator_runtime::coordination::clean_subagent_title(&ps.title);
+                                let tab_tip = if is_sel {
+                                    format!("{clean_title}\n{header_meta_tip}")
+                                } else {
+                                    clean_title
+                                };
+                                h_flex()
+                                    .id(("sub-tab-pill", ix))
+                                    .items_center()
+                                    .gap_1()
+                                    .px_2()
+                                    .py(ui_px(3.))
+                                    .rounded(crate::theme::radius::control())
+                                    .border_1()
+                                    .border_color(if is_sel { sel_bd } else { border })
+                                    .bg(if is_sel { sel_bg } else { theme_bg })
+                                    .cursor_pointer()
+                                    .tooltip(move |w, cx| make_wrapped_tooltip(tab_tip.clone(), w, cx))
+                                    .on_click(cx.listener(move |this, _, _, cx| {
+                                        this.set_active_subagent_view(Some(rid.clone()));
+                                        cx.notify();
+                                    }))
+                                    .child(crate::usage_ring::provider_mark_for_model(
+                                        pk,
+                                        &ps.model,
+                                        p_rgb,
+                                        11.,
+                                    ))
+                                    .child(
+                                        div()
+                                            .text_size(ui_px(10.5))
+                                            .font_weight(if is_sel {
+                                                gpui::FontWeight::SEMIBOLD
+                                            } else {
+                                                gpui::FontWeight::NORMAL
+                                            })
+                                            .text_color(if is_sel { theme_fg } else { muted })
+                                            .child(tab_label),
+                                    )
+                                    .when(p_running, |r| {
+                                        r.child(crate::usage_ring::orbital_arc(
+                                            ("sub-tab-arc", ix),
+                                            11.,
+                                            theme_fg,
+                                            is_dark,
+                                        ))
+                                    })
+                            }))
+                            .into_any_element()
+                    } else {
+                        let meta_tip = header_meta_tip.clone();
                         h_flex()
                             .id("subagent-header-meta")
                             .flex_1()
                             .min_w_0()
                             .overflow_hidden()
-                            .gap_2()
+                            .gap_1p5()
                             .items_center()
-                            .tooltip(move |w, cx| make_wrapped_tooltip(header_meta_tip.clone(), w, cx))
-                            .child(
-                                div()
-                                    .flex_shrink_0()
-                                    .size(ui_px(22.))
-                                    .rounded(crate::theme::radius::compact())
-                                    .bg(badge_bg)
-                                    .border_1()
-                                    .border_color(badge_border)
-                                    .flex()
-                                    .items_center()
-                                    .justify_center()
-                                    .child(crate::usage_ring::provider_mark_for_model(
-                                        sub_kind,
-                                        &session.model,
-                                        brand_rgb,
-                                        13.,
-                                    )),
-                            )
+                            .tooltip(move |w, cx| make_wrapped_tooltip(meta_tip.clone(), w, cx))
+                            .child(crate::usage_ring::provider_mark_for_model(
+                                sub_kind,
+                                &session.model,
+                                brand_rgb,
+                                13.,
+                            ))
                             .child(
                                 div()
                                     .min_w_0()
                                     .text_xs()
                                     .font_weight(gpui::FontWeight::SEMIBOLD)
                                     .truncate()
-                                    .child(format!(
-                                        "{} · {}",
-                                        crate::i18n::t("Subagent", "Subagente"),
-                                        short_model
-                                    )),
+                                    .child(short_model.clone()),
                             )
-                            .child(
-                                h_flex()
-                                    .flex_shrink_0()
-                                    .items_center()
-                                    .gap_1()
-                                    .px_1p5()
-                                    .py(ui_px(1.5))
-                                    .rounded_full()
-                                    .bg(status_bg)
-                                    .when(running, |r| {
-                                        r.child(crate::usage_ring::orbital_arc(
-                                            "sub-panel-arc",
-                                            10.,
-                                            gpui::rgb_to_hsla(status_fg),
-                                            is_dark,
-                                        ))
-                                    })
-                                    .child(
-                                        div()
-                                            .text_size(ui_px(9.5))
-                                            .font_weight(gpui::FontWeight::SEMIBOLD)
-                                            .text_color(status_fg)
-                                            .child(format!("{} · {}s", session.status, secs)),
-                                    ),
-                            ),
-                    )
+                            .into_any_element()
+                    })
                     .child(
                         h_flex()
                             .flex_shrink_0()
                             .items_center()
                             .gap_1()
-                            .when(running, |row| {
-                                let stop_rid = run_id.clone();
-                                row.child(
-                                    Button::new("subagent-panel-stop")
-                                        .ghost()
-                                        .xsmall()
-                                        .icon(
-                                            Icon::new(LucideIconName::Square)
-                                                .size(ui_px(11.))
-                                                .text_color(rgb(0xef4444)),
-                                        )
-                                        .tooltip(crate::i18n::t("Stop subagent", "Detener subagente"))
-                                        .on_click(cx.listener(move |this, _, _, cx| {
-                                            this.stop_subagent_session(&stop_rid, cx);
-                                        })),
-                                )
-                            })
-                            .child(
-                                Clipboard::new("subagent-report-copy")
-                                    .xsmall()
-                                    .tooltip(crate::i18n::t("Copy subagent chat", "Copiar chat del subagente"))
-                                    .value(format_subagent_session_report(session)),
-                            )
                             .child(panel_close())
                             .map(Self::drawer_actions),
                     ),
             )
-            .when(has_peer_tabs, |panel| {
-                let sel_bd = gpui::rgb_to_hsla(if is_dark { rgba(0xffffff42) } else { rgba(0x00000038) });
-                let sel_bg = gpui::rgb_to_hsla(if is_dark { rgba(0xffffff12) } else { rgba(0x0000000a) });
-                panel.child(
-                    h_flex()
-                        .w_full()
-                        .flex_shrink_0()
-                        .px_2p5()
-                        .pb_2()
-                        .border_b_1()
-                        .border_color(pal.hairline)
-                        .gap_1()
-                        .flex_wrap()
-                        .children(peer_sessions.iter().enumerate().map(|(ix, ps)| {
-                            let is_sel = ps.run_id == session.run_id;
-                            let pk = Self::subagent_engine_kind(&ps.engine, &ps.model);
-                            let p_rgb = crate::usage_ring::brand_accent_for_model(pk, &ps.model, is_dark);
-                            let p_running = !matches!(ps.status.as_str(), "Listo" | "Interrumpido" | "Error");
-                            let rid = ps.run_id.clone();
-                            let short_m = ps.model.rsplit('/').next().unwrap_or(&ps.model);
-                            let tab_label = format!("#{} · {}", ix + 1, clip_chars(short_m, 14));
-                            let tab_tip = orchestrator_runtime::coordination::clean_subagent_title(&ps.title);
-                            h_flex()
-                                .id(("sub-tab-pill", ix))
-                                .items_center()
-                                .gap_1()
-                                .px_2()
-                                .py(ui_px(3.))
-                                .rounded(crate::theme::radius::control())
-                                .border_1()
-                                .border_color(if is_sel { sel_bd } else { border })
-                                .bg(if is_sel { sel_bg } else { theme_bg })
-                                .cursor_pointer()
-                                .tooltip(move |w, cx| make_wrapped_tooltip(tab_tip.clone(), w, cx))
-                                .on_click(cx.listener(move |this, _, _, cx| {
-                                    this.set_active_subagent_view(Some(rid.clone()));
-                                    cx.notify();
-                                }))
-                                .child(crate::usage_ring::provider_mark_for_model(pk, &ps.model, p_rgb, 11.))
-                                .child(
-                                    div()
-                                        .text_size(ui_px(10.5))
-                                        .font_weight(if is_sel {
-                                            gpui::FontWeight::SEMIBOLD
-                                        } else {
-                                            gpui::FontWeight::NORMAL
-                                        })
-                                        .text_color(if is_sel { theme_fg } else { muted })
-                                        .child(tab_label),
-                                )
-                                .when(p_running, |r| {
-                                    r.child(crate::usage_ring::orbital_arc(
-                                        ("sub-tab-arc", ix),
-                                        11.,
-                                        theme_fg,
-                                        is_dark,
-                                    ))
-                                })
-                        })),
-                )
-            })
             .child(
                 div()
                     .id("subagent-panel-scroll")
@@ -1033,27 +1073,10 @@ impl AgentCockpitApp {
                                                     .selectable(true)
                                                     .stream_fade(running && response_text.len() < 12_000)
                                                     .code_block_actions(|block, _, _| {
-                                                        let code = block.code();
-                                                        let p = crate::theme::current_palette();
-                                                        div()
-                                                            .rounded(crate::theme::radius::control())
-                                                            .bg(p.glass_surface(p.popover, 0.90))
-                                                            .border_1()
-                                                            .border_color(p.glass_border())
-                                                            .child(
-                                                                Clipboard::new(
-                                                                    remote_view::element_key(
-                                                                        "sub-md-code-copy",
-                                                                        &code,
-                                                                    ),
-                                                                )
-                                                                .xsmall()
-                                                                .tooltip(crate::i18n::t(
-                                                                    "Copy block",
-                                                                    "Copiar bloque",
-                                                                ))
-                                                                .value(code),
-                                                            )
+                                                        turn_verify::render_sticky_code_copy_action(
+                                                            "sub-md-code-copy",
+                                                            block.code(),
+                                                        )
                                                     }),
                                             )
                                             .into_any_element()
@@ -1191,24 +1214,114 @@ impl AgentCockpitApp {
                                                 }),
                                         )
                                     })
-                                    // Subtle turn metadata badge (tokens) matching main chat
-                                    .when_some(token_badge_label, |col, tok_lbl| {
-                                        col.child(
-                                            h_flex()
-                                                .w_full()
-                                                .pt_0p5()
-                                                .items_center()
-                                                .gap_2()
-                                                .child(
-                                                    div()
-                                                        .text_size(ui_px(10.))
-                                                        .text_color(gpui::Hsla {
-                                                            alpha: 0.72,
-                                                            ..muted
+                                    // Turn action bar (Copy + token badge) matching main chat
+                                    .child({
+                                        let copy_rid = run_id.clone();
+                                        let copy_text = copy_payload.clone();
+                                        h_flex()
+                                            .w_full()
+                                            .pt_1()
+                                            .items_center()
+                                            .justify_between()
+                                            .gap_2()
+                                            .child(
+                                                h_flex()
+                                                    .id("subagent-turn-copy")
+                                                    .px_1p5()
+                                                    .py(ui_px(2.))
+                                                    .rounded(crate::theme::radius::compact())
+                                                    .items_center()
+                                                    .gap_1()
+                                                    .cursor_pointer()
+                                                    .text_size(ui_px(11.))
+                                                    .text_color(if sub_copied { theme_fg } else { muted })
+                                                    .hover(move |s| s.bg(row_hover).text_color(theme_fg))
+                                                    .on_click(cx.listener(move |this, _, _, cx| {
+                                                        cx.write_to_clipboard(
+                                                            gpui::ClipboardItem::new_string(
+                                                                copy_text.clone(),
+                                                            ),
+                                                        );
+                                                        this.copied_subagent = Some((
+                                                            copy_rid.clone(),
+                                                            std::time::Instant::now(),
+                                                        ));
+                                                        cx.notify();
+                                                    }))
+                                                    .child(
+                                                        Icon::new(if sub_copied {
+                                                            LucideIconName::Check
+                                                        } else {
+                                                            LucideIconName::Copy
                                                         })
-                                                        .child(tok_lbl),
-                                                ),
-                                        )
+                                                        .size(ui_px(11.5)),
+                                                    )
+                                                    .child(if sub_copied {
+                                                        crate::i18n::t("Copied", "Copiado")
+                                                    } else {
+                                                        crate::i18n::t("Copy", "Copiar")
+                                                    }),
+                                            )
+                                            .child(
+                                                h_flex()
+                                                    .flex_shrink_0()
+                                                    .items_center()
+                                                    .gap_1p5()
+                                                    .child(
+                                                        h_flex()
+                                                            .flex_shrink_0()
+                                                            .items_center()
+                                                            .gap_1()
+                                                            .px_1p5()
+                                                            .py(ui_px(1.5))
+                                                            .rounded_full()
+                                                            .bg(status_bg)
+                                                            .when(running, |r| {
+                                                                r.child(crate::usage_ring::orbital_arc(
+                                                                    "sub-panel-arc",
+                                                                    10.,
+                                                                    gpui::rgb_to_hsla(status_fg),
+                                                                    is_dark,
+                                                                ))
+                                                            })
+                                                            .child(
+                                                                div()
+                                                                    .text_size(ui_px(9.5))
+                                                                    .font_weight(gpui::FontWeight::SEMIBOLD)
+                                                                    .text_color(status_fg)
+                                                                    .child(format!(
+                                                                        "{} · {}s",
+                                                                        session.status, secs
+                                                                    )),
+                                                            ),
+                                                    )
+                                                    .when_some(token_badge_compact, |row, tok_lbl| {
+                                                        let tok_tip = token_badge_detail
+                                                            .unwrap_or_else(|| tok_lbl.clone());
+                                                        row.child(
+                                                            div()
+                                                                .id("subagent-token-pill")
+                                                                .px_1p5()
+                                                                .py(ui_px(1.5))
+                                                                .rounded_full()
+                                                                .border_1()
+                                                                .border_color(badge_border)
+                                                                .text_size(ui_px(10.))
+                                                                .text_color(gpui::Hsla {
+                                                                    alpha: 0.78,
+                                                                    ..muted
+                                                                })
+                                                                .tooltip(move |w, cx| {
+                                                                    make_wrapped_tooltip(
+                                                                        tok_tip.clone(),
+                                                                        w,
+                                                                        cx,
+                                                                    )
+                                                                })
+                                                                .child(tok_lbl),
+                                                        )
+                                                    }),
+                                            )
                                     }),
                             )
                             // Live steering notes sent by user or coordinator
@@ -1281,48 +1394,126 @@ impl AgentCockpitApp {
                             }),
                     ),
             )
-            // Compact live steer / follow-up bar anchored at the bottom of the subagent thread
+            // Slim floating glass pill composer matching main chat aesthetic
             .child(
-                h_flex()
+                div()
                     .flex_shrink_0()
                     .w_full()
                     .px_2p5()
-                    .py_2()
-                    .border_t_1()
-                    .border_color(pal.hairline)
-                    .items_center()
-                    .gap_1p5()
+                    .pb_2p5()
+                    .pt_1()
                     .child(
-                        div()
-                            .flex_1()
+                        h_flex()
+                            .w_full()
                             .min_w_0()
-                            .child(Input::new(&self.subagent_steer_input).small()),
-                    )
-                    .child(
-                        Button::new("sub-steer-send-btn")
-                            .small()
-                            .when(running, |b| b.primary())
-                            .when(!running, |b| b.ghost())
-                            .icon(LucideIconName::Send)
-                            .label(if running {
-                                crate::i18n::t("Steer", "Guiar")
-                            } else {
-                                crate::i18n::t("Follow up", "Seguir")
-                            })
-                            .tooltip(if running {
-                                crate::i18n::t(
-                                    "Send a live course-correction to this running subagent",
-                                    "Enviar corrección en vivo a este subagente mientras trabaja",
-                                )
-                            } else {
-                                crate::i18n::t(
-                                    "Send a follow-up about this subagent to the main chat",
-                                    "Enviar seguimiento sobre este subagente al chat principal",
-                                )
-                            })
-                            .on_click(cx.listener(|this, _, window, cx| {
-                                this.submit_subagent_steer_input(window, cx);
-                            })),
+                            .items_center()
+                            .gap_1()
+                            .px(ui_px(6.))
+                            .py(ui_px(4.))
+                            .rounded_full()
+                            .border_1()
+                            .border_color(composer_border)
+                            .bg(composer_bg)
+                            .child(self.render_subagent_chat_actions(cx))
+                            .child(
+                                div()
+                                    .flex_1()
+                                    .min_w_0()
+                                    .child(Input::new(&self.subagent_steer_input).small().appearance(false)),
+                            )
+                            .child({
+                                if running && !steer_has_draft {
+                                    let stop_rid = run_id.clone();
+                                    let stop_tip: String = crate::i18n::t(
+                                        "Stop subagent\nCancels this subagent cleanly",
+                                        "Detener subagente\nCancela este subagente de forma segura",
+                                    )
+                                    .into();
+                                    div()
+                                        .id("subagent-panel-stop")
+                                        .flex_shrink_0()
+                                        .size(ui_px(26.))
+                                        .rounded_full()
+                                        .bg(primary_bg)
+                                        .flex()
+                                        .items_center()
+                                        .justify_center()
+                                        .cursor_pointer()
+                                        .hover(move |s| s.bg(primary_hover))
+                                        .on_click(cx.listener(move |this, _, _, cx| {
+                                            this.stop_subagent_session(&stop_rid, cx);
+                                        }))
+                                        .tooltip(move |w, cx| {
+                                            make_wrapped_tooltip(stop_tip.clone(), w, cx)
+                                        })
+                                        .child(
+                                            gpui::canvas(
+                                                |_, _, _| (),
+                                                move |bounds, _, window, _| {
+                                                    let sq = ui_px(8.5);
+                                                    let rect = gpui::Bounds::centered_at(
+                                                        bounds.center(),
+                                                        gpui::size(sq, sq),
+                                                    );
+                                                    window.paint_quad(
+                                                        gpui::PaintQuad::new(rect)
+                                                            .background(primary_fg)
+                                                            .corner_radii(ui_px(2.)),
+                                                    );
+                                                },
+                                            )
+                                            .size_full(),
+                                        )
+                                        .into_any_element()
+                                } else {
+                                    let action_tip: String = if running {
+                                        crate::i18n::t(
+                                            "Steer subagent live (Enter)\nInjects guidance without stopping",
+                                            "Guiar al subagente en vivo (Enter)\nInyecta corrección sin detenerlo",
+                                        )
+                                        .into()
+                                    } else {
+                                        crate::i18n::t(
+                                            "Follow up in main chat (Enter)\nSends a follow-up referencing this subagent",
+                                            "Seguir en el chat principal (Enter)\nEnvía seguimiento sobre este subagente",
+                                        )
+                                        .into()
+                                    };
+                                    div()
+                                        .id("sub-steer-send-btn")
+                                        .flex_shrink_0()
+                                        .size(ui_px(26.))
+                                        .rounded_full()
+                                        .bg(primary_bg)
+                                        .flex()
+                                        .items_center()
+                                        .justify_center()
+                                        .when(!steer_has_draft, |d| d.opacity(0.45))
+                                        .when(steer_has_draft, |d| {
+                                            d.cursor_pointer()
+                                                .hover(move |s| s.bg(primary_hover))
+                                                .on_click(cx.listener(|this, _, window, cx| {
+                                                    this.submit_subagent_steer_input(window, cx);
+                                                }))
+                                        })
+                                        .tooltip(move |w, cx| {
+                                            make_wrapped_tooltip(action_tip.clone(), w, cx)
+                                        })
+                                        .child(if running {
+                                            Icon::empty()
+                                                .data(live_voice_ui::COMPASS_STEER_SVG)
+                                                .size(ui_px(13.5))
+                                                .text_color(primary_fg)
+                                                .into_any_element()
+                                        } else {
+                                            Icon::new(LucideIconName::ArrowUp)
+                                                .size(ui_px(14.))
+                                                .text_color(primary_fg)
+                                                .into_any_element()
+                                        })
+                                        .into_any_element()
+                                }
+                            }),
                     ),
             )
     }
@@ -1365,11 +1556,8 @@ impl AgentCockpitApp {
                 }
             }
         } else {
-            let short_model = session
-                .model
-                .rsplit('/')
-                .next()
-                .unwrap_or(&session.model);
+            let sub_kind = Self::subagent_engine_kind(&session.engine, &session.model);
+            let short_model = compact_subagent_model_label(sub_kind, &session.model);
             let follow_up = format!("[Seguimiento · Subagente {short_model}]: {text}");
             self.prompt_input.update(cx, |s, cx| {
                 s.set_value(follow_up, window, cx);
@@ -1521,6 +1709,34 @@ mod tests {
             started_at: 100,
             heartbeat_at: 105,
         }
+    }
+
+    #[test]
+    fn compact_subagent_model_label_matches_chat_style() {
+        assert_eq!(
+            compact_subagent_model_label(AgentKind::Antigravity, "gemini-4-neon-medium"),
+            "Neon Med"
+        );
+        assert_eq!(
+            compact_subagent_model_label(AgentKind::Antigravity, "gemini-4-neon-high"),
+            "Neon High"
+        );
+        assert_eq!(
+            compact_subagent_model_label(AgentKind::Antigravity, "gemini-4-neon-xhigh"),
+            "Neon XHigh"
+        );
+        assert_eq!(
+            compact_subagent_model_label(AgentKind::Antigravity, "gemini-3.8-flash"),
+            "3.8 Flash"
+        );
+        assert_eq!(
+            compact_subagent_model_label(AgentKind::ClaudeCode, "claude-sonnet-5-5"),
+            "Sonnet 5.5"
+        );
+        assert_eq!(
+            compact_subagent_model_label(AgentKind::CodexCli, "gpt-6.2-sol"),
+            "6.2 Sol"
+        );
     }
 
     #[test]

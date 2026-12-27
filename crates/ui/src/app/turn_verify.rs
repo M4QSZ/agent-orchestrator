@@ -605,9 +605,142 @@ impl AgentCockpitApp {
     }
 }
 
+/// Computes the vertical sticky offset (in px) for a code-block copy button so it stays pinned
+/// near the top-right of the visible code block while scrolling down, without leaving the block.
+pub(in crate::app) fn sticky_code_action_offset(
+    bounds_y: f32,
+    btn_h: f32,
+    mask_top: f32,
+    mask_bottom: f32,
+    pad: f32,
+) -> f32 {
+    if btn_h <= 0.0 || mask_bottom <= mask_top {
+        return 0.0;
+    }
+    let desired_y = mask_top + pad;
+    if desired_y <= bounds_y {
+        return 0.0;
+    }
+    let max_y = (mask_bottom - btn_h - pad).max(bounds_y);
+    (desired_y.min(max_y) - bounds_y).max(0.0)
+}
+
+/// Wrapper element that shifts its child vertically during prepaint to stay visible inside
+/// the active scroll/code-block content mask.
+pub(in crate::app) struct StickyCodeAction {
+    child: gpui::AnyElement,
+}
+
+impl StickyCodeAction {
+    pub(in crate::app) fn new(child: impl gpui::IntoElement) -> Self {
+        Self {
+            child: child.into_any_element(),
+        }
+    }
+}
+
+impl gpui::IntoElement for StickyCodeAction {
+    type Element = Self;
+
+    fn into_element(self) -> Self::Element {
+        self
+    }
+}
+
+impl gpui::Element for StickyCodeAction {
+    type RequestLayoutState = ();
+    type PrepaintState = ();
+
+    fn id(&self) -> Option<gpui::ElementId> {
+        None
+    }
+
+    fn source_location(&self) -> Option<&'static core::panic::Location<'static>> {
+        None
+    }
+
+    fn request_layout(
+        &mut self,
+        _: Option<&gpui::GlobalElementId>,
+        _: Option<&gpui::InspectorElementId>,
+        window: &mut gpui::Window,
+        cx: &mut gpui::App,
+    ) -> (gpui::LayoutId, ()) {
+        (self.child.request_layout(window, cx), ())
+    }
+
+    fn prepaint(
+        &mut self,
+        _: Option<&gpui::GlobalElementId>,
+        _: Option<&gpui::InspectorElementId>,
+        bounds: gpui::Bounds<gpui::Pixels>,
+        _: &mut (),
+        window: &mut gpui::Window,
+        cx: &mut gpui::App,
+    ) {
+        let mask = window.content_mask().bounds;
+        let pad: f32 = ui_px(8.).into();
+        let dy = sticky_code_action_offset(
+            bounds.origin.y.into(),
+            bounds.size.height.into(),
+            mask.top().into(),
+            mask.bottom().into(),
+            pad,
+        );
+        window.with_element_offset(gpui::point(gpui::px(0.), gpui::px(dy)), |window| {
+            self.child.prepaint(window, cx);
+        });
+    }
+
+    fn paint(
+        &mut self,
+        _: Option<&gpui::GlobalElementId>,
+        _: Option<&gpui::InspectorElementId>,
+        _: gpui::Bounds<gpui::Pixels>,
+        _: &mut (),
+        _: &mut (),
+        window: &mut gpui::Window,
+        cx: &mut gpui::App,
+    ) {
+        self.child.paint(window, cx);
+    }
+}
+
+pub(in crate::app) fn render_sticky_code_copy_action(
+    key_prefix: &'static str,
+    code: gpui::SharedString,
+) -> StickyCodeAction {
+    let pal = crate::theme::current_palette();
+    StickyCodeAction::new(
+        div()
+            .rounded(crate::theme::radius::control())
+            .bg(pal.glass_surface(pal.popover, 0.90))
+            .border_1()
+            .border_color(pal.glass_border())
+            .child(
+                Clipboard::new(remote_view::element_key(key_prefix, &code))
+                    .xsmall()
+                    .tooltip(crate::i18n::t("Copy block", "Copiar bloque"))
+                    .value(code),
+            ),
+    )
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn sticky_code_action_offset_tracks_scroll_and_clamps_to_block() {
+        // Block fully visible below viewport top: no offset needed.
+        assert_eq!(sticky_code_action_offset(120.0, 24.0, 100.0, 500.0, 8.0), 0.0);
+        // Top of block scrolled 120px above viewport top: stays pinned at mask_top + pad.
+        assert_eq!(sticky_code_action_offset(-20.0, 24.0, 100.0, 500.0, 8.0), 128.0);
+        // Block almost scrolled off top: clamps to mask_bottom - btn_h - pad.
+        assert_eq!(sticky_code_action_offset(-200.0, 24.0, 100.0, 120.0, 8.0), 288.0);
+        // Empty / off-screen mask: no offset.
+        assert_eq!(sticky_code_action_offset(-20.0, 24.0, 100.0, 100.0, 8.0), 0.0);
+    }
 
     #[test]
     fn resolve_manifest_root_walks_up_from_edited_files_outside_cwd() {

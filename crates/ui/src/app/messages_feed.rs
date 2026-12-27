@@ -390,21 +390,12 @@ impl AgentCockpitApp {
                                                         })
                                                         .selectable(true)
                                                         .stream_fade(is_active && turn.markdown_text.len() < 12_000)
-                                                        // One-click copy in the corner of every ``` block (prompts, commands, code).
+                                                        // One-click sticky copy in the corner of every ``` block (prompts, commands, code).
                                                         .code_block_actions(|block, _, _| {
-                                                            let code = block.code();
-                                                            let pal = crate::theme::current_palette();
-                                                            div()
-                                                                .rounded(crate::theme::radius::control())
-                                                                .bg(pal.glass_surface(pal.popover, 0.90))
-                                                                .border_1()
-                                                                .border_color(pal.glass_border())
-                                                                .child(
-                                                                    Clipboard::new(remote_view::element_key("md-code-copy", &code))
-                                                                        .xsmall()
-                                                                        .tooltip(crate::i18n::t("Copy block", "Copiar bloque"))
-                                                                        .value(code),
-                                                                )
+                                                            turn_verify::render_sticky_code_copy_action(
+                                                                "md-code-copy",
+                                                                block.code(),
+                                                            )
                                                         }),
                                             ),
                                         )

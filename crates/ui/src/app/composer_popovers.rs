@@ -20,6 +20,13 @@ pub(super) const CHAT_CONTEXT_ACTIONS: [ChatContextAction; 5] = [
     ChatContextAction::Colab,
 ];
 
+pub(super) const SUBAGENT_CONTEXT_ACTIONS: [ChatContextAction; 4] = [
+    ChatContextAction::Attach,
+    ChatContextAction::Mention,
+    ChatContextAction::Skills,
+    ChatContextAction::Rules,
+];
+
 fn chat_context_action_spec(
     action: ChatContextAction,
     lang: crate::i18n::UiLanguage,
@@ -102,6 +109,82 @@ impl AgentCockpitApp {
                                         this.active_modal = Some(ActiveModal::Colab);
                                         this.refresh_colab_status_async(cx);
                                     }
+                                }
+                                cx.notify();
+                            });
+                        }))
+                }))
+        })
+    }
+
+    pub(in crate::app) fn render_subagent_chat_actions(&self, cx: &mut Context<Self>) -> impl IntoElement {
+        use crate::i18n::t;
+        let lang = self.ui_language;
+        let view = cx.entity().clone();
+        let tip = t("Add context", "Agregar contexto");
+        style_menu_popover(
+            Popover::new("subagent-chat-actions").anchor(Anchor::BottomLeft),
+            cx.theme().is_dark(),
+        )
+        .trigger(
+            Button::new("subagent-chat-actions-trigger")
+                .xsmall()
+                .ghost()
+                .rounded_full()
+                .size(ui_px(26.))
+                .px_0()
+                .accessibility_label(tip)
+                .tooltip(tip)
+                .child(Icon::new(LucideIconName::Plus).size(ui_px(15.))),
+        )
+        .content(move |_, window, pop_cx| {
+            let hover = crate::theme::current_palette().row_hover;
+            let muted = pop_cx.theme().muted_foreground;
+            v_flex()
+                .w(clamped_popover_w(220., window))
+                .gap(ui_px(2.))
+                .children(SUBAGENT_CONTEXT_ACTIONS.into_iter().enumerate().map(|(ix, action)| {
+                    let (icon, label) = chat_context_action_spec(action, lang);
+                    let owner = view.clone();
+                    let glyph = match icon {
+                        Some(icon) => Icon::new(icon)
+                            .size(ui_px(15.))
+                            .text_color(muted)
+                            .into_any_element(),
+                        None => div().text_color(muted).child("@").into_any_element(),
+                    };
+                    cockpit_button::keyboard_button(h_flex().id(("subagent-chat-action", ix)), label)
+                        .w_full()
+                        .px_2()
+                        .h(ui_px(30.))
+                        .gap_2()
+                        .items_center()
+                        .rounded(crate::theme::radius::control())
+                        .cursor_pointer()
+                        .hover(move |s| s.bg(hover))
+                        .child(h_flex().w(ui_px(18.)).justify_center().child(glyph))
+                        .child(div().text_xs().child(label))
+                        .on_click(pop_cx.listener(move |pop, _, window, cx| {
+                            pop.dismiss(window, cx);
+                            owner.update(cx, |this, cx| {
+                                match action {
+                                    ChatContextAction::Attach => this.attach_files_dialog(cx),
+                                    ChatContextAction::Mention => {
+                                        let cur = this.subagent_steer_input.read(cx).value().to_string();
+                                        let sep = if cur.is_empty() || cur.ends_with(char::is_whitespace) {
+                                            ""
+                                        } else {
+                                            " "
+                                        };
+                                        let next = format!("{cur}{sep}@");
+                                        this.subagent_steer_input.update(cx, |inp, cx| {
+                                            inp.set_value(next, window, cx);
+                                            inp.focus(window, cx);
+                                        });
+                                    }
+                                    ChatContextAction::Rules => this.open_chat_rules_modal(true, window, cx),
+                                    ChatContextAction::Skills => this.open_skill_picker(window, cx),
+                                    ChatContextAction::Colab => {}
                                 }
                                 cx.notify();
                             });
@@ -444,7 +527,23 @@ impl AgentCockpitApp {
 
 #[cfg(test)]
 mod tests {
-    use super::{CHAT_CONTEXT_ACTIONS, ChatContextAction, chat_context_action_spec};
+    use super::{
+        CHAT_CONTEXT_ACTIONS, ChatContextAction, SUBAGENT_CONTEXT_ACTIONS, chat_context_action_spec,
+    };
+
+    #[test]
+    fn subagent_actions_popover_excludes_colab() {
+        assert_eq!(
+            SUBAGENT_CONTEXT_ACTIONS,
+            [
+                ChatContextAction::Attach,
+                ChatContextAction::Mention,
+                ChatContextAction::Skills,
+                ChatContextAction::Rules,
+            ]
+        );
+        assert!(!SUBAGENT_CONTEXT_ACTIONS.contains(&ChatContextAction::Colab));
+    }
 
     #[test]
     fn chat_actions_popover_has_strictly_five_context_actions_including_colab_without_compare() {

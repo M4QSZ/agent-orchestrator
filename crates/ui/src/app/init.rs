@@ -1214,6 +1214,7 @@ impl AgentCockpitApp {
             remote_profile: None,
             peers,
             copied_turn: None,
+            copied_subagent: None,
             turn_checks: HashMap::new(),
             turn_verify_auto_retries: HashMap::new(),
             expanded_user_turns: HashSet::new(),

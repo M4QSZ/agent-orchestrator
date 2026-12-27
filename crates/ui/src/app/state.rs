@@ -314,6 +314,8 @@ pub struct AgentCockpitApp {
     pub(in crate::app) peers: remote_view::PeerHub,
     /// Turn whose "Copiar respuesta" button shows the ✓ feedback.
     pub(in crate::app) copied_turn: Option<(usize, std::time::Instant)>,
+    /// Subagent run whose inline "Copiar" button shows ✓ feedback.
+    pub(in crate::app) copied_subagent: Option<(String, std::time::Instant)>,
     /// On-demand / automatic Stop-Gate Proof-of-Work verification state per assistant turn.
     pub(in crate::app) turn_checks: HashMap<usize, TurnCheckState>,
     /// Bounded automatic Stop-Gate repair counter per thread (reset on every user prompt; max 1).
