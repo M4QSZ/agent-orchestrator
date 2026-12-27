@@ -359,6 +359,20 @@ pub(super) fn predict_ghost_suggestion_detailed(
         }
     }
 
+    // (6a) Motor estadístico bilingüe ES/EN (Kneser-Ney 1..4 gramas + caché de conversación).
+    if !is_slash
+        && (ends_with_space || last_word_chars >= 2)
+        && let Some(lm_pred) = input.usage.predict_bilingual_lm(
+            input.current_line,
+            input.thread_user_phrases,
+            input.contextual.last_ai_markdown,
+            draft_prefer_es,
+        )
+        && !lm_pred.suffix.trim().is_empty()
+    {
+        candidates.push((lm_pred.score, lm_pred.suffix, SuggestionTier::BilingualLm));
+    }
+
     // (6) Predictor Markov personal 2026 (interpolación trigrama+bigrama + contexto del turno + confianza).
     if !is_slash
         && (ends_with_space || last_word_chars >= 2)
@@ -493,8 +507,8 @@ pub(super) fn predict_ghost_suggestion_detailed(
     // (10) Diccionario curado compacto ES/EN (cold start).
     // Silence > generic slop: once the user has rich personal history (>= 12 phrases), suppress
     // mid-sentence cold-start curated guesses unless the user is at the start of a prompt.
-    let suppress_canned_mid_sentence =
-        has_space && input.usage.phrases.len() >= 12 && !input.contextual.has_error;
+    let suppress_canned_mid_sentence = (has_space && input.usage.phrases.len() >= 12 && !input.contextual.has_error)
+        || input.usage.lm_tokens_for(draft_prefer_es) >= 2_000;
     if !is_slash && !suppress_canned_mid_sentence && (ends_with_space || last_word_chars >= 2) {
         let curated = if is_non_dev_chat {
             orchestrator_runtime::autocomplete_usage::curated_general_fallback_suggestion(

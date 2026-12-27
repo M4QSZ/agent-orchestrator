@@ -151,6 +151,9 @@ pub struct AutocompleteUsage {
     /// Rechazos consecutivos en la sesión actual (sube el umbral de confianza para respetar flujo).
     #[serde(skip)]
     pub session_consecutive_rejects: u8,
+    /// Modelo estadístico bilingüe ES/EN (Kneser-Ney 1..4 gramas + persistencia binaria `CKLM`).
+    #[serde(skip)]
+    pub lm: std::sync::Arc<std::sync::RwLock<crate::predictive::lm::BilingualLm>>,
 }
 
 pub fn now_unix_secs() -> u64 {
@@ -203,17 +206,57 @@ pub fn usage_path_in(base_dir: &Path) -> PathBuf {
 
 impl AutocompleteUsage {
     pub fn load() -> Self {
-        Self::load_in(&app_data_dir())
+        let usage = Self::load_in(&app_data_dir());
+        crate::predictive::lm::BilingualLm::spawn_background_backfill(usage.lm.clone(), true);
+        usage
     }
 
     pub fn load_in(base_dir: &Path) -> Self {
         let path = usage_path_in(base_dir);
-        let Ok(raw) = std::fs::read_to_string(&path) else {
-            return Self::default();
-        };
-        let mut usage: Self = serde_json::from_str(&raw).unwrap_or_default();
+        let mut usage: Self = std::fs::read_to_string(&path)
+            .ok()
+            .and_then(|raw| serde_json::from_str(&raw).ok())
+            .unwrap_or_default();
         usage.sanitize_loaded();
+        let mut lm = crate::predictive::lm::BilingualLm::load_in(base_dir);
+        if lm.migrate_from_usage_if_empty(&usage, true) > 0 {
+            lm.save_in(base_dir);
+        }
+        usage.lm = std::sync::Arc::new(std::sync::RwLock::new(lm));
         usage
+    }
+
+    pub fn lm_tokens_for(&self, prefer_spanish: bool) -> u64 {
+        self.lm
+            .read()
+            .map(|g| g.total_tokens_for(prefer_spanish))
+            .unwrap_or(0)
+    }
+
+    pub fn predict_bilingual_lm(
+        &self,
+        current_line: &str,
+        thread_user_phrases: &[String],
+        last_ai_markdown: &str,
+        prefer_spanish: bool,
+    ) -> Option<crate::predictive::lm::LmPrediction> {
+        let lang = crate::predictive::lm::detect_sentence_lang(current_line, prefer_spanish);
+        let assistant_turns: Vec<String> = if last_ai_markdown.is_empty() {
+            Vec::new()
+        } else {
+            vec![last_ai_markdown.to_string()]
+        };
+        let cache = if !thread_user_phrases.is_empty() || !assistant_turns.is_empty() {
+            Some(crate::predictive::lm::SessionCache::from_thread_turns(
+                thread_user_phrases,
+                &assistant_turns,
+                lang,
+            ))
+        } else {
+            None
+        };
+        let guard = self.lm.read().ok()?;
+        guard.predict(current_line, cache.as_ref(), prefer_spanish)
     }
 
     /// Limpia contaminación heredada (prompts sintéticos, secretos/PII, residuos en n-gramas,
@@ -330,6 +373,9 @@ impl AutocompleteUsage {
         let path = usage_path_in(base_dir);
         if let Ok(bytes) = serde_json::to_vec(self) {
             let _ = atomic_write_bytes(&path, &bytes);
+        }
+        if let Ok(guard) = self.lm.read() {
+            guard.save_in(base_dir);
         }
     }
 }

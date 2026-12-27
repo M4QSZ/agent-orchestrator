@@ -197,6 +197,9 @@ impl AutocompleteUsage {
         let sample: String = body.chars().take(600).collect();
         if !sample.trim_start().starts_with('/') {
             self.learn_ngrams(&sample, project_dir, now_secs);
+            if let Ok(mut guard) = self.lm.write() {
+                guard.observe_user_prompt(body, true, now_secs);
+            }
         }
     }
 }

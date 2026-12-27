@@ -1,0 +1,165 @@
+//! Modelo de caché de sesión con decaimiento exponencial por turno de la conversación activa.
+
+use std::collections::HashMap;
+
+use super::langid::{Lang, strip_fenced_code_blocks, tokenize_sentence};
+
+const TURN_DECAY: f32 = 0.85;
+const USER_WEIGHT: f32 = 1.0;
+const ASSISTANT_WEIGHT: f32 = 0.35;
+
+#[derive(Debug, Clone, Default)]
+pub struct SessionCache {
+    pub unigrams: HashMap<String, f32>,
+    pub total_uni: f32,
+    pub bigrams: HashMap<String, HashMap<String, f32>>,
+    pub trigrams: HashMap<(String, String), HashMap<String, f32>>,
+    pub display: HashMap<String, String>,
+}
+
+impl SessionCache {
+    pub fn clear(&mut self) {
+        self.unigrams.clear();
+        self.total_uni = 0.0;
+        self.bigrams.clear();
+        self.trigrams.clear();
+        self.display.clear();
+    }
+
+    /// Construye la caché desde los turnos recientes del hilo activo (orden cronológico: antiguo -> reciente).
+    pub fn from_thread_turns(
+        user_turns: &[String],
+        assistant_turns: &[String],
+        lang: Lang,
+    ) -> Self {
+        let mut cache = Self::default();
+        let u_len = user_turns.len();
+        for (i, text) in user_turns.iter().rev().take(12).enumerate() {
+            let decay = TURN_DECAY.powi(i as i32) * USER_WEIGHT;
+            cache.observe_text(text, lang, decay);
+        }
+        let _ = u_len;
+        for (i, text) in assistant_turns.iter().rev().take(6).enumerate() {
+            let prose = strip_fenced_code_blocks(text);
+            let decay = TURN_DECAY.powi(i as i32) * ASSISTANT_WEIGHT;
+            cache.observe_text(&prose, lang, decay);
+        }
+        cache
+    }
+
+    pub fn observe_text(&mut self, text: &str, lang: Lang, weight: f32) {
+        if weight <= 0.0 {
+            return;
+        }
+        let sample: String = text.chars().take(1600).collect();
+        for seg in sample.split(['\n', '.', '!', '?']) {
+            let toks = tokenize_sentence(seg, lang);
+            if toks.is_empty() {
+                continue;
+            }
+            for (k, d) in &toks {
+                *self.unigrams.entry(k.clone()).or_insert(0.0) += weight;
+                self.total_uni += weight;
+                self.display.entry(k.clone()).or_insert_with(|| d.clone());
+            }
+            for w in toks.windows(2) {
+                *self
+                    .bigrams
+                    .entry(w[0].0.clone())
+                    .or_default()
+                    .entry(w[1].0.clone())
+                    .or_insert(0.0) += weight;
+            }
+            for w in toks.windows(3) {
+                *self
+                    .trigrams
+                    .entry((w[0].0.clone(), w[1].0.clone()))
+                    .or_default()
+                    .entry(w[2].0.clone())
+                    .or_insert(0.0) += weight;
+            }
+        }
+    }
+
+    /// Probabilidad interpolada `P_cache(word | prev2, prev1)`.
+    pub fn prob(&self, prev2: Option<&str>, prev1: Option<&str>, word: &str) -> f32 {
+        if self.total_uni <= 0.0 {
+            return 0.0;
+        }
+        let p_uni = self.unigrams.get(word).copied().unwrap_or(0.0) / self.total_uni;
+        let p_bi = prev1
+            .and_then(|p1| self.bigrams.get(p1))
+            .map(|m| {
+                let sum: f32 = m.values().sum();
+                if sum > 0.0 {
+                    m.get(word).copied().unwrap_or(0.0) / sum
+                } else {
+                    0.0
+                }
+            })
+            .unwrap_or(0.0);
+        let p_tri = match (prev2, prev1) {
+            (Some(p2), Some(p1)) => self
+                .trigrams
+                .get(&(p2.to_string(), p1.to_string()))
+                .map(|m| {
+                    let sum: f32 = m.values().sum();
+                    if sum > 0.0 {
+                        m.get(word).copied().unwrap_or(0.0) / sum
+                    } else {
+                        0.0
+                    }
+                })
+                .unwrap_or(0.0),
+            _ => 0.0,
+        };
+        (0.50 * p_tri + 0.35 * p_bi + 0.15 * p_uni).clamp(0.0, 1.0)
+    }
+
+    /// Candidatos del hilo actual para el contexto y prefijo opcional.
+    pub fn candidates(
+        &self,
+        prev2: Option<&str>,
+        prev1: Option<&str>,
+        prefix: Option<&str>,
+        limit: usize,
+    ) -> Vec<(String, String, f32)> {
+        let mut keys: Vec<&String> = Vec::new();
+        if let (Some(p2), Some(p1)) = (prev2, prev1)
+            && let Some(m) = self.trigrams.get(&(p2.to_string(), p1.to_string()))
+        {
+            keys.extend(m.keys());
+        }
+        if let Some(p1) = prev1
+            && let Some(m) = self.bigrams.get(p1)
+        {
+            keys.extend(m.keys());
+        }
+        if let Some(pref) = prefix
+            && pref.chars().count() >= 2
+        {
+            for k in self.unigrams.keys() {
+                if k.starts_with(pref) && k.chars().count() > pref.chars().count() {
+                    keys.push(k);
+                }
+            }
+        }
+        keys.sort_unstable();
+        keys.dedup();
+        let mut out: Vec<(String, String, f32)> = keys
+            .into_iter()
+            .filter(|k| {
+                prefix.is_none_or(|p| k.starts_with(p) && k.chars().count() > p.chars().count())
+            })
+            .map(|k| {
+                let p = self.prob(prev2, prev1, k);
+                let disp = self.display.get(k).cloned().unwrap_or_else(|| k.clone());
+                (k.clone(), disp, p)
+            })
+            .filter(|(_, _, p)| *p > 1e-4)
+            .collect();
+        out.sort_by(|a, b| b.2.total_cmp(&a.2));
+        out.truncate(limit);
+        out
+    }
+}

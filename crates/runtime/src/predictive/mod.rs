@@ -12,6 +12,7 @@ pub mod base_ngrams;
 pub mod calibration;
 pub mod entities;
 pub mod index;
+pub mod lm;
 pub mod morphology;
 pub mod spanish_grammar;
 pub mod templates;
@@ -25,6 +26,7 @@ pub use calibration::{
 };
 pub use entities::{EntityKind, MentionEntity, WorkspaceEntityIndex, detect_entity_cue};
 pub use index::{TurnPredictionIndex, TurnPredictionInput};
+pub use lm::{BilingualLm, Lang, LmPrediction, SessionCache};
 pub use morphology::{inflect_partial_verb, lemmatize_verb, verb_forms_for_lemma};
 pub use spanish_grammar::{
     MAX_GHOST_CLAUSE_CHARS, analyze_word_morph, bilingual_grammar_score, english_grammar_score,
