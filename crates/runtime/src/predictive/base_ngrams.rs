@@ -53,6 +53,36 @@ const BASE_TRIGRAMS_ES: &[(&str, &str, &str)] = &[
     ("voy", "a", "revisar"),
     ("y", "corre", "los"),
     ("y", "verifica", "que"),
+    // Frases cotidianas y conversacionales en español (2–4 palabras por delante)
+    ("a", "ver", "si funciona bien"),
+    ("al", "menos", "una frase por delante"),
+    ("ahora", "mismo", "está funcionando así"),
+    ("como", "hago", "para mejorar esto"),
+    ("creo", "que", "es mejor hacerlo así"),
+    ("de", "esta", "forma queda más claro"),
+    ("de", "hecho", "podemos mejorarlo"),
+    ("en", "cuanto", "estará listo esto"),
+    ("en", "este", "caso conviene"),
+    ("en", "vez", "de hacerlo así"),
+    ("hay", "alguna", "forma de mejorar"),
+    ("lo", "que", "quiero es que"),
+    ("mas", "o", "menos cuánto tarda"),
+    ("me", "gustaria", "que sea más fluido"),
+    ("no", "hay", "forma de mejorar"),
+    ("no", "me", "deja hacer esto"),
+    ("no", "se", "si conviene cambiar"),
+    ("para", "ver", "si realmente sirve"),
+    ("parece", "que", "falta ajustar esto"),
+    ("por", "ejemplo", "si quiero hacer"),
+    ("que", "pasa", "si cambiamos esto"),
+    ("se", "puede", "mejorar todavía más"),
+    ("si", "tengo", "el idioma en español"),
+    ("sin", "tener", "que escribirlo todo"),
+    ("tengo", "un", "problema con esto"),
+    ("tengo", "una", "duda sobre esto"),
+    ("tiene", "sentido", "hacerlo de esta forma"),
+    ("todavia", "no", "está listo"),
+    ("vale", "entonces", "aplica los cambios"),
 ];
 
 /// Bigramas base `(prev1, continuation)` en español.
@@ -99,6 +129,30 @@ const BASE_BIGRAMS_ES: &[(&str, &str)] = &[
     ("sin", "romper nada"),
     ("verifica", "los tests"),
     ("voy", "a probar"),
+    // Bigramas conversacionales de frase corta por delante
+    ("ahora", "mismo está funcionando"),
+    ("aunque", "todavía falta probarlo"),
+    ("bueno", "entonces vamos a probarlo"),
+    ("creo", "que es mejor así"),
+    ("cuanto", "tarda en terminar"),
+    ("dame", "una versión más corta"),
+    ("deberia", "funcionar sin errores"),
+    ("dime", "si falta algo más"),
+    ("entonces", "aplica los cambios"),
+    ("falta", "agregar pruebas y verificar"),
+    ("necesito", "que revises esto"),
+    ("parece", "que falta ajustar esto"),
+    ("pero", "todavía no funciona bien"),
+    ("porque", "no respeta el contexto"),
+    ("realmente", "funciona como esperamos"),
+    ("sabes", "cómo mejorar esto"),
+    ("siempre", "que sea posible"),
+    ("solo", "falta verificar los tests"),
+    ("tambien", "mejora esta parte"),
+    ("tengo", "un problema con esto"),
+    ("tipo", "que pueda predecir una frase"),
+    ("todavia", "no está listo"),
+    ("vale", "entonces hazlo así"),
 ];
 
 /// Trigramas base `(prev2, prev1, continuation)` en inglés (dev + conversación).
@@ -130,6 +184,27 @@ const BASE_TRIGRAMS_EN: &[(&str, &str, &str)] = &[
     ("why", "is", "this"),
     ("without", "breaking", "anything"),
     ("without", "breaking", "existing"),
+    // Everyday conversational & phrase-ahead English trigrams (2–4 words ahead)
+    ("at", "least", "a full phrase ahead"),
+    ("does", "it", "make sense to"),
+    ("for", "example", "if we change this"),
+    ("how", "can", "i improve this"),
+    ("how", "long", "will it take"),
+    ("i", "have", "a question about"),
+    ("i", "think", "it is better to"),
+    ("i", "would", "like it to work"),
+    ("in", "this", "case it should"),
+    ("instead", "of", "doing it manually"),
+    ("is", "there", "any way to improve"),
+    ("it", "seems", "like this still needs"),
+    ("let", "me", "know when it's ready"),
+    ("more", "or", "less how long"),
+    ("right", "now", "it is working like"),
+    ("the", "problem", "is that it ignores"),
+    ("to", "see", "if it actually works"),
+    ("what", "happens", "if we change this"),
+    ("what", "i", "want is for it"),
+    ("without", "having", "to type everything"),
 ];
 
 /// Bigramas base `(prev1, continuation)` en inglés.
@@ -166,6 +241,16 @@ const BASE_BIGRAMS_EN: &[(&str, &str)] = &[
     ("was", "fixed"),
     ("why", "is this failing"),
     ("without", "breaking anything"),
+    // Everyday conversational phrase-ahead English bigrams
+    ("actually", "works as expected"),
+    ("although", "it still needs testing"),
+    ("because", "it ignores the context"),
+    ("maybe", "we can make it faster"),
+    ("really", "works in both languages"),
+    ("probably", "needs a quick fix"),
+    ("however", "it still needs tests"),
+    ("please", "check and verify this"),
+    ("trying", "to make this work cleanly"),
 ];
 
 fn looks_english_pair(prev2: Option<&str>, prev1: &str) -> bool {
@@ -317,9 +402,9 @@ pub fn predict_base_ngram(draft: &str, prefer_spanish: bool) -> Option<String> {
                     (&[BASE_TRIGRAMS_EN], &[BASE_BIGRAMS_EN])
                 }
             } else if prefer_spanish {
-                (&[BASE_TRIGRAMS_ES, BASE_TRIGRAMS_EN], &[BASE_BIGRAMS_ES, BASE_BIGRAMS_EN])
+                (&[BASE_TRIGRAMS_ES], &[BASE_BIGRAMS_ES])
             } else {
-                (&[BASE_TRIGRAMS_EN, BASE_TRIGRAMS_ES], &[BASE_BIGRAMS_EN, BASE_BIGRAMS_ES])
+                (&[BASE_TRIGRAMS_EN], &[BASE_BIGRAMS_EN])
             };
 
         if let Some(ref p2_k) = p2 {
@@ -383,9 +468,9 @@ pub fn predict_base_ngram(draft: &str, prefer_spanish: bool) -> Option<String> {
                 (&[BASE_TRIGRAMS_EN], &[BASE_BIGRAMS_EN])
             }
         } else if prefer_spanish {
-            (&[BASE_TRIGRAMS_ES, BASE_TRIGRAMS_EN], &[BASE_BIGRAMS_ES, BASE_BIGRAMS_EN])
+            (&[BASE_TRIGRAMS_ES], &[BASE_BIGRAMS_ES])
         } else {
-            (&[BASE_TRIGRAMS_EN, BASE_TRIGRAMS_ES], &[BASE_BIGRAMS_EN, BASE_BIGRAMS_ES])
+            (&[BASE_TRIGRAMS_EN], &[BASE_BIGRAMS_EN])
         };
 
     if let Some(ref p2_k) = p2 {
@@ -461,5 +546,78 @@ mod tests {
         assert_eq!(predict_base_ngram("en esta fa", true), None);
         assert_eq!(predict_base_ngram("Está ", true).as_deref(), Some("fallando"));
         assert_ne!(predict_base_ngram("ya has ", false).as_deref(), Some("broken"));
+    }
+
+    #[test]
+    fn spanish_ui_anchoring_and_phrase_ahead_predictions() {
+        use crate::autocomplete_usage::{
+            complete_word_in_context, detect_draft_prefer_spanish, is_likely_english_only_word,
+            is_likely_english_prose, suggest_bilingual_continuation,
+        };
+
+        // Dev anglicisms inside Spanish prompts stay Spanish.
+        assert!(detect_draft_prefer_spanish("haz un commit y push", "", true));
+        assert!(detect_draft_prefer_spanish("corre el build y el test", "", true));
+        // English code blocks in last_ai_text never override Spanish UI.
+        let ai_with_en_code = "Listo.\n```rust\n// fix the changes and check the build\nfn main() {}\n```";
+        assert!(detect_draft_prefer_spanish("en cuanto ", ai_with_en_code, true));
+
+        // Strict ES vocabulary isolation: never complete Spanish words into English.
+        assert_eq!(
+            complete_word_in_context("una pal", "parallel processing", true, false).as_deref(),
+            Some("abra")
+        );
+        assert_eq!(
+            complete_word_in_context("una fra", "framework architecture", true, false).as_deref(),
+            Some("se")
+        );
+        assert!(is_likely_english_only_word("framework"));
+        assert!(!is_likely_english_only_word("sistema"));
+        assert!(is_likely_english_prose("the changes should work without breaking"));
+        assert!(!is_likely_english_prose("los cambios y corre los tests"));
+
+        // Multi-word phrase-ahead predictions in everyday Spanish.
+        let p1 = predict_base_ngram("por ejemplo ", true).unwrap_or_default();
+        assert!(p1.contains(' '), "expected phrase-ahead for 'por ejemplo ', got {p1:?}");
+        let p2 = predict_base_ngram("no hay ", true).unwrap_or_default();
+        assert!(p2.contains(' '), "expected phrase-ahead for 'no hay ', got {p2:?}");
+        let p3 = suggest_bilingual_continuation("para ver si ", "", true, false).unwrap_or_default();
+        assert!(p3.contains(' '), "expected phrase-ahead for 'para ver si ', got {p3:?}");
+        let p4 = suggest_bilingual_continuation("no hay forma ", "", true, false).unwrap_or_default();
+        assert!(p4.contains(' '), "expected phrase-ahead for 'no hay forma ', got {p4:?}");
+    }
+
+    #[test]
+    fn english_ui_anchoring_isolation_and_phrase_ahead_predictions() {
+        use crate::autocomplete_usage::{
+            complete_word_in_context, detect_draft_prefer_spanish, is_likely_spanish_only_word,
+            is_likely_spanish_prose, suggest_bilingual_continuation,
+        };
+
+        // English UI stays English even when last_ai_text has a small Spanish snippet.
+        let ai_with_es_code = "Done.\n```\n// revisa los cambios para ver si pasa\n```";
+        assert!(!detect_draft_prefer_spanish("for example ", ai_with_es_code, false));
+        assert!(!detect_draft_prefer_spanish("what happens if ", "", false));
+
+        // Strict EN vocabulary isolation: never complete an English word into Spanish.
+        assert_eq!(
+            complete_word_in_context("a short phr", "palabra frase", false, false).as_deref(),
+            Some("ase")
+        );
+        assert!(is_likely_spanish_only_word("predicción"));
+        assert!(is_likely_spanish_only_word("rendimiento"));
+        assert!(!is_likely_spanish_only_word("performance"));
+        assert!(is_likely_spanish_prose("los cambios para verificar que pase"));
+        assert!(!is_likely_spanish_prose("the changes and run the tests"));
+
+        // Multi-word phrase-ahead predictions in everyday English.
+        let e1 = predict_base_ngram("for example ", false).unwrap_or_default();
+        assert!(e1.contains(' '), "expected phrase-ahead for 'for example ', got {e1:?}");
+        let e2 = predict_base_ngram("what happens ", false).unwrap_or_default();
+        assert!(e2.contains(' '), "expected phrase-ahead for 'what happens ', got {e2:?}");
+        let e3 = suggest_bilingual_continuation("to see if ", "", false, false).unwrap_or_default();
+        assert!(e3.contains(' '), "expected phrase-ahead for 'to see if ', got {e3:?}");
+        let e4 = suggest_bilingual_continuation("without having to ", "", false, false).unwrap_or_default();
+        assert!(e4.contains(' '), "expected phrase-ahead for 'without having to ', got {e4:?}");
     }
 }

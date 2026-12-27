@@ -307,6 +307,192 @@ fn phrase_allowed_for_project(
 
 /// Detecta automáticamente si el borrador actual está en español o inglés (priorizando siempre
 /// las palabras que el usuario está escribiendo sobre el idioma de la interfaz).
+/// Strips fenced code blocks (```` ```...``` ````) and inline backtick spans (`` `...` ``)
+/// so English code, compiler errors, or identifiers inside an assistant reply never flip
+/// a Spanish UI/draft into English mode.
+fn strip_code_spans_for_lang_detect(text: &str) -> String {
+    let mut out = String::with_capacity(text.len().min(1_200));
+    let mut in_fence = false;
+    for line in text.lines() {
+        if out.len() >= 1_200 {
+            break;
+        }
+        let t = line.trim_start();
+        if t.starts_with("```") {
+            in_fence = !in_fence;
+            continue;
+        }
+        if in_fence {
+            continue;
+        }
+        let mut in_inline = false;
+        for ch in line.chars() {
+            if ch == '`' {
+                in_inline = !in_inline;
+                out.push(' ');
+            } else if !in_inline {
+                out.push(ch);
+            }
+            if out.len() >= 1_200 {
+                break;
+            }
+        }
+        out.push(' ');
+    }
+    out
+}
+
+/// Returns `true` when a single word belongs to English-only curated vocabulary (not Spanish)
+/// or carries clear English-only morphological suffixes, used to keep Spanish drafts from
+/// being hijacked by English code/log tokens.
+pub fn is_likely_english_only_word(word: &str) -> bool {
+    let clean = clean_word_token(word);
+    if clean.len() < 3 || !clean.chars().all(char::is_alphabetic) {
+        return false;
+    }
+    if clean.chars().any(|c| !c.is_ascii()) {
+        return false;
+    }
+    let low = clean.to_ascii_lowercase();
+    if VOCAB_ES.iter().any(|&w| fold_spanish(w) == low) {
+        return false;
+    }
+    if VOCAB_EN.iter().any(|&w| w == low) {
+        return true;
+    }
+    (low.len() >= 5 && low.ends_with("ing"))
+        || (low.len() >= 6 && (low.ends_with("tion") || low.ends_with("ness") || low.ends_with("ment")))
+        || (low.len() >= 5 && low.ends_with("ght"))
+        || matches!(
+            low.as_str(),
+            "the" | "this" | "that" | "these" | "those" | "with" | "without" | "from" | "into"
+                | "about" | "please" | "would" | "could" | "should" | "which" | "where" | "when"
+                | "what" | "why" | "how" | "have" | "been" | "were" | "will" | "does" | "their"
+                | "there" | "here" | "your" | "only" | "just" | "also" | "still" | "already"
+        )
+}
+
+/// Returns `true` when a multi-word candidate suffix clearly reads as English prose rather
+/// than Spanish (used to stop English Markov/history habits from hijacking Spanish drafts).
+pub fn is_likely_english_prose(text: &str) -> bool {
+    let trimmed = text.trim();
+    if trimmed.is_empty() {
+        return false;
+    }
+    if trimmed.chars().any(|c| {
+        matches!(
+            c,
+            '¿' | '¡' | 'ñ' | 'Ñ' | 'á' | 'é' | 'í' | 'ó' | 'ú' | 'Á' | 'É' | 'Í' | 'Ó' | 'Ú'
+        )
+    }) {
+        return false;
+    }
+    let mut en_prose = 0i32;
+    let mut es_prose = 0i32;
+    for raw in trimmed.split_whitespace().take(10) {
+        let tok = fold_spanish(clean_word_token(raw));
+        if tok.len() < 2 {
+            continue;
+        }
+        if matches!(
+            tok.as_str(),
+            "the" | "this" | "that" | "these" | "those" | "with" | "without" | "from" | "into"
+                | "about" | "please" | "would" | "could" | "should" | "which" | "where" | "when"
+                | "what" | "why" | "how" | "have" | "been" | "were" | "will" | "does" | "did"
+                | "their" | "there" | "your" | "our" | "they" | "doesn't" | "don't" | "can't"
+                | "won't" | "it's" | "i'm" | "let's" | "we're" | "and" | "for" | "are" | "was"
+                | "not" | "but" | "just" | "also" | "still" | "existing" | "changes" | "working"
+                | "failing" | "running" | "passing" | "missing" | "broken"
+        ) {
+            en_prose += 1;
+        }
+        if matches!(
+            tok.as_str(),
+            "el" | "la" | "los" | "las" | "de" | "del" | "en" | "un" | "una" | "para" | "por"
+                | "con" | "sin" | "que" | "como" | "donde" | "cuando" | "esto" | "esta" | "ese"
+                | "esa" | "pero" | "mas" | "muy" | "todo" | "todos" | "cambios" | "pruebas"
+                | "archivo" | "archivos" | "revisa" | "arregla" | "corrige" | "verifica"
+                | "mejora" | "funcione" | "funciona" | "falla" | "paso" | "listo" | "ahora"
+        ) {
+            es_prose += 1;
+        }
+    }
+    en_prose >= 2 && en_prose > es_prose
+}
+
+/// Returns `true` when a single word belongs to Spanish-only curated vocabulary (not English)
+/// or contains Spanish diacritics/ñ, used to keep English drafts from being hijacked by
+/// Spanish conversation tokens.
+pub fn is_likely_spanish_only_word(word: &str) -> bool {
+    let clean = clean_word_token(word);
+    if clean.len() < 3 || !clean.chars().all(char::is_alphabetic) {
+        return false;
+    }
+    if clean.chars().any(|c| {
+        matches!(
+            c,
+            'ñ' | 'Ñ' | 'á' | 'é' | 'í' | 'ó' | 'ú' | 'Á' | 'É' | 'Í' | 'Ó' | 'Ú' | 'ü' | 'Ü'
+        )
+    }) {
+        return true;
+    }
+    let low = clean.to_ascii_lowercase();
+    if VOCAB_EN.iter().any(|&w| w == low) {
+        return false;
+    }
+    if VOCAB_ES.iter().any(|&w| fold_spanish(w) == low) {
+        return true;
+    }
+    (low.len() >= 6 && (low.ends_with("ando") || low.ends_with("iendo") || low.ends_with("cion")))
+        || (low.len() >= 7 && low.ends_with("miento"))
+}
+
+/// Returns `true` when a multi-word candidate suffix clearly reads as Spanish prose rather
+/// than English (used to stop Spanish Markov/history habits from hijacking English drafts).
+pub fn is_likely_spanish_prose(text: &str) -> bool {
+    let trimmed = text.trim();
+    if trimmed.is_empty() {
+        return false;
+    }
+    if trimmed.chars().any(|c| {
+        matches!(
+            c,
+            '¿' | '¡' | 'ñ' | 'Ñ' | 'á' | 'é' | 'í' | 'ó' | 'ú' | 'Á' | 'É' | 'Í' | 'Ó' | 'Ú'
+        )
+    }) {
+        return true;
+    }
+    let mut es_prose = 0i32;
+    let mut en_prose = 0i32;
+    for raw in trimmed.split_whitespace().take(10) {
+        let tok = fold_spanish(clean_word_token(raw));
+        if tok.len() < 2 {
+            continue;
+        }
+        if matches!(
+            tok.as_str(),
+            "el" | "la" | "los" | "las" | "de" | "del" | "en" | "un" | "una" | "para" | "por"
+                | "con" | "sin" | "que" | "como" | "donde" | "cuando" | "esto" | "esta" | "ese"
+                | "esa" | "pero" | "mas" | "muy" | "todo" | "todos" | "cambios" | "pruebas"
+                | "archivo" | "archivos" | "revisa" | "arregla" | "corrige" | "verifica"
+                | "mejora" | "funcione" | "funciona" | "falla" | "paso" | "listo" | "ahora"
+                | "tambien" | "porque" | "entonces" | "todavia" | "quiero" | "necesito"
+        ) {
+            es_prose += 1;
+        }
+        if matches!(
+            tok.as_str(),
+            "the" | "this" | "that" | "these" | "those" | "with" | "without" | "from" | "into"
+                | "about" | "please" | "would" | "could" | "should" | "which" | "where" | "when"
+                | "what" | "why" | "how" | "have" | "been" | "were" | "will" | "does" | "did"
+                | "their" | "there" | "your" | "our" | "they" | "and" | "for" | "are" | "was"
+        ) {
+            en_prose += 1;
+        }
+    }
+    es_prose >= 2 && es_prose > en_prose
+}
+
 pub fn detect_draft_prefer_spanish(
     draft: &str,
     last_ai_text: &str,
@@ -325,27 +511,46 @@ pub fn detect_draft_prefer_spanish(
         let mut es_hits = 0i32;
         let mut en_hits = 0i32;
         const ES_CUES: &[&str] = &[
-            "revisa", "explica", "corrige", "arregla", "agrega", "anade", "actualiza",
-            "elimina", "quita", "busca", "muestra", "crea", "haz", "corre", "ejecuta",
-            "compila", "verifica", "comprueba", "optimiza", "refactoriza", "resume",
-            "continua", "aplica", "revierte", "analiza", "mejora", "cambia", "ayudame",
-            "puedes", "quiero", "dame", "dime", "por", "para", "con", "sin", "como",
-            "donde", "cuando", "cual", "esto", "esta", "estos", "los", "las", "del",
+            "el", "la", "de", "en", "un", "es", "no", "me", "se", "mi", "tu", "ya", "mas",
+            "pero", "eso", "asi", "hay", "todo", "todos", "toda", "todas", "bien", "mal",
+            "algo", "nada", "solo", "poco", "mucho", "mejor", "peor", "entonces", "vale",
+            "bueno", "ejemplo", "forma", "tipo", "realmente", "pueda", "ver", "creo", "sabes",
+            "idioma", "palabras", "palabra", "frase", "frases", "cuanto", "estara", "vez",
+            "menos", "al", "son", "estoy", "tiene", "tienen", "puede", "pueden", "hace",
+            "hacen", "va", "van", "vamos", "voy", "fue", "ser", "estar", "saber", "decir",
+            "usar", "usa", "pon", "poner", "mete", "meter", "dale", "mira", "deja", "sigue",
+            "aqui", "ahi", "alli", "muy", "tampoco", "nunca", "siempre", "todavia", "aun",
+            "aunque", "mientras", "sobre", "entre", "hasta", "desde", "cada", "otro", "otra",
+            "otros", "otras", "mismo", "misma", "nuevo", "nueva", "nuevas", "nuevos",
+            "pequenas", "pequeno", "pequena", "grande", "largo", "corto", "sirve", "verdad",
+            "delante", "revisa", "explica", "corrige", "arregla", "agrega", "anade",
+            "actualiza", "elimina", "quita", "busca", "muestra", "crea", "haz", "corre",
+            "ejecuta", "compila", "verifica", "comprueba", "optimiza", "refactoriza",
+            "resume", "continua", "aplica", "revierte", "analiza", "mejora", "cambia",
+            "ayudame", "puedes", "quiero", "dame", "dime", "por", "para", "con", "sin",
+            "como", "donde", "cuando", "cual", "esto", "esta", "estos", "los", "las", "del",
             "una", "uno", "que", "archivo", "archivos", "cambios", "pruebas", "fallo",
             "problema", "codigo", "paso", "si", "necesito", "mejores", "sistema",
             "prediccion", "texto", "tambien", "sube", "subelo", "arreglalo", "avisas",
             "listo", "ahora", "antes", "despues", "porque", "hacer", "tengo", "tienes",
             "falta", "mejorar", "funciona", "rendimiento", "memoria", "pantalla",
         ];
+        // Unambiguous English prose cues (intentionally excludes dev loanwords commonly
+        // mixed into Spanish like `build`, `commit`, `push`, `branch`, `test`, `debug`, `code`).
         const EN_CUES: &[&str] = &[
-            "fix", "review", "explain", "add", "update", "remove", "delete", "check",
-            "run", "build", "test", "tests", "refactor", "optimize", "debug", "search",
-            "find", "show", "create", "make", "please", "can", "could", "would", "should",
-            "what", "why", "how", "where", "when", "which", "the", "this", "that", "these",
-            "those", "with", "without", "for", "from", "into", "about", "help", "write",
-            "summarize", "continue", "apply", "revert", "commit", "push", "branch", "file",
-            "files", "issue", "changes", "code", "step", "yes", "don't", "doesn't",
-            "can't", "won't", "it's", "i'm", "let's", "we're", "you", "your", "our",
+            "fix", "review", "explain", "add", "remove", "delete", "please", "can", "could",
+            "would", "should", "what", "why", "how", "where", "when", "which", "the", "this",
+            "that", "these", "those", "with", "without", "for", "from", "into", "about",
+            "help", "write", "summarize", "continue", "changes", "yes", "don't", "doesn't",
+            "can't", "won't", "it's", "i'm", "let's", "we're", "you", "your", "our", "they",
+            "their", "there", "here", "have", "been", "are", "was", "were", "will", "does",
+            "did", "not", "but", "and", "just", "also", "only", "still", "need", "want", "make",
+            "sure", "actually", "really", "maybe", "example", "phrase", "words", "language",
+            "better", "faster", "cleaner", "trying", "working", "getting", "looking", "using",
+            "going", "think", "know", "see", "give", "take", "put", "let", "try", "looks",
+            "seems", "because", "although", "while", "always", "never", "already", "before",
+            "after", "between", "under", "over", "every", "other", "another", "same", "new",
+            "small", "short", "long", "least", "ahead",
         ];
         for raw_tok in trimmed.split_whitespace().take(12) {
             let tok = fold_spanish(clean_word_token(raw_tok));
@@ -378,15 +583,43 @@ pub fn detect_draft_prefer_spanish(
         }
     }
     if !last_ai_text.is_empty() {
-        let ai_sample: String = last_ai_text.chars().take(1_200).collect();
-        let ai_low = ai_sample.to_lowercase();
-        let ai_es = ai_low.contains('¿')
-            || ai_low.contains(" los ")
-            || ai_low.contains(" para ")
-            || ai_low.contains(" cambios");
-        let ai_en = ai_low.contains(" the ")
-            || ai_low.contains(" changes ")
-            || ai_low.contains(" would you ");
+        let prose_only = strip_code_spans_for_lang_detect(last_ai_text);
+        let ai_low = prose_only.to_lowercase();
+        let ai_es_score = [
+            "¿",
+            " los ",
+            " para ",
+            " cambios",
+            " puedes ",
+            " quieres ",
+            " esto ",
+        ]
+        .iter()
+        .filter(|&&pat| ai_low.contains(pat))
+        .count();
+        let ai_en_score = [
+            " the ",
+            " changes ",
+            " would you ",
+            " please ",
+            " should ",
+            " with the ",
+        ]
+        .iter()
+        .filter(|&&pat| ai_low.contains(pat))
+        .count();
+        // Symmetric UI anchoring: require strong opposite-language prose (and zero native prose)
+        // before flipping away from the user's configured UI language.
+        let ai_es = if ui_prefer_spanish {
+            ai_es_score >= 1
+        } else {
+            ai_es_score >= 2 && ai_en_score == 0
+        };
+        let ai_en = if ui_prefer_spanish {
+            ai_en_score >= 2 && ai_es_score == 0
+        } else {
+            ai_en_score >= 1
+        };
         if ai_es != ai_en {
             return ai_es;
         }
@@ -1640,29 +1873,70 @@ pub fn curated_general_fallback_suggestion(draft: &str, prefer_spanish: bool) ->
 /// tras espacio final (`"necesito que "`) como a mitad de una palabra (`"sin rom"`).
 const MID_CLAUSE_DEV_ES: &[(&str, &str)] = &[
     ("me avisas cuando", "esté listo"),
+    ("avisame cuando", "termine de compilar"),
     ("lo antes", "posible"),
     ("paso a", "paso"),
     ("sin romper", "compatibilidad ni tests existentes"),
+    ("sin tener que", "escribirlo todo manualmente"),
     ("necesito que mejores", "el rendimiento y la precisión"),
     ("necesito que arregles", "este error y verifiques"),
     ("necesito que revises", "los cambios y corras los tests"),
     ("necesito que", "revises y arregles esto"),
     ("quiero que lo", "arregles y lo subas"),
     ("quiero que", "arregles esto y lo verifiques"),
+    ("quiero ver", "si realmente funciona bien"),
     ("arreglalo y", "súbelo a git"),
     ("arregla esto y", "corre los tests"),
     ("asegurate de que", "pasen todos los tests"),
     ("asegurate de", "que funcione en Windows, macOS y Linux"),
     ("que se puede", "mejorar en rendimiento y consumo"),
+    ("que pasa si", "cambiamos este comportamiento"),
     ("para que sea", "más rápido y consuma menos"),
     ("para que funcione", "en Windows, macOS y Linux"),
+    ("para ver si", "funciona correctamente"),
     ("para que", "funcione mejor y más rápido"),
     ("antes de", "hacer commit y push"),
     ("despues de", "verificar que pasen los tests"),
     ("como funciona", "este módulo paso a paso"),
+    ("como puedo", "hacer para que funcione mejor"),
+    ("como hago", "para mejorar esta parte"),
+    ("por ejemplo", "si quiero hacer esto"),
     ("por que esta", "fallando esto"),
+    ("por que no", "funciona como debería"),
     ("por que", "ocurre este error"),
     ("donde esta", "definido y dónde se usa"),
+    ("no hay forma", "de mejorar esta parte"),
+    ("no hay manera", "de que funcione así"),
+    ("hay alguna forma", "de hacerlo más rápido y limpio"),
+    ("en cuanto", "estará listo esto"),
+    ("cuanto tarda", "en compilar y terminar"),
+    ("cuanto peso", "le suma a la app"),
+    ("tiene sentido", "hacerlo de esta forma"),
+    ("se puede", "mejorar todavía más"),
+    ("no se si", "conviene cambiar esta parte"),
+    ("no me deja", "hacer esto correctamente"),
+    ("creo que", "es mejor hacerlo así"),
+    ("parece que", "todavía falta ajustar esto"),
+    ("me gustaria", "que funcione más fluido y preciso"),
+    ("al menos", "una frase completa por delante"),
+    ("lo que quiero", "es que sea más preciso"),
+    ("lo que pasa", "es que no coincide con el contexto"),
+    ("el problema es", "que no respeta el idioma"),
+    ("ahora mismo", "está funcionando así"),
+    ("todavia no", "se ha probado esa parte"),
+    ("ya esta", "listo para probar"),
+    ("vale entonces", "aplica los cambios y verifica"),
+    ("bueno entonces", "vamos a probarlo así"),
+    ("si quieres", "puedes hacerlo ahora"),
+    ("si puedes", "mejora también esta parte"),
+    ("tengo un problema", "con esta parte del código"),
+    ("tengo una duda", "sobre cómo funciona esto"),
+    ("hay un error", "al ejecutar esta parte"),
+    ("dime si", "falta algo más por revisar"),
+    ("puedes hacer", "que sea más natural y preciso"),
+    ("ademas de", "esto también revisa los tests"),
+    ("mas o menos", "cuánto tiempo tarda esto"),
+    ("en español", "y sin mezclar palabras en inglés"),
     ("haz un plan", "paso a paso antes de editar"),
     ("haz una auditoria", "de rendimiento, memoria y bugs"),
     ("sube la", "actualización a git"),
@@ -1732,14 +2006,54 @@ const MID_CLAUSE_DEV_EN: &[(&str, &str)] = &[
     ("could you", "check why this is failing"),
     ("please fix", "the issue and run the tests"),
     ("check if", "there are any regressions"),
+    ("for example", "if I want to do this"),
+    ("is there any way", "to make this faster and cleaner"),
+    ("no way to", "make this work properly"),
+    ("how long will", "it take to finish"),
+    ("what happens if", "we change this behavior"),
+    ("how can i", "improve this part"),
+    ("how do i", "make this work cleanly"),
+    ("i think", "it is better to do it this way"),
+    ("it seems like", "this still needs a small fix"),
+    ("i would like", "it to feel smoother and more accurate"),
+    ("at least", "a full phrase ahead"),
+    ("to see if", "it works as expected"),
+    ("what i want", "is for it to be more accurate"),
+    ("the problem is", "that it ignores the context"),
+    ("without having to", "type everything manually"),
+    ("more or less", "how long does this take"),
+    ("right now", "it is behaving like this"),
+    ("not yet", "tested on this branch"),
+    ("if you want", "we can apply it right now"),
+    ("if you can", "also improve this part"),
+    ("does it make sense", "to do it this way"),
+    ("i have a problem", "with this part of the code"),
+    ("i have a question", "about how this works"),
+    ("there is an error", "when I try to run this"),
+    ("let me know if", "anything else is missing"),
+    ("can you make it", "work in both English and Spanish"),
+    ("it should", "work cleanly without errors"),
+    ("we still need to", "add tests and verify"),
+    ("in english", "without mixing Spanish words"),
 ];
 
 const MID_CLAUSE_GENERAL_ES: &[(&str, &str)] = &[
     ("me avisas cuando", "esté listo"),
+    ("avisame cuando", "esté listo"),
     ("lo antes", "posible"),
     ("paso a", "paso"),
     ("en 3 puntos", "clave"),
     ("de forma", "clara y concisa"),
+    ("por ejemplo", "en este caso"),
+    ("no hay forma", "de mejorar esto"),
+    ("como puedo", "hacer esto más fácil"),
+    ("que pasa si", "probamos otra opción"),
+    ("creo que", "es mejor hacerlo así"),
+    ("me gustaria", "que fuera más claro y natural"),
+    ("para ver si", "queda mejor así"),
+    ("sin tener que", "repetirlo todo"),
+    ("al menos", "un par de opciones claras"),
+    ("tiene sentido", "hacerlo de esta manera"),
     ("necesito que", "me ayudes a redactar esto"),
     ("quiero que", "sea más corto y directo"),
     ("para que", "quede más claro y natural"),
@@ -1758,6 +2072,15 @@ const MID_CLAUSE_GENERAL_EN: &[(&str, &str)] = &[
     ("so that", "it is easier to read"),
     ("instead of", "sounding too formal"),
     ("give me 3", "short options"),
+    ("for example", "in this case"),
+    ("is there any way", "to make this simpler"),
+    ("what happens if", "we try another approach"),
+    ("i think", "it is clearer this way"),
+    ("i would like", "it to sound more natural"),
+    ("to see if", "it reads better"),
+    ("without having to", "rewrite everything"),
+    ("at least", "a couple of clear options"),
+    ("does it make sense", "to structure it this way"),
 ];
 
 fn match_mid_clause_table(
@@ -1937,16 +2260,17 @@ pub fn suggest_bilingual_continuation(
         return None;
     }
     let effective_es = detect_draft_prefer_spanish(clause, last_ai_text, ui_prefer_spanish);
+    // Strict language isolation: never fall back to the opposite language table.
     let tables: [&[(&str, &str)]; 2] = if is_non_dev_chat {
         if effective_es {
-            [MID_CLAUSE_GENERAL_ES, MID_CLAUSE_GENERAL_EN]
+            [MID_CLAUSE_GENERAL_ES, MID_CLAUSE_DEV_ES]
         } else {
-            [MID_CLAUSE_GENERAL_EN, MID_CLAUSE_GENERAL_ES]
+            [MID_CLAUSE_GENERAL_EN, MID_CLAUSE_DEV_EN]
         }
     } else if effective_es {
-        [MID_CLAUSE_DEV_ES, MID_CLAUSE_DEV_EN]
+        [MID_CLAUSE_DEV_ES, MID_CLAUSE_GENERAL_ES]
     } else {
-        [MID_CLAUSE_DEV_EN, MID_CLAUSE_DEV_ES]
+        [MID_CLAUSE_DEV_EN, MID_CLAUSE_GENERAL_EN]
     };
     for table in tables {
         if let Some((_, suffix)) = match_mid_clause_table(clause, ends_with_space, table)
@@ -1959,80 +2283,139 @@ pub fn suggest_bilingual_continuation(
 }
 
 const VOCAB_ES: &[&str] = &[
+    "abajo", "abrir", "abriendo", "acabar", "acelerar", "acerca", "activar", "actual",
     "actualización", "actualizaciones", "actualizador", "actualizar", "actualizando", "actualizado",
-    "animación", "aplicación", "aplicaciones", "archivo", "archivos", "arquitectura", "arreglar",
-    "arreglando", "arreglado", "arregles", "auditoría",
-    "autenticación", "autocompletado", "automático", "automática", "batería", "búsqueda", "cambio",
-    "cambios", "carpeta", "carpetas", "caché", "código", "compatibilidad", "compilación",
-    "compilar", "compilando", "compilado", "compile", "componente", "componentes", "comprobar",
-    "configuración", "conexión", "conexiones", "consola", "consumo", "contexto", "continuar",
-    "corregir", "corrigiendo", "corregido", "corrijas", "correr", "corriendo", "corrido", "corra",
-    "creación", "depuración", "depurar", "dependencia", "dependencias", "descarga", "desarrollo",
-    "diseño", "dispositivo", "dispositivos", "documentación", "ejecución", "ejecutar", "ejecutando",
-    "ejecutes", "elemento", "elementos", "eliminar", "entrada", "entorno", "error", "errores",
-    "escritorio", "espaciado", "estructura", "evaluación", "experiencia", "explicación", "explicar",
-    "extensión", "extensiones", "fallar", "fallando", "fallado", "funcionalidad", "funcionamiento",
-    "funcione", "funcionando", "generación", "herramienta", "herramientas", "historial", "idioma",
-    "implementación", "implementar", "implementando", "información",
-    "herramientas", "historial", "idioma", "implementación", "implementar", "información",
-    "inicialización", "instalación", "instalador", "integración", "interfaz", "interfaces",
-    "latencia", "limpieza", "memoria", "mensaje", "mensajes", "migración", "módulo", "módulos",
-    "navegación", "notificación", "optimización", "optimizar", "pantalla", "pantallas", "parámetro",
-    "parámetros", "pendiente", "pendientes", "permisos", "persistencia", "plantilla", "plantillas",
-    "precisión", "predicción", "predictivo", "preferencias", "problema", "problemas", "proceso",
-    "procesos", "proyecto", "proyectos", "prueba", "pruebas", "publicar", "redacción",
-    "refactorización", "refactorizar", "regresión", "regresiones", "rendimiento", "repositorio",
-    "repositorios", "respuesta", "respuestas", "resultado", "resultados", "revisión", "revisar",
-    "revises", "seguridad", "selección", "servidor", "servidores", "sesión", "sesiones",
-    "siguiente", "sincronización", "sistema", "sistemas", "solución", "soluciones", "sugerencia",
-    "sugerencias", "teclado", "telemetría", "terminal", "transición", "usuario", "usuarios",
-    "validación", "velocidad", "verificación", "verificar", "verifiques", "versión", "versiones",
-    "visualización",
+    "adelante", "además", "agente", "agentes", "agregar", "agregando", "agrupar", "ahora",
+    "ajustar", "ajustando", "ajuste", "ajustes", "alguien", "alrededor", "analizar", "analizando",
+    "animación", "anterior", "antes", "añadir", "aplicación", "aplicaciones", "aprovechar",
+    "archivo", "archivos", "arquitectura", "arreglar", "arreglando", "arreglado", "arregles",
+    "arriba", "asegurar", "auditoría", "audio", "aumentar", "aunque", "autenticación",
+    "autocompletado", "automáticamente", "automático", "automática", "aviso", "avisos", "ayudar",
+    "bajar", "bastante", "batería", "bloque", "bloquear", "bloques", "borrar", "botón", "botones",
+    "breve", "bueno", "buscar", "buscando", "búsqueda", "caché", "calcular", "calidad", "cambiar",
+    "cambiando", "cambio", "cambios", "campo", "campos", "cantidad", "cargar", "cargando",
+    "carpeta", "carpetas", "caso", "causa", "centro", "cerca", "cerrar", "cerrando", "cierre",
+    "clara", "claro", "clave", "claves", "cliente", "código", "color", "colores", "combinar",
+    "comenzar", "comparar", "compatibilidad", "compilación", "compilar", "compilando", "compilado",
+    "compile", "complejo", "completar", "completando", "completa", "completo", "componente",
+    "componentes", "comportamiento", "comprender", "comprobar", "comprobando", "común", "conectar",
+    "conectando", "conexión", "conexiones", "configuración", "configurar", "confirmar",
+    "conseguir", "conservar", "consola", "construir", "consumo", "contexto", "continuar", "contra",
+    "convertir", "copiar", "correcta", "correctamente", "correcto", "corregir", "corrigiendo",
+    "corregido", "corrijas", "correr", "corriendo", "corrido", "corra", "cortar", "corto", "costo",
+    "creación", "crear", "creando", "creer", "cualquier", "cuándo", "cuanto", "cuenta", "cuentas",
+    "dato", "datos", "debajo", "deber", "decidir", "decir", "diciendo", "dejar", "delante",
+    "demasiado", "dentro", "depuración", "depurar", "dependencia", "dependencias", "derecha",
+    "desactivar", "desarrollo", "descarga", "descargar", "desconectar", "desde", "deshabilitar",
+    "desinstalar", "después", "detalle", "detalles", "detener", "diagnosticar", "diferente",
+    "diferentes", "directamente", "diseñar", "diseño", "dispositivo", "dispositivos", "dividir",
+    "documentación", "dónde", "durante", "editar", "editando", "efecto", "ejecución", "ejecutar",
+    "ejecutando", "ejecutes", "ejemplo", "ejemplos", "elegir", "elemento", "elementos", "eliminar",
+    "empezar", "encima", "encontrar", "encontrando", "enlace", "enlaces", "entender", "entonces",
+    "entorno", "entrada", "entrar", "entre", "enviar", "enviando", "equipo", "equipos", "error",
+    "errores", "escribir", "escribiendo", "escritorio", "espaciado", "espacio", "específico",
+    "esperar", "estado", "estar", "estilo", "estructura", "evaluación", "evaluar", "evitar",
+    "exacta", "exacto", "experiencia", "explicación", "explicar", "explicando", "extensión",
+    "extensiones", "fácilmente", "fallar", "fallando", "fallado", "fallo", "fallos", "faltar",
+    "filtrar", "final", "forma", "formato", "frase", "frases", "fuente", "fuera", "funcionalidad",
+    "funcionamiento", "funcionar", "funcione", "funcionando", "garantizar", "generación",
+    "general", "generar", "generando", "grande", "grupo", "grupos", "guardar", "guardando",
+    "gustar", "habilitar", "hacer", "haciendo", "hacia", "hasta", "herramienta", "herramientas",
+    "hilo", "hilos", "historial", "icono", "iconos", "idioma", "imagen", "imágenes",
+    "implementación", "implementar", "implementando", "importante", "imposible", "incluir",
+    "información", "inicialización", "inicio", "instalación", "instalador", "instalar",
+    "instalando", "integración", "intentar", "intentando", "interfaz", "interfaces", "investigar",
+    "izquierda", "largo", "latencia", "leer", "leyendo", "lejos", "lenta", "lento", "límite",
+    "límites", "limpiar", "limpiando", "limpieza", "línea", "líneas", "lista", "llegar", "llevar",
+    "lograr", "lugar", "manera", "mantener", "margen", "mediante", "medir", "mejora", "mejor",
+    "mejorar", "mejorando", "memoria", "mensaje", "mensajes", "menú", "meter", "mientras",
+    "migración", "misma", "mismo", "modelo", "modelos", "modificar", "modificando", "modo",
+    "módulo", "módulos", "momento", "mostrar", "mostrando", "motivo", "motor", "mover", "moviendo",
+    "mucho", "natural", "navegación", "necesario", "necesitar", "ninguna", "ninguno", "nivel",
+    "normal", "notificación", "nueva", "nuevas", "nuevo", "nuevos", "número", "nunca", "objetivo",
+    "obtener", "ocultar", "opción", "opciones", "optimización", "optimizar", "optimizando",
+    "orden", "ordenar", "organizar", "palabra", "palabras", "panel", "paneles", "pantalla",
+    "pantallas", "parámetro", "parámetros", "parar", "parecer", "parte", "particular", "pasar",
+    "pasando", "paso", "pasos", "pegar", "pendiente", "pendientes", "pensar", "pequeña",
+    "pequeñas", "pequeño", "pequeños", "perfil", "perfiles", "permisos", "permitir",
+    "persistencia", "peso", "pestaña", "pestañas", "planificar", "plantilla", "plantillas",
+    "poder", "poner", "porque", "posible", "precio", "precisión", "predecir", "prediciendo",
+    "predicción", "predictivo", "preferencias", "preferir", "pregunta", "preguntas", "preservar",
+    "prevenir", "principal", "principio", "probar", "probando", "problema", "problemas", "proceso",
+    "procesos", "protocolo", "proyecto", "proyectos", "prueba", "pruebas", "publicar", "puerto",
+    "punto", "quedar", "querer", "quién", "quitar", "rápida", "rápido", "razón", "realmente",
+    "recibir", "recibiendo", "reciente", "redacción", "reducir", "refactorización", "refactorizar",
+    "registro", "registros", "regla", "reglas", "regresión", "regresiones", "reiniciar",
+    "reiniciando", "rendimiento", "repositorio", "repositorios", "reproducir", "resolver",
+    "resolviendo", "respuesta", "respuestas", "resultado", "resultados", "resumen", "resumir",
+    "revisión", "revisar", "revisando", "revises", "ruta", "rutas", "saber", "sacar", "salir",
+    "saliendo", "sección", "secciones", "según", "seguir", "siguiendo", "seguridad", "selección",
+    "sencillo", "separar", "servidor", "servidores", "servir", "sesión", "sesiones", "siempre",
+    "siguiente", "simple", "simplificar", "sincronización", "sistema", "sistemas", "sobre",
+    "solución", "soluciones", "solucionar", "sonido", "soportar", "subir", "subiendo",
+    "suficiente", "sugerencia", "sugerencias", "sugerir", "sugiriendo", "tabla", "tamaño",
+    "también", "tampoco", "tardar", "tarea", "tareas", "teclado", "telemetría", "tema", "tener",
+    "terminal", "terminar", "texto", "tiempo", "todavía", "tomar", "traducir", "traer",
+    "transformar", "transición", "turno", "turnos", "unir", "usar", "usando", "usuario",
+    "usuarios", "utilizar", "validación", "validar", "validando", "valor", "velocidad", "ventana",
+    "ventanas", "verdad", "verificación", "verificar", "verificando", "verifiques", "versión",
+    "versiones", "video", "visualización", "volver",
 ];
 
 const VOCAB_EN: &[&str] = &[
-    "accessibility", "algorithm", "alignment", "animation", "application", "architecture",
+    "accessibility", "actually", "ahead", "algorithm", "alignment", "already", "although", "always",
+    "animation", "another", "anything", "application", "architecture", "around",
     "argument", "assistant", "asynchronous", "authentication", "autocomplete", "automatic",
-    "background", "battery", "benchmark", "branch", "branches", "breaking", "breakpoint",
-    "browser", "build", "building", "caching", "callback", "cancellation", "change", "changes",
-    "check", "checking", "cleanup", "clipboard", "command", "commit", "commits", "compatibility",
-    "compilation", "compile", "compiling", "component", "components", "compression", "concurrency",
-    "configuration", "connection", "console", "container", "context", "continue", "controller",
-    "coverage", "database", "debugging", "default", "dependency", "dependencies", "deployment",
-    "description", "desktop", "detection", "development", "diagnostics", "dictionary", "directory",
+    "background", "battery", "because", "before", "behind", "benchmark", "better", "between",
+    "branch", "branches", "breaking", "breakpoint",
+    "browser", "build", "building", "caching", "callback", "cancellation", "carefully", "change",
+    "changes", "check", "checking", "cleanup", "clearly", "clipboard", "command", "commit",
+    "commits", "compatibility", "compilation", "compile", "compiling", "completely", "component",
+    "components", "compression", "concurrency", "configuration", "connection", "console",
+    "container", "context", "continue", "controller", "coverage", "currently", "database",
+    "debugging", "default", "dependency", "dependencies", "deployment", "description", "desktop",
+    "detection", "development", "diagnostics", "dictionary", "different", "directly", "directory",
     "disabled", "dispatch", "display", "documentation", "download", "dropdown", "duplicate",
-    "editing", "efficiency", "element", "enabled", "encoding", "endpoint", "endpoints",
-    "environment", "error", "errors", "evaluation", "example", "exception", "execution",
-    "experience", "explanation", "extension", "failing", "fallback", "feature", "features",
-    "feedback", "file", "files", "filtering", "fixing", "formatting", "framework", "function",
-    "functions", "functionality", "generation", "handling", "hardware", "highlight", "history",
-    "identifier", "implementation", "implement", "implementing", "improvement", "improvements",
-    "indexing", "indicator", "inference", "initialization", "installation", "installer",
-    "integration", "interface", "interval", "investigation", "issue", "issues", "keyboard",
-    "language", "latency", "layout", "library", "lifecycle", "loading", "logging", "markdown",
-    "matching", "memory", "message", "messages", "metadata", "migration", "minimal", "mobile",
-    "module", "modules", "monitor", "navigation", "network", "notification", "optimization",
-    "optimize", "optimizing", "orchestrator", "output", "overlay", "package", "packages",
-    "packaging", "padding", "parallel", "parameter", "parsing", "password", "pattern", "pending",
-    "performance", "permission", "permissions", "persistence", "pipeline", "platform", "platforms",
-    "polling", "prediction", "predictive", "preference", "preferences", "preview", "priority",
-    "problem", "process", "processes", "profile", "progress", "project", "projects", "protocol",
-    "provider", "publish", "pushing", "quality", "queue", "readability", "recovery", "refactor",
-    "refactoring", "reference", "regression", "regressions", "release", "reliability", "rendering",
-    "repository", "request", "resolution", "resource", "resources", "response", "responsiveness",
-    "restart", "result", "results", "review", "reviewing", "routing", "running", "runtime",
-    "sandbox", "saving", "schedule", "schema", "screenshot", "script", "scripts", "scrolling",
-    "search", "searching", "security", "selection", "semantic", "sequence", "server", "servers",
-    "session", "sessions", "settings", "shortcut", "sidebar", "signature", "skeleton", "snapshot",
-    "solution", "sorting", "spacing", "stability", "staging", "startup", "statement", "storage",
-    "streaming", "structure", "suggestion", "suggestions", "summary", "summarize", "support",
-    "synchronization", "synchronous", "telemetry", "template", "templates", "terminal", "test",
-    "testing", "tests", "thread", "threading", "threads", "throttle", "timeout", "timestamp",
-    "token", "tokens", "toolbar", "tooltip", "tracking", "transaction", "transition", "translation",
-    "transport", "trigger", "typing", "update", "updater", "updates", "updating", "upgrade",
-    "upload", "usage", "user", "users", "validation", "variable", "variables", "verification",
-    "verify", "verifying", "version", "viewport", "visibility", "warning", "warnings", "window",
-    "windows", "workflow", "working", "workspace",
+    "easily", "editing", "efficiency", "element", "enabled", "encoding", "endpoint", "endpoints",
+    "enough", "environment", "error", "errors", "especially", "evaluation", "everything",
+    "exactly", "example", "exception", "execution", "experience", "explanation", "extension",
+    "failing", "fallback", "faster", "feature", "features", "feedback", "file", "files",
+    "filtering", "finally", "fixing", "formatting", "forward", "framework", "function",
+    "functions", "functionality", "general", "generation", "getting", "handling", "hardware",
+    "highlight", "history", "however", "identifier", "implementation", "implement", "implementing",
+    "important", "impossible", "improvement", "improvements", "indexing", "indicator", "inference",
+    "initialization", "installation", "installer", "instead", "integration", "interface",
+    "interval", "investigation", "issue", "issues", "keyboard", "knowing", "language", "latency",
+    "layout", "library", "lifecycle", "loading", "logging", "looking", "making", "markdown",
+    "matching", "maybe", "meaning", "memory", "message", "messages", "metadata", "migration",
+    "minimal", "missing", "mobile", "module", "modules", "monitor", "natural", "navigation",
+    "necessary", "network", "nothing", "notification", "obviously", "optimization", "optimize",
+    "optimizing", "orchestrator", "otherwise", "output", "overlay", "package", "packages",
+    "packaging", "padding", "parallel", "parameter", "parsing", "particular", "password",
+    "pattern", "pending", "performance", "perhaps", "permission", "permissions", "persistence",
+    "phrase", "phrases", "pipeline", "platform", "platforms", "polling", "possible", "prediction",
+    "predictive", "preference", "preferences", "preview", "priority", "probably", "problem",
+    "process", "processes", "profile", "progress", "project", "projects", "properly", "protocol",
+    "provider", "publish", "pushing", "quality", "queue", "quickly", "readability", "really",
+    "recently", "recovery", "refactor", "refactoring", "reference", "regression", "regressions",
+    "release", "reliability", "remember", "rendering", "repository", "request", "resolution",
+    "resource", "resources", "response", "responsiveness", "restart", "result", "results",
+    "review", "reviewing", "routing", "running", "runtime", "sandbox", "saving", "schedule",
+    "schema", "screenshot", "script", "scripts", "scrolling", "search", "searching", "security",
+    "selection", "semantic", "sentence", "sentences", "sequence", "server", "servers", "session",
+    "sessions", "settings", "several", "shortcut", "shortly", "should", "sidebar", "signature",
+    "similar", "simple", "simply", "skeleton", "smaller", "snapshot", "solution", "something",
+    "sometimes", "somewhere", "sorting", "spacing", "specific", "stability", "staging", "startup",
+    "statement", "still", "storage", "streaming", "structure", "suddenly", "suggestion",
+    "suggestions", "summary", "summarize", "support", "synchronization", "synchronous",
+    "telemetry", "template", "templates", "terminal", "test", "testing", "tests", "thread",
+    "threading", "threads", "throttle", "through", "timeout", "timestamp", "together", "token",
+    "tokens", "toolbar", "tooltip", "towards", "tracking", "transaction", "transition",
+    "translation", "transport", "trigger", "trying", "typing", "understand", "understanding",
+    "update", "updater", "updates", "updating", "upgrade", "upload", "usage", "user", "users",
+    "usually", "validation", "variable", "variables", "verification", "verify", "verifying",
+    "version", "viewport", "visibility", "warning", "warnings", "whether", "window", "windows",
+    "without", "words", "workflow", "working", "workspace",
 ];
 
 /// Completa la palabra parcial final (>= 3 caracteres alfabéticos) a mitad de frase usando:
@@ -2091,6 +2474,8 @@ pub fn complete_word_in_context(
         None
     };
 
+    let effective_es = detect_draft_prefer_spanish(trimmed, last_ai_text, ui_prefer_spanish);
+
     // 1. Domain words from the active conversation (bounded 6 KB sample for <0.1ms speed).
     if !last_ai_text.is_empty() {
         let sample: &str = if last_ai_text.len() <= 6_144 {
@@ -2110,6 +2495,12 @@ pub fn complete_word_in_context(
                 || w_chars > 28
                 || !w.chars().all(char::is_alphabetic)
             {
+                continue;
+            }
+            if effective_es && is_likely_english_only_word(w) {
+                continue;
+            }
+            if !effective_es && is_likely_spanish_only_word(w) {
                 continue;
             }
             let fw = fold_spanish(w);
@@ -2167,37 +2558,35 @@ pub fn complete_word_in_context(
             .map(|&w| (fold_spanish(w), w, w.chars().count()))
             .collect()
     });
-    let effective_es = detect_draft_prefer_spanish(trimmed, last_ai_text, ui_prefer_spanish);
-    let banks = if effective_es {
-        [es_bank.as_slice(), en_bank.as_slice()]
+    // Strict language isolation: never complete a Spanish word using the English dictionary.
+    let bank = if effective_es {
+        es_bank.as_slice()
     } else {
-        [en_bank.as_slice(), es_bank.as_slice()]
+        en_bank.as_slice()
     };
-    for bank in banks {
-        let mut best: Option<(i32, &str)> = None;
-        for (folded, word, w_chars) in bank {
-            if *w_chars <= last_chars + 1 || !folded.starts_with(&folded_last) {
-                continue;
-            }
-            let g = if prev1.is_empty() {
-                0
-            } else {
-                crate::predictive::spanish_grammar_score(prev2, prev1, word)
-            };
-            if g <= -90 {
-                continue;
-            }
-            // Priorizar concordancia gramatical española y, a igualdad, palabra más concisa.
-            let score = g * 4 - (*w_chars as i32);
-            if best.is_none_or(|(b_sc, _)| score > b_sc) {
-                best = Some((score, *word));
-            }
+    let mut best: Option<(i32, &str)> = None;
+    for (folded, word, w_chars) in bank {
+        if *w_chars <= last_chars + 1 || !folded.starts_with(&folded_last) {
+            continue;
         }
-        if let Some((_, word)) = best {
-            let suffix: String = word.chars().skip(last_chars).collect();
-            if suffix.chars().count() >= 2 {
-                return Some(suffix);
-            }
+        let g = if prev1.is_empty() {
+            0
+        } else {
+            crate::predictive::spanish_grammar_score(prev2, prev1, word)
+        };
+        if g <= -90 {
+            continue;
+        }
+        // Priorizar concordancia gramatical española y, a igualdad, palabra más concisa.
+        let score = g * 4 - (*w_chars as i32);
+        if best.is_none_or(|(b_sc, _)| score > b_sc) {
+            best = Some((score, *word));
+        }
+    }
+    if let Some((_, word)) = best {
+        let suffix: String = word.chars().skip(last_chars).collect();
+        if suffix.chars().count() >= 2 {
+            return Some(suffix);
         }
     }
     None

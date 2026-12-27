@@ -3233,14 +3233,21 @@ fn predict_ghost_suggestion_with_tier(
         input.contextual.prefer_spanish,
     );
 
+    let wrong_lang_prose = |s: &str| {
+        if draft_prefer_es {
+            orchestrator_runtime::autocomplete_usage::is_likely_english_prose(s)
+        } else {
+            orchestrator_runtime::autocomplete_usage::is_likely_spanish_prose(s)
+        }
+    };
+
     // (5) Continuación por similitud / ancla (hábitos repetidos `count >= 2` o mismo proyecto <24h).
     if !is_slash && (trimmed_chars >= 3 || (has_space && last_word_chars >= 2)) {
         if let Some((raw_sc, suffix)) = input.usage.suggest_similar_phrase(
             trimmed,
             input.active_project_dir,
             input.now_secs,
-        ) && !(draft_prefer_es
-            && orchestrator_runtime::autocomplete_usage::is_likely_english_prose(&suffix))
+        ) && !wrong_lang_prose(&suffix)
         {
             candidates.push((300 + raw_sc.clamp(0, 110), suffix, false));
         }
@@ -3256,8 +3263,7 @@ fn predict_ghost_suggestion_with_tier(
                     trimmed,
                     &thread_scored,
                 )
-                && !(draft_prefer_es
-                    && orchestrator_runtime::autocomplete_usage::is_likely_english_prose(&suffix))
+                && !wrong_lang_prose(&suffix)
             {
                 candidates.push((300 + raw_sc.clamp(0, 110), suffix, false));
             }
@@ -3273,8 +3279,7 @@ fn predict_ghost_suggestion_with_tier(
             input.now_secs,
         )
         && !markov.trim().is_empty()
-        && !(draft_prefer_es
-            && orchestrator_runtime::autocomplete_usage::is_likely_english_prose(&markov))
+        && !wrong_lang_prose(&markov)
     {
         candidates.push((310, markov, false));
     }
@@ -3330,11 +3335,16 @@ fn predict_ghost_suggestion_with_tier(
                 tidx.complete_domain_word_contextual(prev2, prev1, &folded_last, last_word_chars)
             {
                 let full_candidate = format!("{last_word}{word_sfx}");
-                if !(draft_prefer_es
-                    && orchestrator_runtime::autocomplete_usage::is_likely_english_only_word(
+                let wrong_lang_word = if draft_prefer_es {
+                    orchestrator_runtime::autocomplete_usage::is_likely_english_only_word(
                         &full_candidate,
-                    ))
-                {
+                    )
+                } else {
+                    orchestrator_runtime::autocomplete_usage::is_likely_spanish_only_word(
+                        &full_candidate,
+                    )
+                };
+                if !wrong_lang_word {
                     candidates.push((265, word_sfx, false));
                 }
             }
