@@ -80,6 +80,8 @@ impl AutocompleteUsage {
         known_bridges: &[String],
         known_branches: &[String],
     ) {
+        // Fatigue belongs to the submitted draft. Keep per-suggestion dismissals.
+        self.session_consecutive_rejects = 0;
         if is_synthetic_internal_prompt(raw_prompt) || contains_secret_or_pii(raw_prompt) {
             return;
         }

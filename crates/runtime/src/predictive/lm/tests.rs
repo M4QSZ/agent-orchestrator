@@ -34,6 +34,54 @@ fn kneser_ney_backoff_and_language_isolation() {
 }
 
 #[test]
+fn repeated_rejections_allow_strong_predictions_and_reset_on_send() {
+    use crate::predictive::{SuggestionTier, passes_interaction_cost_gate};
+
+    let mut usage = crate::autocomplete_usage::AutocompleteUsage::default();
+    let tier = SuggestionTier::BilingualLm;
+    for _ in 0..12 {
+        usage.record_implicit_reject_with_tier("revisa ", "esto", Some(tier));
+    }
+    let passes = |score| {
+        passes_interaction_cost_gate(
+            tier,
+            score + usage.tier_score_adjustment(tier),
+            8,
+            usage.session_consecutive_rejects,
+            usage.tier_calibration_entry(tier),
+        )
+    };
+    assert!(passes(330));
+    assert!(!passes(260));
+    usage.record_phrase("revisa el motor", "");
+    assert_eq!(usage.session_consecutive_rejects, 0);
+    assert!(usage.is_suggestion_suppressed("revisa ", "esto"));
+}
+
+#[test]
+fn composer_keeps_recent_turns_and_completes_topic_after_new_context() {
+    let usage = crate::autocomplete_usage::AutocompleteUsage::default();
+    for (es, recent, draft, expected, partial, ending) in [
+        (true, "revisa el renderizado", "revisa el ", "renderizado", "mejora rend", "erizado"),
+        (false, "check the renderer", "check the ", "renderer", "improve rend", "erer"),
+    ] {
+        let mut turns = vec![recent.to_string()];
+        for topic in ["alpha", "beta", "gamma", "delta", "epsilon", "zeta",
+                      "eta", "theta", "iota", "kappa", "lambda", "omega"] {
+            turns.push(format!("other unrelated discussion about {topic}"));
+        }
+        for (input, want) in [(draft, expected), (partial, ending)] {
+            let prediction = usage.predict_bilingual_lm(input, &turns, "", es);
+            assert_eq!(
+                prediction.as_ref().map(|p| p.suffix.as_str()),
+                Some(want),
+                "{input}"
+            );
+        }
+    }
+}
+
+#[test]
 fn session_cache_predicts_from_active_conversation_with_empty_personal_lm() {
     let lm = BilingualLm::default();
     let user_turns = vec![

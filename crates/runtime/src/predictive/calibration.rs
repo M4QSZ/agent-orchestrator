@@ -178,6 +178,15 @@ pub fn passes_interaction_cost_gate(
     if suffix_chars <= 1 && matches!(tier, SuggestionTier::Curated | SuggestionTier::BaseNgram) {
         return false;
     }
+    // The LM already pays the rejection penalty in ranking. Avoid a second
+    // penalty that makes even strong continuations impossible to show.
+    if matches!(tier, SuggestionTier::BilingualLm) && suffix_chars >= 3 {
+        let adjustment = tier_entry.map_or(0, TierCalibrationEntry::score_adjustment);
+        let raw_score = adjusted_score - adjustment;
+        if raw_score >= 310 {
+            return true;
+        }
+    }
     let min_score = if consecutive_rejects >= 2 {
         140 + ((consecutive_rejects.min(6) as i32) - 1) * 70
     } else {

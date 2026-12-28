@@ -247,9 +247,9 @@ impl AutocompleteUsage {
             vec![last_ai_markdown.to_string()]
         };
         let cache = if !thread_user_phrases.is_empty() || !assistant_turns.is_empty() {
-            Some(crate::predictive::lm::SessionCache::from_thread_turns(
-                thread_user_phrases,
-                &assistant_turns,
+            Some(crate::predictive::lm::SessionCache::from_recent(
+                thread_user_phrases.iter(),
+                assistant_turns.iter(),
                 lang,
             ))
         } else {

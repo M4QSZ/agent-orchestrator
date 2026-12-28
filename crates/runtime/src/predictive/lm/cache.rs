@@ -32,14 +32,21 @@ impl SessionCache {
         assistant_turns: &[String],
         lang: Lang,
     ) -> Self {
+        Self::from_recent(user_turns.iter().rev(), assistant_turns.iter().rev(), lang)
+    }
+
+    /// El compositor entrega primero los mensajes más recientes.
+    pub(crate) fn from_recent<'a>(
+        users: impl Iterator<Item = &'a String>,
+        assistants: impl Iterator<Item = &'a String>,
+        lang: Lang,
+    ) -> Self {
         let mut cache = Self::default();
-        let u_len = user_turns.len();
-        for (i, text) in user_turns.iter().rev().take(12).enumerate() {
+        for (i, text) in users.take(12).enumerate() {
             let decay = TURN_DECAY.powi(i as i32) * USER_WEIGHT;
             cache.observe_text(text, lang, decay);
         }
-        let _ = u_len;
-        for (i, text) in assistant_turns.iter().rev().take(6).enumerate() {
+        for (i, text) in assistants.take(6).enumerate() {
             let prose = strip_fenced_code_blocks(text);
             let decay = TURN_DECAY.powi(i as i32) * ASSISTANT_WEIGHT;
             cache.observe_text(&prose, lang, decay);
@@ -146,13 +153,27 @@ impl SessionCache {
         }
         keys.sort_unstable();
         keys.dedup();
+        // Condition on a distinctive prefix even when the preceding word is new.
+        let prefix_mass = prefix
+            .filter(|p| p.chars().count() >= 4)
+            .map(|p| {
+                keys.iter()
+                    .filter(|k| k.starts_with(p))
+                    .filter_map(|k| self.unigrams.get(*k))
+                    .sum::<f32>()
+            })
+            .unwrap_or_default();
         let mut out: Vec<(String, String, f32)> = keys
             .into_iter()
             .filter(|k| {
                 prefix.is_none_or(|p| k.starts_with(p) && k.chars().count() > p.chars().count())
             })
             .map(|k| {
-                let p = self.prob(prev2, prev1, k);
+                let mut p = self.prob(prev2, prev1, k);
+                if prefix_mass > 0.0 {
+                    let count = self.unigrams.get(k).copied().unwrap_or_default();
+                    p = p.max(0.50 * count / prefix_mass);
+                }
                 let disp = self.display.get(k).cloned().unwrap_or_else(|| k.clone());
                 (k.clone(), disp, p)
             })
