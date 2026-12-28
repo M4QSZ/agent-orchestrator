@@ -21,7 +21,7 @@ struct CachedUiTree {
 static LAST_UI_TREE: OnceLock<Mutex<Option<CachedUiTree>>> = OnceLock::new();
 const UI_TREE_CACHE_TTL: Duration = Duration::from_secs(15);
 
-pub(super) fn store_cached_ui_tree(snapshot: UiTreeSnapshot) {
+pub fn store_cached_ui_tree(snapshot: UiTreeSnapshot) {
     let lock = LAST_UI_TREE.get_or_init(|| Mutex::new(None));
     if let Ok(mut g) = lock.lock() {
         *g = Some(CachedUiTree {
@@ -297,17 +297,41 @@ fn execute_on_resolved_node(
             node.name, node.control_type
         ));
     }
-    if confirm_destructive && !confirm && is_destructive_target(&node.name, act_norm) {
-        return Err(format!(
-            "Confirmation required before `{act_norm}` on destructive/payment control `{}` in `{window_title}`. Ask the user to confirm, then retry with `confirm: true`.",
-            node.name
-        ));
-    }
-
     let target_rect = (node.width > 0 && node.height > 0)
         .then_some([node.x, node.y, node.width, node.height]);
     let is_click = !matches!(act_norm, "hover" | "move" | "scroll");
     let label = format!("{act_norm} · {}", node.name.chars().take(42).collect::<String>());
+
+    // Dry-Run preview mode (OpenDive pattern): animate glowing cursor & highlight without injecting input.
+    if crate::pc_overlay::is_dry_run() {
+        let preview_label = format!("Dry-Run · {label}");
+        let _ = crate::pc_overlay::begin_pc_action(&preview_label);
+        if let Some(rect) = target_rect {
+            crate::pc_overlay::set_annotation(rect, &preview_label, 3_500);
+        } else {
+            crate::pc_overlay::set_cursor_target(node.cx, node.cy, None, act_norm, false);
+        }
+        return Ok(format!(
+            "[DRY RUN] Would `{act_norm}` on `{}` ({}) at ({}, {}) in `{window_title}`.",
+            node.name, node.control_type, node.cx, node.cy
+        ));
+    }
+
+    // Non-bypassable local physical confirmation gate (DeskDive pattern):
+    // even if an LLM/MCP passes `confirm: true`, destructive/payment actions require physical Enter/UI click.
+    if confirm_destructive && is_destructive_target(&node.name, act_norm) {
+        let _ = confirm;
+        let gate_id = crate::pc_overlay::request_physical_confirmation(
+            &format!("{act_norm} on `{}` in `{window_title}`", node.name),
+            &node.name,
+            act_norm,
+            window_title,
+            target_rect,
+            15_000,
+        );
+        crate::pc_overlay::wait_for_physical_confirmation(gate_id, Duration::from_secs(15))?;
+    }
+
     crate::pc_overlay::begin_pc_action(&label)?;
     crate::pc_overlay::set_cursor_target(node.cx, node.cy, target_rect, act_norm, is_click);
 

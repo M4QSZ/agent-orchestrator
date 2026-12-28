@@ -123,6 +123,32 @@ pub fn spawn_live_tool(
                     "error": "Guide Mode is ON (read-only). Do not click or type—use `pc_annotate` to highlight where the user should click."
                 })
             }
+            "pc_keyboard" | "pc_mouse" | "pc_launch_app" if crate::pc_overlay::is_dry_run() => {
+                let summary = format!("[DRY RUN] {} {}", call.name, call.args);
+                if call.name == "pc_mouse"
+                    && let (Some(x), Some(y)) = (
+                        call.args.get("x").and_then(Value::as_i64),
+                        call.args.get("y").and_then(Value::as_i64),
+                    )
+                {
+                    crate::pc_overlay::set_annotation(
+                        [x as i32 - 24, y as i32 - 24, 48, 48],
+                        "Dry-Run · Mouse",
+                        3_000,
+                    );
+                }
+                let _ = ev_tx.send(LiveVoiceEvent::ToolDispatched {
+                    tool: call.name.clone(),
+                    summary: summary.clone(),
+                });
+                json!({
+                    "ok": true,
+                    "dry_run": true,
+                    "would_execute": call.name,
+                    "args": call.args,
+                    "message": summary
+                })
+            }
             "pc_inspect_screen" => execute_pc_inspect(&call.args, &ev_tx),
             "pc_screenshot" => execute_pc_screenshot(&video_tx, &ev_tx),
             "pc_annotate" => execute_pc_annotate(&call.args, &ev_tx),

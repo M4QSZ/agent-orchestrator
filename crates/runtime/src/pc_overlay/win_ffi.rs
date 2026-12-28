@@ -47,6 +47,7 @@ pub(super) const MA_NOACTIVATE: isize = 3;
 pub(super) const TME_LEAVE: u32 = 0x0000_0002;
 pub(super) const WH_KEYBOARD_LL: i32 = 13;
 pub(super) const WH_MOUSE_LL: i32 = 14;
+pub(super) const VK_RETURN: u32 = 0x0D;
 pub(super) const VK_ESCAPE: u32 = 0x1B;
 pub(super) const LLKHF_INJECTED: u32 = 0x10;
 pub(super) const LLMHF_INJECTED: u32 = 0x01;

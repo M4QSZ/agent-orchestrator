@@ -7,6 +7,7 @@
 
 mod diff;
 mod hotkeys;
+pub mod ocr;
 mod types;
 mod ui_resolver;
 
@@ -38,9 +39,10 @@ pub use types::{
     MouseAction, ScreenCapture, ScreenDiffCapture, UiControlNode, UiTreeSnapshot, WindowInfo,
     map_image_to_screen,
 };
+pub use ocr::{ocr_screen_nodes, parse_ocr_tsv};
 pub use ui_resolver::{
     act_on_ui_control, act_on_ui_control_with_confirm, cached_ui_tree, find_best_ui_node,
-    is_destructive_target, is_sensitive_control, parse_element_ref_id,
+    is_destructive_target, is_sensitive_control, parse_element_ref_id, store_cached_ui_tree,
 };
 
 /// Returns `true` when OS accessibility control is permitted (macOS AXIsProcessTrusted; always true on Win/Linux).

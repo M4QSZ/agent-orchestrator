@@ -120,6 +120,7 @@ mod init_tasks;
 mod init_workspace;
 mod live_voice_banner;
 mod live_voice_settings;
+mod live_voice_settings_extras;
 mod live_voice_ui;
 mod main_chat;
 mod media_panel;

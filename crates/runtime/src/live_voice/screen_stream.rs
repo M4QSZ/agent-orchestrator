@@ -5,6 +5,8 @@
 //!   antes de enviar cualquier píxel al modelo.
 //! - Mantiene cada frame bajo `MAX_LIVE_JPEG_BYTES` (~46 KiB) para compatibilidad WS y DataChannel.
 
+use std::sync::{Mutex, OnceLock};
+
 use base64::Engine as _;
 use image::ImageEncoder as _;
 
@@ -13,14 +15,39 @@ use crate::pc_control::{self, ScreenCapture, ScreenDiffCapture};
 pub const MAX_LIVE_JPEG_BYTES: usize = 46 * 1024;
 const MIN_DIFF_PCT_TO_SEND: f32 = 0.5;
 
-/// Devuelve `true` si el título de una ventana corresponde a un gestor de contraseñas,
-/// navegación privada o ventana bancaria que debe enmascararse antes de salir del equipo.
-pub fn is_sensitive_window_title(title: &str) -> bool {
-    let low = title.trim().to_ascii_lowercase();
+static CUSTOM_BLACKOUT_APPS: OnceLock<Mutex<Vec<String>>> = OnceLock::new();
+
+/// Actualiza la lista de apps/ventanas personalizadas que el usuario desea enmascarar en negro
+/// antes de enviar cualquier frame de pantalla al modelo (estilo Open-Skydive).
+pub fn set_custom_blackout_apps(apps: Vec<String>) {
+    let cleaned: Vec<String> = apps
+        .into_iter()
+        .map(|s| s.trim().to_lowercase())
+        .filter(|s| !s.is_empty())
+        .collect();
+    let lock = CUSTOM_BLACKOUT_APPS.get_or_init(|| Mutex::new(Vec::new()));
+    if let Ok(mut g) = lock.lock() {
+        *g = cleaned;
+    }
+}
+
+/// Devuelve la lista actual de filtros de privacidad personalizados.
+pub fn custom_blackout_apps() -> Vec<String> {
+    CUSTOM_BLACKOUT_APPS
+        .get_or_init(|| Mutex::new(Vec::new()))
+        .lock()
+        .map(|g| g.clone())
+        .unwrap_or_default()
+}
+
+/// Devuelve `true` si el título de una ventana coincide con la lista base sensible
+/// o con alguna regla personalizada del usuario.
+pub fn is_sensitive_window_title_with_custom(title: &str, custom: &[String]) -> bool {
+    let low = title.trim().to_lowercase();
     if low.is_empty() {
         return false;
     }
-    [
+    const BUILTIN: &[&str] = &[
         "1password",
         "bitwarden",
         "keepass",
@@ -35,12 +62,27 @@ pub fn is_sensitive_window_title(title: &str) -> bool {
         "inprivate",
         "private browsing",
         "navegación privada",
+        "navegacion privada",
         "ventana privada",
         "password manager",
         "gestor de contraseñas",
-    ]
-    .iter()
-    .any(|kw| low.contains(kw))
+        "gestor de contrasenas",
+    ];
+    if BUILTIN.iter().any(|kw| low.contains(kw)) {
+        return true;
+    }
+    custom
+        .iter()
+        .map(|s| s.trim().to_lowercase())
+        .filter(|s| !s.is_empty())
+        .any(|kw| low.contains(&kw))
+}
+
+/// Devuelve `true` si el título de una ventana corresponde a un gestor de contraseñas,
+/// navegación privada, ventana bancaria o app excluida por el usuario.
+pub fn is_sensitive_window_title(title: &str) -> bool {
+    let custom = custom_blackout_apps();
+    is_sensitive_window_title_with_custom(title, &custom)
 }
 
 /// Pinta rectángulos negros sólidos sobre las ventanas sensibles en un buffer RGB8 escalado.

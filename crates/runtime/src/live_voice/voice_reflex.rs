@@ -31,13 +31,30 @@ fn clean_utterance(raw: &str) -> String {
         .join(" ")
 }
 
+/// Lowercases and folds Spanish/Latin diacritics (`á->a`, `é->e`, `ñ->n`, etc.) so ASR
+/// transcripts without accents still match deterministic `<10ms` reflexes.
+pub(super) fn fold_latin_diacritics(raw: &str) -> String {
+    raw.to_lowercase()
+        .chars()
+        .map(|c| match c {
+            'á' | 'à' | 'ä' | 'â' => 'a',
+            'é' | 'è' | 'ë' | 'ê' => 'e',
+            'í' | 'ì' | 'ï' | 'î' => 'i',
+            'ó' | 'ò' | 'ö' | 'ô' => 'o',
+            'ú' | 'ù' | 'ü' | 'û' => 'u',
+            'ñ' => 'n',
+            other => other,
+        })
+        .collect()
+}
+
 fn primary_mod() -> &'static str {
     if cfg!(target_os = "macos") { "cmd" } else { "ctrl" }
 }
 
 /// Parses an emergency stop utterance (`"stop"`, `"para"`, `"abort"`, `"detente"`).
 pub fn is_emergency_stop_utterance(raw: &str) -> bool {
-    let low = clean_utterance(raw).to_ascii_lowercase();
+    let low = fold_latin_diacritics(&clean_utterance(raw));
     matches!(
         low.as_str(),
         "stop"
@@ -50,12 +67,14 @@ pub fn is_emergency_stop_utterance(raw: &str) -> bool {
             | "para"
             | "parar"
             | "detente"
-            | "detén"
+            | "deten"
             | "detener"
             | "alto"
             | "cancela"
             | "cancelar"
             | "suelta"
+            | "quieto"
+            | "basta"
     )
 }
 
@@ -70,21 +89,21 @@ pub fn parse_voice_reflex(raw: &str) -> Option<VoiceReflex> {
         return Some(VoiceReflex::Abort);
     }
 
-    let low = cleaned.to_ascii_lowercase();
+    let low = fold_latin_diacritics(&cleaned);
     let m = primary_mod();
 
     // 1. Scroll reflexes.
     match low.as_str() {
-        "scroll down" | "page down" | "baja" | "bajar" | "desplaza hacia abajo" | "scroll hacia abajo" => {
+        "scroll down" | "page down" | "baja" | "bajar" | "pagina abajo" | "desplaza hacia abajo" | "scroll hacia abajo" => {
             return Some(VoiceReflex::Scroll { delta: -6 });
         }
-        "scroll up" | "page up" | "sube" | "subir" | "desplaza hacia arriba" | "scroll hacia arriba" => {
+        "scroll up" | "page up" | "sube" | "subir" | "pagina arriba" | "desplaza hacia arriba" | "scroll hacia arriba" => {
             return Some(VoiceReflex::Scroll { delta: 6 });
         }
         _ => {}
     }
 
-    // 2. Deterministic OS/Browser hotkeys.
+    // 2. Deterministic OS/Browser hotkeys (EN + ES, accent-insensitive).
     let hotkey = match low.as_str() {
         "copy" | "copy that" | "copia" | "copiar" => Some((format!("{m}+c"), "Copy")),
         "paste" | "paste that" | "pega" | "pegar" => Some((format!("{m}+v"), "Paste")),
@@ -93,10 +112,16 @@ pub fn parse_voice_reflex(raw: &str) -> Option<VoiceReflex> {
         "redo" | "rehaz" | "rehacer" => Some((format!("{m}+shift+z"), "Redo")),
         "save" | "save file" | "guarda" | "guardar" => Some((format!("{m}+s"), "Save")),
         "select all" | "selecciona todo" | "seleccionar todo" => Some((format!("{m}+a"), "Select All")),
-        "new tab" | "nueva pestaña" => Some((format!("{m}+t"), "New Tab")),
-        "close tab" | "cierra pestaña" | "cerrar pestaña" => Some((format!("{m}+w"), "Close Tab")),
-        "reload" | "refresh" | "recarga" | "recargar" => Some((format!("{m}+r"), "Reload")),
-        "go back" | "back" | "atrás" | "volver" => {
+        "new tab" | "nueva pestana" | "abre pestana" => Some((format!("{m}+t"), "New Tab")),
+        "close tab" | "cierra pestana" | "cerrar pestana" => Some((format!("{m}+w"), "Close Tab")),
+        "reopen tab" | "reabrir pestana" => Some((format!("{m}+shift+t"), "Reopen Tab")),
+        "new window" | "nueva ventana" => Some((format!("{m}+n"), "New Window")),
+        "find" | "buscar" => Some((format!("{m}+f"), "Find")),
+        "zoom in" | "acercar" | "mas grande" => Some((format!("{m}+="), "Zoom In")),
+        "zoom out" | "alejar" | "mas pequeno" => Some((format!("{m}+-"), "Zoom Out")),
+        "reset zoom" | "zoom normal" => Some((format!("{m}+0"), "Reset Zoom")),
+        "reload" | "refresh" | "reload page" | "actualiza" | "recarga" | "recargar" => Some((format!("{m}+r"), "Reload")),
+        "go back" | "back" | "atras" | "volver" => {
             let k = if cfg!(target_os = "macos") { "cmd+[" } else { "alt+left" };
             Some((k.to_string(), "Back"))
         }
@@ -109,6 +134,18 @@ pub fn parse_voice_reflex(raw: &str) -> Option<VoiceReflex> {
         "next window" | "switch window" | "siguiente ventana" => {
             let k = if cfg!(target_os = "macos") { "cmd+tab" } else { "alt+tab" };
             Some((k.to_string(), "Switch Window"))
+        }
+        "close window" | "cerrar ventana" | "cierra ventana" => {
+            let k = if cfg!(target_os = "macos") { "cmd+q" } else { "alt+f4" };
+            Some((k.to_string(), "Close Window"))
+        }
+        "minimize" | "minimizar" => {
+            let k = if cfg!(target_os = "macos") { "cmd+m" } else if cfg!(target_os = "windows") { "win+down" } else { "alt+f9" };
+            Some((k.to_string(), "Minimize"))
+        }
+        "maximize" | "maximizar" => {
+            let k = if cfg!(target_os = "macos") { "ctrl+cmd+f" } else if cfg!(target_os = "windows") { "win+up" } else { "alt+f10" };
+            Some((k.to_string(), "Maximize"))
         }
         _ => None,
     };

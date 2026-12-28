@@ -2,6 +2,7 @@
 //! borde perimetral, píldora flotante `"Dive In"`), interruptor global `Escape`
 //! y exclusión de captura (`WDA_EXCLUDEFROMCAPTURE` en Windows / `NSWindowSharingNone` en macOS).
 
+pub mod confirm_gate;
 pub mod cursor_render;
 #[cfg(target_os = "linux")]
 mod linux_overlay;
@@ -32,6 +33,11 @@ pub use cursor_render::{
     DEFAULT_CURSOR_ACCENT_HEX, DEFAULT_CURSOR_GLOW_HEX, PixelFormat, cg_to_appkit_rect,
     derive_glow_hex, hex_to_rgb_f32, render_cursor_bitmap, render_target_highlight_bitmap,
     sd_cockpit_cursor,
+};
+pub use confirm_gate::{
+    PendingConfirmation, approve_pending_confirmation, deny_pending_confirmation,
+    has_pending_confirmation, is_dry_run, pending_confirmation, request_physical_confirmation,
+    set_dry_run, wait_for_physical_confirmation,
 };
 pub use state::{
     CURSOR_WINDOW_CLASS, GLOW_WINDOW_CLASS, PILL_WINDOW_CLASS, PcControlState,

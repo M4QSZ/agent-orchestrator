@@ -27,6 +27,7 @@ fn setup_message_includes_audio_voice_compression_resumption_and_non_blocking_to
         voice_fast_reflexes: true,
         screen_vision_enabled: true,
         guide_only: false,
+        ..Default::default()
     };
     let msg = build_setup_message(&cfg, Some("resume-handle-42"));
     let setup = &msg["setup"];

@@ -97,7 +97,18 @@ pub(super) fn execute_pc_inspect(args: &Value, ev_tx: &flume::Sender<LiveVoiceEv
         })
         .collect();
     match pc_control::inspect_ui_tree(win, max_nodes) {
-        Ok(snap) => {
+        Ok(mut snap) => {
+            let mut used_ocr = false;
+            if snap.nodes.len() < 3 {
+                let start_id = snap.nodes.iter().map(|n| n.id).max().unwrap_or(0) + 1;
+                if let Ok(ocr_nodes) = pc_control::ocr_screen_nodes(start_id, max_nodes)
+                    && !ocr_nodes.is_empty()
+                {
+                    snap.nodes.extend(ocr_nodes);
+                    pc_control::store_cached_ui_tree(snap.clone());
+                    used_ocr = true;
+                }
+            }
             let controls: Vec<String> = snap
                 .nodes
                 .iter()
@@ -105,13 +116,19 @@ pub(super) fn execute_pc_inspect(args: &Value, ev_tx: &flume::Sender<LiveVoiceEv
                 .collect();
             let _ = ev_tx.send(LiveVoiceEvent::ToolDispatched {
                 tool: "pc_inspect_screen".into(),
-                summary: format!("{} ({} controls)", snap.window_title, controls.len()),
+                summary: format!(
+                    "{} ({} controls{})",
+                    snap.window_title,
+                    controls.len(),
+                    if used_ocr { " + OCR" } else { "" }
+                ),
             });
             json!({
                 "ok": true,
                 "window": snap.window_title,
                 "windows": windows,
                 "controls": controls,
+                "ocr_fallback": used_ocr,
             })
         }
         Err(e) => json!({ "ok": false, "windows": windows, "error": e }),

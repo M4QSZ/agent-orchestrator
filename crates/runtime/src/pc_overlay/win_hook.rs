@@ -4,10 +4,13 @@
 use std::sync::atomic::{AtomicBool, AtomicI32, AtomicI64, AtomicIsize, Ordering};
 use std::sync::{Mutex, Once, OnceLock};
 
+use super::confirm_gate::{
+    approve_pending_confirmation, deny_pending_confirmation, has_pending_confirmation,
+};
 use super::state::{abort_pc_control, now_ms, pause_pc_control_by_user};
 use super::win_ffi::{
     CallNextHookEx, SetWindowsHookExW, UnhookWindowsHookEx, KBDLLHOOKSTRUCT, LLKHF_INJECTED,
-    LLMHF_INJECTED, MSLLHOOKSTRUCT, VK_ESCAPE, WH_KEYBOARD_LL, WH_MOUSE_LL, WM_KEYDOWN,
+    LLMHF_INJECTED, MSLLHOOKSTRUCT, VK_ESCAPE, VK_RETURN, WH_KEYBOARD_LL, WH_MOUSE_LL, WM_KEYDOWN,
     WM_MOUSEMOVE, WM_SYSKEYDOWN,
 };
 
@@ -39,6 +42,13 @@ pub(super) fn current_action_label() -> String {
         .unwrap_or_default()
 }
 
+fn is_modifier_vk(vk: u32) -> bool {
+    matches!(
+        vk,
+        0x10..=0x12 | 0x5B | 0x5C | 0xA0..=0xA5 | 0x14 // Shift, Ctrl, Alt, Win, CapsLock
+    )
+}
+
 unsafe extern "system" fn kb_ll_hook_proc(n_code: i32, w_param: usize, l_param: isize) -> isize {
     unsafe {
         if n_code >= 0
@@ -48,9 +58,24 @@ unsafe extern "system" fn kb_ll_hook_proc(n_code: i32, w_param: usize, l_param: 
         {
             let kb = &*(l_param as *const KBDLLHOOKSTRUCT);
             let is_injected = (kb.flags & LLKHF_INJECTED) != 0;
-            if kb.vk_code == VK_ESCAPE && !is_injected {
-                abort_pc_control("Usuario presionó Escape");
-                return 1;
+            if !is_injected {
+                if has_pending_confirmation() {
+                    if kb.vk_code == VK_RETURN {
+                        approve_pending_confirmation();
+                        return 1;
+                    }
+                    if kb.vk_code == VK_ESCAPE {
+                        deny_pending_confirmation();
+                        return 1;
+                    }
+                }
+                if kb.vk_code == VK_ESCAPE {
+                    abort_pc_control("Usuario presionó Escape");
+                    return 1;
+                }
+                if !is_modifier_vk(kb.vk_code) {
+                    pause_pc_control_by_user("Usuario escribió en el teclado");
+                }
             }
         }
         CallNextHookEx(0, n_code, w_param, l_param)

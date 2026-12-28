@@ -7,6 +7,8 @@
 //! - [`session`]: máquina de estados, reflejos `<10ms` con dedup, reconexión `sessionResumption` y eventos `flume`.
 
 pub mod audio;
+pub mod local_offline;
+pub mod openai_realtime;
 pub mod protocol;
 pub mod resample;
 pub mod screen_stream;
@@ -14,6 +16,8 @@ pub mod session;
 pub mod tools;
 pub mod voice_reflex;
 
+#[cfg(test)]
+mod dive_upgrades_tests;
 #[cfg(test)]
 mod tests;
 
@@ -48,9 +52,21 @@ pub enum LiveVoiceState {
     Error,
 }
 
-/// Preferencias persistidas de Voz en Vivo + clave BYOK opcional.
+/// Motor de voz/control activo para Modo Dive In (multi-backend estilo OpenDive/Opensky).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
+#[serde(rename_all = "snake_case")]
+pub enum LiveVoiceBackend {
+    #[default]
+    GeminiLive,
+    OpenAiRealtime,
+    LocalOffline,
+}
+
+/// Preferencias persistidas de Voz en Vivo + multi-backend + privacidad/dry-run.
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
 pub struct LiveVoiceConfig {
+    #[serde(default)]
+    pub backend: LiveVoiceBackend,
     #[serde(default = "default_model")]
     pub model: String,
     #[serde(default = "default_voice")]
@@ -60,7 +76,22 @@ pub struct LiveVoiceConfig {
     /// Clave BYOK opcional guardada localmente; si está vacía se usa `GEMINI_API_KEY` del entorno.
     #[serde(default)]
     pub api_key: String,
-    /// Silencia automáticamente el micrófono mientras Gemini reproduce audio (útil con altavoces).
+    /// Clave BYOK opcional para OpenAI Realtime (o `OPENAI_API_KEY` del entorno).
+    #[serde(default)]
+    pub openai_api_key: String,
+    #[serde(default = "default_openai_model")]
+    pub openai_model: String,
+    /// Endpoint y modelo local de Ollama para modo 100% offline (`$0`).
+    #[serde(default = "default_ollama_url")]
+    pub ollama_url: String,
+    #[serde(default = "default_ollama_model")]
+    pub ollama_model: String,
+    /// Binario y modelo local de `whisper-cli` (whisper.cpp) para STT offline.
+    #[serde(default = "default_whisper_bin")]
+    pub whisper_bin: String,
+    #[serde(default)]
+    pub whisper_model: String,
+    /// Silencia automáticamente el micrófono mientras el asistente reproduce audio (útil con altavoces).
     #[serde(default = "default_true")]
     pub speaker_echo_guard: bool,
     /// Permite a Voz en Vivo controlar tu escritorio y navegador directamente (Modo Dive In).
@@ -75,10 +106,32 @@ pub struct LiveVoiceConfig {
     /// Modo Guía (solo señala y anota en pantalla sin hacer clics ni escribir).
     #[serde(default)]
     pub guide_only: bool,
+    /// Modo Dry-Run (previsualiza cursor/objetivos sin inyectar clics ni teclado).
+    #[serde(default)]
+    pub dry_run: bool,
+    /// Apps o títulos de ventana adicionales a enmascarar en negro antes de capturar pantalla.
+    #[serde(default)]
+    pub privacy_blackout_apps: Vec<String>,
 }
 
 fn default_model() -> String {
     DEFAULT_LIVE_MODEL.to_string()
+}
+
+fn default_openai_model() -> String {
+    openai_realtime::DEFAULT_OPENAI_REALTIME_MODEL.to_string()
+}
+
+fn default_ollama_url() -> String {
+    local_offline::DEFAULT_OLLAMA_URL.to_string()
+}
+
+fn default_ollama_model() -> String {
+    local_offline::DEFAULT_OLLAMA_MODEL.to_string()
+}
+
+fn default_whisper_bin() -> String {
+    "whisper-cli".to_string()
 }
 
 fn default_voice() -> String {
@@ -92,15 +145,24 @@ fn default_true() -> bool {
 impl Default for LiveVoiceConfig {
     fn default() -> Self {
         Self {
+            backend: LiveVoiceBackend::GeminiLive,
             model: default_model(),
             voice_name: default_voice(),
             mode: LiveVoiceMode::PushToTalk,
             api_key: String::new(),
+            openai_api_key: String::new(),
+            openai_model: default_openai_model(),
+            ollama_url: default_ollama_url(),
+            ollama_model: default_ollama_model(),
+            whisper_bin: default_whisper_bin(),
+            whisper_model: String::new(),
             speaker_echo_guard: true,
             voice_computer_control: true,
             voice_fast_reflexes: true,
             screen_vision_enabled: true,
             guide_only: false,
+            dry_run: false,
+            privacy_blackout_apps: Vec::new(),
         }
     }
 }
@@ -128,6 +190,8 @@ pub enum LiveVoiceCommand {
     SetComputerControl(bool),
     SetScreenVision(bool),
     SetGuideOnly(bool),
+    SetDryRun(bool),
+    SetBlackoutApps(Vec<String>),
     SendText(String),
     UpdateContext {
         thread_id: Option<String>,

@@ -3,7 +3,7 @@
 use crate::readability::ui_px;
 use super::*;
 use orchestrator_runtime::live_voice::{
-    self, LIVE_VOICE_VOICES, LiveVoiceCommand, LiveVoiceMode,
+    self, LIVE_VOICE_VOICES, LiveVoiceBackend, LiveVoiceCommand, LiveVoiceMode,
 };
 
 impl AgentCockpitApp {
@@ -20,7 +20,16 @@ impl AgentCockpitApp {
         let tile_bg = modal_tile_bg(is_dark);
 
         let managed_ready = self.license_state.can_use_managed_voice();
-        let key_ready = live_voice::resolve_api_key(&self.live_voice.config).is_ok() || managed_ready;
+        let cur_backend = self.live_voice.config.backend;
+        let key_ready = match cur_backend {
+            LiveVoiceBackend::GeminiLive => {
+                live_voice::resolve_api_key(&self.live_voice.config).is_ok() || managed_ready
+            }
+            LiveVoiceBackend::OpenAiRealtime => {
+                live_voice::openai_realtime::resolve_openai_key(&self.live_voice.config).is_ok()
+            }
+            LiveVoiceBackend::LocalOffline => true,
+        };
         let key_status = match live_voice::resolve_api_key(&self.live_voice.config) {
             Ok((k, "saved")) => format!(
                 "{}: {}",
@@ -368,7 +377,8 @@ impl AgentCockpitApp {
                         .into_any_element(),
                         fg,
                         muted,
-                    )),
+                    ))
+                    .child(self.render_dive_in_extra_rows(fg, muted, is_dark, cx)),
             )
             .when_some(self.live_voice.error.clone(), |col, err| {
                 col.child(

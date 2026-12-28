@@ -91,6 +91,14 @@ pub(super) async fn run_single_ws(
                         cfg.guide_only = on;
                         crate::pc_overlay::set_guide_only(on);
                     }
+                    Ok(LiveVoiceCommand::SetDryRun(on)) => {
+                        cfg.dry_run = on;
+                        crate::pc_overlay::set_dry_run(on);
+                    }
+                    Ok(LiveVoiceCommand::SetBlackoutApps(apps)) => {
+                        cfg.privacy_blackout_apps = apps.clone();
+                        screen_stream::set_custom_blackout_apps(apps);
+                    }
                     Ok(LiveVoiceCommand::SendText(txt)) => {
                         let clean = txt.trim();
                         if !clean.is_empty() && setup_complete {

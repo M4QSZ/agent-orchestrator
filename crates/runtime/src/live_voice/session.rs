@@ -17,8 +17,8 @@ use super::protocol::{
 use super::screen_stream;
 use super::tools::{RecentReflexCache, spawn_live_tool};
 use super::{
-    LiveVoiceCommand, LiveVoiceConfig, LiveVoiceContext, LiveVoiceEvent, LiveVoiceMode,
-    LiveVoiceState, resolve_api_key,
+    LiveVoiceBackend, LiveVoiceCommand, LiveVoiceConfig, LiveVoiceContext, LiveVoiceEvent,
+    LiveVoiceMode, LiveVoiceState, local_offline, openai_realtime, resolve_api_key,
 };
 
 static RUSTLS_INIT: Once = Once::new();
@@ -57,16 +57,28 @@ pub fn start_session(
     cfg: LiveVoiceConfig,
     ctx: LiveVoiceContext,
 ) -> Result<LiveVoiceHandle, String> {
-    let byok_key = resolve_api_key(&cfg).ok().map(|(k, _)| k);
-    let lic = crate::license::load_license();
-    let managed_lic = if lic.can_use_managed_voice() {
-        Some(lic)
+    crate::pc_overlay::set_guide_only(cfg.guide_only);
+    crate::pc_overlay::set_dry_run(cfg.dry_run);
+    screen_stream::set_custom_blackout_apps(cfg.privacy_blackout_apps.clone());
+
+    let openai_key = if cfg.backend == LiveVoiceBackend::OpenAiRealtime {
+        Some(openai_realtime::resolve_openai_key(&cfg)?)
     } else {
         None
     };
-    if byok_key.is_none() && managed_lic.is_none() {
-        return Err(resolve_api_key(&cfg).unwrap_err());
-    }
+
+    let (byok_key, managed_lic) = if cfg.backend == LiveVoiceBackend::GeminiLive {
+        let byok = resolve_api_key(&cfg).ok().map(|(k, _)| k);
+        let lic = crate::license::load_license();
+        let managed = if lic.can_use_managed_voice() { Some(lic) } else { None };
+        if byok.is_none() && managed.is_none() {
+            return Err(resolve_api_key(&cfg).unwrap_err());
+        }
+        (byok, managed)
+    } else {
+        (None, None)
+    };
+
     RUSTLS_INIT.call_once(|| {
         let _ = rustls::crypto::ring::default_provider().install_default();
     });
@@ -85,7 +97,18 @@ pub fn start_session(
                 let _ = ev_tx.send(LiveVoiceEvent::StateChanged(LiveVoiceState::Error));
                 return;
             };
-            rt.block_on(run_session_loop(cfg, byok_key, managed_lic, ctx, cmd_rx, ev_tx));
+            match cfg.backend {
+                LiveVoiceBackend::GeminiLive => {
+                    rt.block_on(run_session_loop(cfg, byok_key, managed_lic, ctx, cmd_rx, ev_tx));
+                }
+                LiveVoiceBackend::OpenAiRealtime => {
+                    let key = openai_key.unwrap_or_default();
+                    rt.block_on(openai_realtime::run_openai_realtime_session(cfg, key, ctx, cmd_rx, ev_tx));
+                }
+                LiveVoiceBackend::LocalOffline => {
+                    rt.block_on(local_offline::run_local_offline_session(cfg, ctx, cmd_rx, ev_tx));
+                }
+            }
         })
         .map_err(|e| format!("No se pudo iniciar el hilo de Voz en Vivo: {e}"))?;
 

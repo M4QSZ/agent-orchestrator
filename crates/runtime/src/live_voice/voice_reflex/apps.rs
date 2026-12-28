@@ -1,9 +1,9 @@
-use super::clean_utterance;
+use super::{clean_utterance, fold_latin_diacritics};
 
-/// Normalizes spoken app names ("chrome", "safari", "vs code", "finder") into launchable targets.
+/// Normalizes spoken app names ("chrome", "safari", "vs code", "finder", "ajustes") into launchable targets.
 pub(super) fn normalize_app_target(raw: &str) -> String {
     let clean = clean_utterance(raw);
-    let low = clean.to_ascii_lowercase();
+    let low = fold_latin_diacritics(&clean);
     match low.as_str() {
         "chrome" | "google chrome" => {
             if cfg!(target_os = "macos") {
@@ -70,11 +70,24 @@ pub(super) fn normalize_app_target(raw: &str) -> String {
         "notion" => "Notion".into(),
         "discord" => "Discord".into(),
         "messages" | "mensajes" => "Messages".into(),
-        "settings" | "system settings" | "ajustes" | "configuración" => {
+        "calculator" | "calculadora" => {
+            if cfg!(target_os = "windows") {
+                "calc".into()
+            } else if cfg!(target_os = "macos") {
+                "Calculator".into()
+            } else {
+                "gnome-calculator".into()
+            }
+        }
+        "whatsapp" => "WhatsApp".into(),
+        "telegram" => "Telegram".into(),
+        "settings" | "system settings" | "ajustes" | "configuracion" => {
             if cfg!(target_os = "macos") {
                 "System Settings".into()
+            } else if cfg!(target_os = "windows") {
+                "ms-settings:".into()
             } else {
-                clean
+                "gnome-control-center".into()
             }
         }
         _ => clean,
