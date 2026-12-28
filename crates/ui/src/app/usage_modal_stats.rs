@@ -152,31 +152,47 @@ impl AgentCockpitApp {
             )
         };
 
-        let vs_ultra =
-            (self.usage_period.prorated_plan_cost(200.0) - period_summary.prorated_sub_usd).max(0.0);
-        let period_plans_sub = if is_en {
-            format!(
-                "Plans ${:.2} · {} tok · {}t · {} $0t · vs Ultra +${:.2}",
-                period_summary.prorated_sub_usd,
-                fmt_tokens(period_summary.total_tokens),
-                period_summary.turns,
-                period_summary.free_turns,
-                vs_ultra,
-            )
+        let bar_track = theme_pal.row_active;
+        let cache_ratio = (period_summary.cache_hit_pct / 100.0).clamp(0.0, 1.0) as f32;
+        let tool_ok_pct = if tel_summary.total_tool_calls > 0 {
+            (100.0 - tel_summary.tool_failure_pct).clamp(0.0, 100.0)
         } else {
-            format!(
-                "Planes ${:.2} · {} tok · {}t · {}t $0 · vs Ultra +${:.2}",
-                period_summary.prorated_sub_usd,
-                fmt_tokens(period_summary.total_tokens),
-                period_summary.turns,
-                period_summary.free_turns,
-                vs_ultra,
-            )
+            100.0
+        };
+        let tool_ok_ratio = (tool_ok_pct / 100.0) as f32;
+        let period_saved_ratio = if period_summary.api_equivalent_usd > 0.0 {
+            (period_summary.saved_usd / period_summary.api_equivalent_usd).clamp(0.0, 1.0) as f32
+        } else {
+            0.0
+        };
+        let max_proj_cost = period_summary
+            .by_project
+            .iter()
+            .take(5)
+            .map(|p| p.api_cost_usd)
+            .fold(0.0_f64, f64::max)
+            .max(0.001);
+        let max_model_cost = period_summary
+            .by_model
+            .iter()
+            .take(8)
+            .map(|m| m.api_cost_usd)
+            .fold(0.0_f64, f64::max)
+            .max(0.001);
+
+        let progress_bar = |ratio: f32, fill: gpui::Rgba| {
+            div()
+                .w_full()
+                .h(ui_px(5.))
+                .rounded_full()
+                .overflow_hidden()
+                .bg(bar_track)
+                .child(div().h_full().w(gpui::relative(ratio.clamp(0.0, 1.0))).rounded_full().bg(fill))
         };
 
         v_flex()
-            .p_3p5()
-            .gap_2p5()
+            .p_4()
+            .gap_3p5()
             .rounded(crate::theme::radius::surface())
             .when(!cfg!(target_os = "windows"), |d| d.rounded_smoothing_ios())
             .map(|group| settings_section(group, surface, pal.hairline))
@@ -190,11 +206,7 @@ impl AgentCockpitApp {
                         v_flex()
                             .gap_0p5()
                             .child(modal_section_label(
-                                crate::i18n::tr(
-                                    lang,
-                                    "PERIOD TRENDS & EFFICIENCY",
-                                    "TENDENCIAS Y EFICIENCIA DEL PERÍODO",
-                                ),
+                                crate::i18n::tr(lang, "PERIOD TRENDS", "TENDENCIAS DEL PERÍODO"),
                                 muted,
                             ))
                             .child(
@@ -204,8 +216,8 @@ impl AgentCockpitApp {
                                     .text_color(fg)
                                     .child(crate::i18n::tr(
                                         lang,
-                                        "Cockpit vs API / 1 engine",
-                                        "Cockpit vs API / 1 motor",
+                                        "Efficiency & breakdown",
+                                        "Eficiencia y desglose",
                                     )),
                             ),
                     )
@@ -235,8 +247,8 @@ impl AgentCockpitApp {
                                             fg,
                                             muted,
                                         )
-                                        .h(ui_px(22.))
-                                        .px(ui_px(9.))
+                                        .h(ui_px(24.))
+                                        .px(ui_px(10.))
                                         .text_size(ui_px(11.))
                                         .on_click(cx.listener(move |this, _, _, cx| {
                                             this.usage_period = p;
@@ -251,191 +263,188 @@ impl AgentCockpitApp {
                                     .xsmall()
                                     .tooltip(crate::i18n::tr(
                                         lang,
-                                        "Copy comparison report in Markdown",
-                                        "Copiar reporte comparativo en Markdown",
+                                        "Copy Markdown report",
+                                        "Copiar reporte en Markdown",
                                     ))
                                     .value(export_report),
                             ),
                     ),
             )
-            // Row 1: Consolidated Period Efficiency & Cost KPIs (non-duplicating Global Summary)
+            // Row 1: 3 clean visual KPI cards with progress bars
             .child(
-                h_flex()
-                    .gap_2()
-                    .flex_wrap()
+                div()
+                    .w_full()
+                    .grid()
+                    .grid_cols(3)
+                    .gap_2p5()
                     .child(
                         v_flex()
-                            .flex_1()
-                            .min_w(ui_px(190.))
-                            .p_2p5()
-                            .gap_0p5()
+                            .min_w_0()
+                            .p_3()
+                            .gap_1p5()
                             .rounded(crate::theme::radius::control())
                             .bg(tile_bg)
                             .border_1()
                             .border_color(pal.hairline)
                             .child(
-                                div()
-                                    .text_size(ui_px(10.))
-                                    .text_color(muted)
-                                    .child(crate::i18n::tr(
-                                        lang,
-                                        "Period value vs plans",
-                                        "Valor del período vs planes",
-                                    )),
-                            )
-                            .child(
                                 h_flex()
+                                    .justify_between()
                                     .items_center()
-                                    .gap_1p5()
+                                    .gap_1()
                                     .child(
                                         div()
-                                            .text_base()
-                                            .font_weight(gpui::FontWeight::SEMIBOLD)
-                                            .text_color(fg)
-                                            .child(format!(
-                                                "${:.2} (+${:.2})",
-                                                period_summary.api_equivalent_usd,
-                                                period_summary.saved_usd
+                                            .text_size(ui_px(10.5))
+                                            .text_color(muted)
+                                            .truncate()
+                                            .child(crate::i18n::tr(
+                                                lang,
+                                                "Period savings",
+                                                "Ahorro del período",
                                             )),
                                     )
-                                    .child(menu_pill_badge(
-                                        format!("{:.1}x", period_summary.roi_multiplier),
-                                        period_summary.roi_multiplier >= 1.0,
-                                        true,
-                                        is_dark,
-                                        fg,
-                                        muted,
-                                    )),
+                                    .when(period_summary.roi_multiplier >= 1.0, |r| {
+                                        r.child(
+                                            div()
+                                                .text_size(ui_px(10.))
+                                                .font_weight(gpui::FontWeight::SEMIBOLD)
+                                                .text_color(gpui::rgb_to_hsla(theme_pal.ok))
+                                                .child(format!("{:.0}x", period_summary.roi_multiplier)),
+                                        )
+                                    }),
                             )
+                            .child(
+                                div()
+                                    .text_lg()
+                                    .font_weight(gpui::FontWeight::SEMIBOLD)
+                                    .text_color(fg)
+                                    .child(format!("+${:.2}", period_summary.saved_usd)),
+                            )
+                            .child(progress_bar(period_saved_ratio, theme_pal.ok))
                             .child(
                                 div()
                                     .text_size(ui_px(10.))
                                     .text_color(muted)
-                                    .child(period_plans_sub),
+                                    .truncate()
+                                    .child(format!(
+                                        "API ${:.2} · {} ${:.2}",
+                                        period_summary.api_equivalent_usd,
+                                        crate::i18n::tr(lang, "Plans", "Planes"),
+                                        period_summary.prorated_sub_usd,
+                                    )),
                             ),
                     )
                     .child(
                         v_flex()
-                            .flex_1()
-                            .min_w(ui_px(140.))
-                            .p_2p5()
-                            .gap_0p5()
+                            .min_w_0()
+                            .p_3()
+                            .gap_1p5()
                             .rounded(crate::theme::radius::control())
                             .bg(tile_bg)
                             .border_1()
                             .border_color(pal.hairline)
                             .child(
                                 div()
-                                    .text_size(ui_px(10.))
+                                    .text_size(ui_px(10.5))
                                     .text_color(muted)
-                                    .child(crate::i18n::tr(
-                                        lang,
-                                        "Cost / accepted task",
-                                        "Costo / tarea aceptada",
-                                    )),
+                                    .truncate()
+                                    .child(crate::i18n::tr(lang, "KV Cache hit", "Caché KV")),
                             )
                             .child(
                                 div()
-                                    .text_base()
+                                    .text_lg()
                                     .font_weight(gpui::FontWeight::SEMIBOLD)
-                                    .text_color(fg)
-                                    .child(format!("${:.3}", period_summary.cost_per_accepted_usd)),
-                            )
-                            .child(div().text_size(ui_px(10.)).text_color(muted).child(format!(
-                                "Pass@1 {:.0}% · {} /undo",
-                                period_summary.pass_at_1_pct, period_summary.undone_turns
-                            ))),
-                    )
-                    .child(
-                        v_flex()
-                            .flex_1()
-                            .min_w(ui_px(140.))
-                            .p_2p5()
-                            .gap_0p5()
-                            .rounded(crate::theme::radius::control())
-                            .bg(tile_bg)
-                            .border_1()
-                            .border_color(pal.hairline)
-                            .child(
-                                div()
-                                    .text_size(ui_px(10.))
-                                    .text_color(muted)
-                                    .child(crate::i18n::tr(
-                                        lang,
-                                        "KV Cache Hit Rate",
-                                        "Aciertos de caché KV",
-                                    )),
-                            )
-                            .child(
-                                h_flex()
-                                    .items_center()
-                                    .gap_1p5()
-                                    .child(status_dot(if period_summary.cache_drop_alert {
-                                        red_col
+                                    .text_color(if period_summary.cache_drop_alert {
+                                        gpui::rgb_to_hsla(red_col)
                                     } else {
-                                        theme_pal.ok
-                                    }))
-                                    .child(
-                                        div()
-                                            .text_sm()
-                                            .font_weight(gpui::FontWeight::SEMIBOLD)
-                                            .text_color(if period_summary.cache_drop_alert {
-                                                gpui::rgb_to_hsla(red_col)
-                                            } else {
-                                                fg
-                                            })
-                                            .child(format!(
-                                                "{:.0}% · +${:.2}{}",
-                                                period_summary.cache_hit_pct,
-                                                period_summary.cache_saved_usd,
-                                                if period_summary.cache_drop_alert {
-                                                    crate::i18n::tr(lang, " · Drop", " · Caída")
-                                                } else {
-                                                    ""
-                                                }
-                                            )),
-                                    ),
+                                        fg
+                                    })
+                                    .child(format!("{:.0}%", period_summary.cache_hit_pct)),
+                            )
+                            .child(progress_bar(
+                                cache_ratio,
+                                if period_summary.cache_drop_alert {
+                                    red_col
+                                } else {
+                                    theme_pal.ok
+                                },
+                            ))
+                            .child(
+                                div()
+                                    .text_size(ui_px(10.))
+                                    .text_color(muted)
+                                    .truncate()
+                                    .child(format!(
+                                        "+${:.2} {}",
+                                        period_summary.cache_saved_usd,
+                                        crate::i18n::tr(lang, "saved", "ahorrados"),
+                                    )),
                             ),
                     )
                     .child(
                         v_flex()
-                            .flex_1()
-                            .min_w(ui_px(140.))
-                            .p_2p5()
-                            .gap_0p5()
+                            .min_w_0()
+                            .p_3()
+                            .gap_1p5()
                             .rounded(crate::theme::radius::control())
                             .bg(tile_bg)
                             .border_1()
                             .border_color(pal.hairline)
                             .child(
                                 div()
-                                    .text_size(ui_px(10.))
+                                    .text_size(ui_px(10.5))
                                     .text_color(muted)
+                                    .truncate()
                                     .child(crate::i18n::tr(
                                         lang,
-                                        "p50 / p95 latency · TTFT",
-                                        "Latencia p50 / p95 · TTFT",
+                                        "Tools health",
+                                        "Salud de tools",
                                     )),
                             )
                             .child(
                                 div()
-                                    .text_sm()
+                                    .text_lg()
                                     .font_weight(gpui::FontWeight::SEMIBOLD)
-                                    .text_color(fg)
-                                    .child(format!("{p50_txt} / {p95_txt} · {ttft_txt}")),
+                                    .text_color(if tel_summary.tool_failure_pct > 15.0 {
+                                        gpui::rgb_to_hsla(red_col)
+                                    } else {
+                                        fg
+                                    })
+                                    .child(format!("{tool_ok_pct:.0}%")),
+                            )
+                            .child(progress_bar(
+                                tool_ok_ratio,
+                                if tel_summary.tool_failure_pct > 15.0 {
+                                    red_col
+                                } else {
+                                    theme_pal.ok
+                                },
+                            ))
+                            .child(
+                                div()
+                                    .text_size(ui_px(10.))
+                                    .text_color(muted)
+                                    .truncate()
+                                    .child(format!(
+                                        "{}/{} {}",
+                                        tel_summary.failed_tool_calls,
+                                        tel_summary.total_tool_calls,
+                                        crate::i18n::tr(lang, "errors", "fallos"),
+                                    )),
                             ),
                     ),
             )
-            // Row 2: Quality & Product Telemetry (Diff Acceptance, Tool Failures, Bugs & Anomalies)
+            // Row 2: Compact secondary metrics strip
             .child(
-                h_flex()
-                    .gap_2()
-                    .flex_wrap()
+                div()
+                    .w_full()
+                    .grid()
+                    .grid_cols(3)
+                    .gap_2p5()
                     .child(
                         v_flex()
-                            .flex_1()
-                            .min_w(ui_px(140.))
-                            .p_2p5()
+                            .min_w_0()
+                            .px_3()
+                            .py_2()
                             .gap_0p5()
                             .rounded(crate::theme::radius::control())
                             .bg(tile_bg)
@@ -445,25 +454,22 @@ impl AgentCockpitApp {
                                 div()
                                     .text_size(ui_px(10.))
                                     .text_color(muted)
-                                    .child(crate::i18n::tr(
-                                        lang,
-                                        "Diff acceptance",
-                                        "Aceptación de diffs",
-                                    )),
+                                    .child(crate::i18n::tr(lang, "Latency · TTFT", "Latencia · TTFT")),
                             )
                             .child(
                                 div()
-                                    .text_sm()
+                                    .text_xs()
                                     .font_weight(gpui::FontWeight::SEMIBOLD)
                                     .text_color(fg)
-                                    .child(diff_acc_txt),
+                                    .truncate()
+                                    .child(format!("p50 {p50_txt} · {ttft_txt}")),
                             ),
                     )
                     .child(
                         v_flex()
-                            .flex_1()
-                            .min_w(ui_px(140.))
-                            .p_2p5()
+                            .min_w_0()
+                            .px_3()
+                            .py_2()
                             .gap_0p5()
                             .rounded(crate::theme::radius::control())
                             .bg(tile_bg)
@@ -473,44 +479,26 @@ impl AgentCockpitApp {
                                 div()
                                     .text_size(ui_px(10.))
                                     .text_color(muted)
-                                    .child(crate::i18n::tr(
-                                        lang,
-                                        "Tool/MCP failures",
-                                        "Fallos de tools/MCP",
-                                    )),
+                                    .child(crate::i18n::tr(lang, "Cost / task", "Costo / tarea")),
                             )
                             .child(
-                                h_flex()
-                                    .items_center()
-                                    .gap_1p5()
-                                    .child(status_dot(if tel_summary.tool_failure_pct > 15.0 {
-                                        red_col
-                                    } else {
-                                        theme_pal.ok
-                                    }))
-                                    .child(
-                                        div()
-                                            .text_sm()
-                                            .font_weight(gpui::FontWeight::SEMIBOLD)
-                                            .text_color(if tel_summary.tool_failure_pct > 15.0 {
-                                                gpui::rgb_to_hsla(red_col)
-                                            } else {
-                                                fg
-                                            })
-                                            .child(format!(
-                                                "{:.0}% ({}/{})",
-                                                tel_summary.tool_failure_pct,
-                                                tel_summary.failed_tool_calls,
-                                                tel_summary.total_tool_calls
-                                            )),
-                                    ),
+                                div()
+                                    .text_xs()
+                                    .font_weight(gpui::FontWeight::SEMIBOLD)
+                                    .text_color(fg)
+                                    .truncate()
+                                    .child(format!(
+                                        "${:.2} · {}t $0",
+                                        period_summary.cost_per_accepted_usd,
+                                        period_summary.free_turns,
+                                    )),
                             ),
                     )
                     .child(
                         v_flex()
-                            .flex_1()
-                            .min_w(ui_px(160.))
-                            .p_2p5()
+                            .min_w_0()
+                            .px_3()
+                            .py_2()
                             .gap_0p5()
                             .rounded(crate::theme::radius::control())
                             .bg(tile_bg)
@@ -520,207 +508,156 @@ impl AgentCockpitApp {
                                 div()
                                     .text_size(ui_px(10.))
                                     .text_color(muted)
-                                    .child(crate::i18n::tr(
-                                        lang,
-                                        "Bugs · Anomalies · Evals",
-                                        "Bugs · Anomalías · Evals",
-                                    )),
+                                    .child(crate::i18n::tr(lang, "Diffs · Bugs", "Diffs · Bugs")),
                             )
                             .child(
-                                h_flex()
-                                    .items_center()
-                                    .gap_1p5()
-                                    .child(status_dot(
-                                        if bug_total > 0 || tel_summary.burn_anomalies > 0 {
-                                            theme_pal.warn
-                                        } else {
-                                            theme_pal.ok
-                                        },
-                                    ))
-                                    .child(
-                                        div()
-                                            .text_sm()
-                                            .font_weight(gpui::FontWeight::SEMIBOLD)
-                                            .text_color(fg)
-                                            .child(if is_en {
-                                                format!(
-                                                    "{bug_total} ({bugs_per_100:.1}/100t) · {} burn · {} evals",
-                                                    tel_summary.burn_anomalies,
-                                                    tel_summary.eval_cases_count
-                                                )
-                                            } else {
-                                                format!(
-                                                    "{bug_total} ({bugs_per_100:.1}/100t) · {} quema · {} evals",
-                                                    tel_summary.burn_anomalies,
-                                                    tel_summary.eval_cases_count
-                                                )
-                                            }),
-                                    ),
+                                div()
+                                    .text_xs()
+                                    .font_weight(gpui::FontWeight::SEMIBOLD)
+                                    .text_color(fg)
+                                    .truncate()
+                                    .child(format!("{diff_acc_txt} · {bug_total} bugs")),
                             ),
                     ),
             )
-            .when(!tel_summary.product_insights.is_empty(), |col| {
-                col.child(
-                    v_flex()
-                        .p_2p5()
-                        .gap_1()
-                        .rounded(crate::theme::radius::control())
-                        .bg(tile_bg)
-                        .border_1()
-                        .border_color(pal.hairline)
-                        .child(modal_section_label(
-                            crate::i18n::tr(
-                                lang,
-                                "TELEMETRY TO IMPROVE COCKPIT",
-                                "TELEMETRÍA PARA MEJORAR COCKPIT",
-                            ),
-                            muted,
-                        ))
-                        .children(tel_summary.product_insights.into_iter().map(|ins| {
-                            div()
-                                .text_size(ui_px(11.))
-                                .text_color(muted)
-                                .whitespace_normal()
-                                .child(format!("• {ins}"))
-                        })),
-                )
-            })
+            // Visual horizontal bar chart: Spend by Project
             .when(!period_summary.by_project.is_empty(), |col| {
                 col.child(
                     v_flex()
-                        .gap_1()
+                        .gap_1p5()
                         .child(modal_section_label(
                             crate::i18n::tr(lang, "SPEND BY PROJECT", "GASTO POR PROYECTO"),
                             muted,
                         ))
-                        .children(period_summary.by_project.iter().take(4).map(|p| {
-                            h_flex()
-                                .px_2p5()
-                                .py_1p5()
+                        .children(period_summary.by_project.iter().take(5).map(|p| {
+                            let ratio = (p.api_cost_usd / max_proj_cost).clamp(0.03, 1.0) as f32;
+                            v_flex()
+                                .px_3()
+                                .py_2()
+                                .gap_1p5()
                                 .rounded(crate::theme::radius::control())
                                 .bg(tile_bg)
                                 .border_1()
                                 .border_color(pal.hairline)
-                                .justify_between()
-                                .items_center()
-                                .gap_2()
                                 .child(
-                                    div()
-                                        .flex_1()
-                                        .min_w_0()
-                                        .text_xs()
-                                        .text_color(fg)
-                                        .truncate()
-                                        .child(p.project.clone()),
+                                    h_flex()
+                                        .justify_between()
+                                        .items_center()
+                                        .gap_2()
+                                        .child(
+                                            div()
+                                                .flex_1()
+                                                .min_w_0()
+                                                .text_xs()
+                                                .font_weight(gpui::FontWeight::MEDIUM)
+                                                .text_color(fg)
+                                                .truncate()
+                                                .child(p.project.clone()),
+                                        )
+                                        .child(
+                                            div()
+                                                .text_size(ui_px(10.5))
+                                                .text_color(muted)
+                                                .child(format!(
+                                                    "{} tok · {}t",
+                                                    fmt_tokens(p.tokens),
+                                                    p.turns
+                                                )),
+                                        )
+                                        .child(
+                                            div()
+                                                .text_xs()
+                                                .font_weight(gpui::FontWeight::SEMIBOLD)
+                                                .text_color(fg)
+                                                .child(format!("~${:.2}", p.api_cost_usd)),
+                                        ),
                                 )
-                                .child(
-                                    div()
-                                        .text_size(ui_px(10.5))
-                                        .text_color(muted)
-                                        .child(format!("{} tok · {}t", fmt_tokens(p.tokens), p.turns)),
-                                )
-                                .child(
-                                    div()
-                                        .text_xs()
-                                        .font_weight(gpui::FontWeight::SEMIBOLD)
-                                        .text_color(fg)
-                                        .child(format!("~${:.2} API", p.api_cost_usd)),
-                                )
+                                .child(progress_bar(ratio, theme_pal.primary))
                         })),
                 )
             })
+            // Visual horizontal bar chart: Spend by Model
             .when(!period_summary.by_model.is_empty(), |col| {
                 col.child(
                     v_flex()
-                        .gap_1()
+                        .gap_1p5()
                         .child(modal_section_label(
                             crate::i18n::tr(lang, "SPEND BY MODEL", "GASTO POR MODELO"),
                             muted,
                         ))
                         .children(period_summary.by_model.iter().take(8).map(|r| {
                             let (row_kind, _) = parse_model_key(&r.model_key);
-                            h_flex()
-                                .px_2p5()
-                                .py_1p5()
+                            let ratio = (r.api_cost_usd / max_model_cost).clamp(0.03, 1.0) as f32;
+                            let bar_col = if theme_pal.monochrome {
+                                theme_pal.primary
+                            } else if let Some(kind) = row_kind {
+                                kind_accent(kind, is_dark)
+                            } else {
+                                theme_pal.primary
+                            };
+                            v_flex()
+                                .px_3()
+                                .py_2()
+                                .gap_1p5()
                                 .rounded(crate::theme::radius::control())
                                 .bg(tile_bg)
                                 .border_1()
                                 .border_color(pal.hairline)
-                                .justify_between()
-                                .items_center()
-                                .gap_2()
                                 .child(
                                     h_flex()
-                                        .flex_1()
-                                        .min_w_0()
+                                        .justify_between()
                                         .items_center()
-                                        .gap_1p5()
-                                        .when_some(row_kind, |row_el, kind| {
-                                            let mark_col = if theme_pal.monochrome {
-                                                theme_pal.primary
-                                            } else {
-                                                kind_accent(kind, is_dark)
-                                            };
-                                            row_el.child(crate::usage_ring::provider_mark(
-                                                kind, mark_col, 12.5,
-                                            ))
-                                        })
+                                        .gap_2()
                                         .child(
-                                            div()
+                                            h_flex()
                                                 .flex_1()
                                                 .min_w_0()
+                                                .items_center()
+                                                .gap_1p5()
+                                                .when_some(row_kind, |row_el, kind| {
+                                                    row_el.child(crate::usage_ring::provider_mark(
+                                                        kind, bar_col, 12.5,
+                                                    ))
+                                                })
+                                                .child(
+                                                    div()
+                                                        .flex_1()
+                                                        .min_w_0()
+                                                        .text_xs()
+                                                        .font_weight(gpui::FontWeight::MEDIUM)
+                                                        .text_color(fg)
+                                                        .truncate()
+                                                        .child(r.model_key.clone()),
+                                                ),
+                                        )
+                                        .child(
+                                            div()
+                                                .text_size(ui_px(10.5))
+                                                .text_color(muted)
+                                                .child(format!(
+                                                    "{} tok · {}t",
+                                                    fmt_tokens(r.tokens),
+                                                    r.turns
+                                                )),
+                                        )
+                                        .child(if r.is_free {
+                                            div()
                                                 .text_xs()
+                                                .text_color(muted)
+                                                .child(format!("$0 · ${:.2}", r.api_cost_usd))
+                                                .into_any_element()
+                                        } else {
+                                            div()
+                                                .text_xs()
+                                                .font_weight(gpui::FontWeight::SEMIBOLD)
                                                 .text_color(fg)
-                                                .truncate()
-                                                .child(r.model_key.clone()),
-                                        ),
+                                                .child(format!("~${:.2}", r.api_cost_usd))
+                                                .into_any_element()
+                                        }),
                                 )
-                                .child(
-                                    div()
-                                        .text_size(ui_px(10.5))
-                                        .text_color(muted)
-                                        .child(format!("{} tok · {}t", fmt_tokens(r.tokens), r.turns)),
-                                )
-                                .child(if r.is_free {
-                                    div()
-                                        .text_xs()
-                                        .text_color(muted)
-                                        .child(format!("$0 · val ${:.2}", r.api_cost_usd))
-                                        .into_any_element()
-                                } else {
-                                    div()
-                                        .text_xs()
-                                        .font_weight(gpui::FontWeight::SEMIBOLD)
-                                        .text_color(fg)
-                                        .child(format!("~${:.2} API", r.api_cost_usd))
-                                        .into_any_element()
-                                })
+                                .child(progress_bar(ratio, bar_col))
                         })),
                 )
             })
-            .child(
-                v_flex()
-                    .p_2p5()
-                    .gap_1()
-                    .rounded(crate::theme::radius::control())
-                    .bg(tile_bg)
-                    .border_1()
-                    .border_color(pal.hairline)
-                    .child(modal_section_label(
-                        crate::i18n::tr(
-                            lang,
-                            "METRICS YOU CAN IMPROVE",
-                            "QUÉ MÉTRICAS PUEDES MEJORAR",
-                        ),
-                        muted,
-                    ))
-                    .children(period_summary.improvement_tips.iter().map(|tip| {
-                        div()
-                            .text_size(ui_px(11.))
-                            .text_color(muted)
-                            .whitespace_normal()
-                            .child(format!("• {tip}"))
-                    })),
-            )
     }
 }

@@ -170,33 +170,44 @@ impl AgentCockpitApp {
         let active_tab = self.usage_tab;
 
         v_flex()
-            .gap_3p5()
+            .gap_4()
             // --- BARRA DE SECCIONES (Sesión | Ahorro y Tendencias) ---
             .child(
                 h_flex()
                     .w_full()
                     .items_center()
-                    .justify_between()
-                    .flex_wrap()
                     .gap_2()
                     .child(
-                        settings_segmented_shell(is_dark).children(
-                            UsageModalTab::ALL.into_iter().enumerate().map(|(ix, tab)| {
-                                let sel = active_tab == tab;
-                                let lbl = tab.label(lang);
-                                settings_segment(("usage-modal-tab", ix), sel, lbl, is_dark, fg, muted)
+                        settings_segmented_shell(is_dark)
+                            .flex_1()
+                            .p(px(3.))
+                            .children(
+                                UsageModalTab::ALL.into_iter().enumerate().map(|(ix, tab)| {
+                                    let sel = active_tab == tab;
+                                    let lbl = tab.label(lang);
+                                    settings_segment(
+                                        ("usage-modal-tab", ix),
+                                        sel,
+                                        lbl,
+                                        is_dark,
+                                        fg,
+                                        muted,
+                                    )
+                                    .flex_1()
+                                    .h(ui_px(30.))
                                     .on_click(cx.listener(move |this, _, _, cx| {
                                         this.usage_tab = tab;
                                         cx.notify();
                                     }))
                                     .child(lbl)
-                            }),
-                        ),
+                                }),
+                            ),
                     )
                     .child(
                         Button::new("usage-modal-refresh")
                             .xsmall()
                             .ghost()
+                            .rounded_full()
                             .icon(LucideIconName::RefreshCw)
                             .tooltip(crate::i18n::tr(lang, "Refresh", "Actualizar"))
                             .on_click(cx.listener(|this, _, _, cx| {
@@ -270,38 +281,34 @@ impl AgentCockpitApp {
                     }
                 };
                 let net_footer = if lang == crate::i18n::UiLanguage::En {
-                    format!(
-                        "{global_free_turns}t $0 · {} tools · {} failovers · {} saved",
-                        global_tel.total_tool_calls,
-                        global_tel.quota_failovers,
-                        fmt_tokens(global_tel.total_tokens_saved)
-                    )
+                    format!("{global_free_turns} free turns · {} tools", global_tel.total_tool_calls)
                 } else {
-                    format!(
-                        "{global_free_turns}t $0 · {} tools · {} failovers · {} ahorrados",
-                        global_tel.total_tool_calls,
-                        global_tel.quota_failovers,
-                        fmt_tokens(global_tel.total_tokens_saved)
-                    )
+                    format!("{global_free_turns} turnos $0 · {} tools", global_tel.total_tool_calls)
                 };
+                let bar_track = theme_pal.row_active;
+                let plan_ratio = if global_api_usd > 0.0 {
+                    (40.0 / global_api_usd).clamp(0.02, 1.0) as f32
+                } else {
+                    0.0
+                };
+                let saved_ratio = (1.0 - plan_ratio).clamp(0.0, 1.0);
 
                 col.child(
                     v_flex()
-                        .p_3p5()
-                        .gap_3()
+                        .p_4()
+                        .gap_3p5()
                         .rounded(crate::theme::radius::surface())
                         .when(!cfg!(target_os = "windows"), |d| d.rounded_smoothing_ios())
                         .map(|group| settings_section(group, surface, pal.hairline))
                         .child(
                             h_flex()
                                 .justify_between()
-                                .items_start()
-                                .flex_wrap()
+                                .items_center()
                                 .gap_2()
                                 .child(
                                     v_flex()
                                         .flex_1()
-                                        .min_w(ui_px(240.))
+                                        .min_w_0()
                                         .gap_0p5()
                                         .child(modal_section_label(global_hdr, muted))
                                         .child(
@@ -319,115 +326,32 @@ impl AgentCockpitApp {
                                             div()
                                                 .text_size(ui_px(11.))
                                                 .text_color(muted)
+                                                .truncate()
                                                 .child(peers_subtitle),
                                         ),
                                 )
-                                .child(
-                                    h_flex()
-                                        .gap_1p5()
-                                        .items_center()
-                                        .child(
-                                            Button::new("usage-modal-observatory")
-                                                .xsmall()
-                                                .outline()
-                                                .icon(LucideIconName::ExternalLink)
-                                                .label(crate::i18n::tr(
-                                                    lang,
-                                                    "Observatory",
-                                                    "Observatorio",
-                                                ))
-                                                .tooltip(crate::i18n::tr(
-                                                    lang,
-                                                    "Rebuild and open the comparison report (docs/cockpit-observatory.html)",
-                                                    "Regenera y abre el Observatorio comparativo real (docs/cockpit-observatory.html)",
-                                                ))
-                                                .on_click(cx.listener(|this, _, _, _| {
-                                                    let repo = orchestrator_runtime::bridges::detect_cockpit_repo_root()
-                                                        .unwrap_or_else(|| this.working_dir.clone());
-                                                    std::thread::spawn(move || {
-                                                        let script = repo.join("scripts").join("build_observatory.py");
-                                                        let html = repo.join("docs").join("cockpit-observatory.html");
-                                                        if script.is_file() {
-                                                            run_hidden_python(&script, &repo);
-                                                        }
-                                                        if html.is_file() {
-                                                            open_path_in_system(&html);
-                                                        }
-                                                    });
-                                                })),
-                                        )
-                                        .child(
-                                            Button::new("usage-modal-sanitize")
-                                                .xsmall()
-                                                .outline()
-                                                .label(crate::i18n::tr(lang, "Clean", "Depurar"))
-                                                .tooltip(crate::i18n::tr(
-                                                    lang,
-                                                    "Recalculate usage_stats.json after subtracting historical AGY/Codex cumulative counts",
-                                                    "Recalcula usage_stats.json restando contadores acumulados históricos de AGY/Codex",
-                                                ))
-                                                .on_click(cx.listener(|this, _, _, cx| {
-                                                    let cur_lang = this.ui_language;
-                                                    this.account_notice = Some(
-                                                        crate::i18n::tr(
-                                                            cur_lang,
-                                                            "Recalculating usage history…",
-                                                            "Recalculando historial de uso…",
-                                                        )
-                                                        .into(),
-                                                    );
-                                                    cx.notify();
-                                                    cx.spawn(async move |weak, cx| {
-                                                        let res = cx
-                                                            .background_executor()
-                                                            .spawn(async move {
-                                                                accounts::sanitize_legacy_usage_stats_from_events()
-                                                                    .ok()
-                                                                    .map(|(n, _, _)| (n, accounts::load_usage_stats()))
-                                                            })
-                                                            .await;
-                                                        let _ = weak.update(cx, |this, cx| {
-                                                            if let Some((n, loaded)) = res {
-                                                                this.usage_per_model = loaded
-                                                                    .into_iter()
-                                                                    .map(|(k, u)| (
-                                                                        k,
-                                                                        UsageTotals {
-                                                                            input: u.input,
-                                                                            output: u.output,
-                                                                            cache: u.cache,
-                                                                            thinking: u.thinking,
-                                                                            cost: u.cost,
-                                                                            has_cost: u.has_cost,
-                                                                            turns: u.turns,
-                                                                        },
-                                                                    ))
-                                                                    .collect();
-                                                                this.account_notice = Some(
-                                                                    crate::i18n::format_text!(
-                                                                        "History cleared. Recalculated results for {n} models.",
-                                                                        "Historial depurado ({n} modelos recalculados)."
-                                                                    ),
-                                                                );
-                                                            }
-                                                            cx.notify();
-                                                        });
-                                                    })
-                                                    .detach();
-                                                })),
-                                        ),
-                                ),
+                                .when(global_roi > 0.0, |hdr| {
+                                    hdr.child(menu_pill_badge(
+                                        format!("{global_roi:.1}x ROI"),
+                                        true,
+                                        true,
+                                        is_dark,
+                                        fg,
+                                        muted,
+                                    ))
+                                }),
                         )
                         .child(
-                            h_flex()
+                            div()
+                                .w_full()
+                                .grid()
+                                .grid_cols(3)
                                 .gap_2p5()
-                                .flex_wrap()
                                 .child(
                                     v_flex()
-                                        .flex_1()
-                                        .min_w(ui_px(160.))
-                                        .p_2p5()
-                                        .gap_0p5()
+                                        .min_w_0()
+                                        .p_3()
+                                        .gap_1()
                                         .rounded(crate::theme::radius::control())
                                         .map(|metric| settings_section(metric, tile_bg, pal.hairline))
                                         .child(
@@ -436,8 +360,8 @@ impl AgentCockpitApp {
                                                 .text_color(muted)
                                                 .child(crate::i18n::tr(
                                                     lang,
-                                                    "Global API value",
-                                                    "Valor API global",
+                                                    "API value",
+                                                    "Valor API",
                                                 )),
                                         )
                                         .child(
@@ -447,7 +371,7 @@ impl AgentCockpitApp {
                                                 .text_color(fg)
                                                 .child(format!("${global_api_usd:.2}")),
                                         )
-                                        .child(div().text_size(ui_px(10.)).text_color(muted).child(
+                                        .child(div().text_size(ui_px(10.)).text_color(muted).truncate().child(
                                             format!(
                                                 "{} tok · {}t",
                                                 fmt_tokens(global_tokens),
@@ -457,10 +381,9 @@ impl AgentCockpitApp {
                                 )
                                 .child(
                                     v_flex()
-                                        .flex_1()
-                                        .min_w(ui_px(160.))
-                                        .p_2p5()
-                                        .gap_0p5()
+                                        .min_w_0()
+                                        .p_3()
+                                        .gap_1()
                                         .rounded(crate::theme::radius::control())
                                         .map(|metric| settings_section(metric, tile_bg, pal.hairline))
                                         .child(
@@ -469,7 +392,7 @@ impl AgentCockpitApp {
                                                 .text_color(muted)
                                                 .child(crate::i18n::tr(
                                                     lang,
-                                                    "KV-cache savings",
+                                                    "KV-Cache saved",
                                                     "Ahorro KV-Cache",
                                                 )),
                                         )
@@ -484,19 +407,19 @@ impl AgentCockpitApp {
                                             div()
                                                 .text_size(ui_px(10.))
                                                 .text_color(muted)
+                                                .truncate()
                                                 .child(crate::i18n::tr(
                                                     lang,
-                                                    "90% to 95% cache discount",
-                                                    "Descuento 90–95% caché",
+                                                    "90–95% cache discount",
+                                                    "Descuento 90–95%",
                                                 )),
                                         ),
                                 )
                                 .child(
                                     v_flex()
-                                        .flex_1()
-                                        .min_w(ui_px(180.))
-                                        .p_2p5()
-                                        .gap_0p5()
+                                        .min_w_0()
+                                        .p_3()
+                                        .gap_1()
                                         .rounded(crate::theme::radius::control())
                                         .map(|metric| settings_section(metric, tile_bg, pal.hairline))
                                         .child(
@@ -505,42 +428,83 @@ impl AgentCockpitApp {
                                                 .text_color(muted)
                                                 .child(crate::i18n::tr(
                                                     lang,
-                                                    "Global net savings",
-                                                    "Ahorro neto global",
+                                                    "Net savings",
+                                                    "Ahorro neto",
                                                 )),
                                         )
                                         .child(
-                                            h_flex()
-                                                .items_center()
-                                                .gap_1p5()
-                                                .child(
-                                                    div()
-                                                        .text_lg()
-                                                        .font_weight(gpui::FontWeight::SEMIBOLD)
-                                                        .text_color(fg)
-                                                        .child(format!(
-                                                            "+${global_net_saved_usd:.2}"
-                                                        )),
-                                                )
-                                                .when(global_roi > 0.0, |row| {
-                                                    row.child(menu_pill_badge(
-                                                        format!("{global_roi:.1}x ROI"),
-                                                        true,
-                                                        true,
-                                                        is_dark,
-                                                        fg,
-                                                        muted,
-                                                    ))
-                                                }),
+                                            div()
+                                                .text_lg()
+                                                .font_weight(gpui::FontWeight::SEMIBOLD)
+                                                .text_color(gpui::rgb_to_hsla(green_col))
+                                                .child(format!("+${global_net_saved_usd:.2}")),
                                         )
                                         .child(
                                             div()
                                                 .text_size(ui_px(10.))
                                                 .text_color(muted)
+                                                .truncate()
                                                 .child(net_footer),
                                         ),
                                 ),
-                        ),
+                        )
+                        .when(global_api_usd > 0.0, |card| {
+                            card.child(
+                                v_flex()
+                                    .w_full()
+                                    .gap_1p5()
+                                    .child(
+                                        h_flex()
+                                            .w_full()
+                                            .h(ui_px(7.))
+                                            .rounded_full()
+                                            .overflow_hidden()
+                                            .bg(bar_track)
+                                            .gap(px(2.))
+                                            .child(
+                                                div()
+                                                    .h_full()
+                                                    .w(gpui::relative(plan_ratio))
+                                                    .bg(amber_col),
+                                            )
+                                            .child(
+                                                div()
+                                                    .h_full()
+                                                    .w(gpui::relative(saved_ratio))
+                                                    .bg(green_col),
+                                            ),
+                                    )
+                                    .child(
+                                        h_flex()
+                                            .w_full()
+                                            .justify_between()
+                                            .text_size(ui_px(10.5))
+                                            .text_color(muted)
+                                            .child(
+                                                h_flex()
+                                                    .items_center()
+                                                    .gap_1p5()
+                                                    .child(status_dot(amber_col))
+                                                    .child(crate::i18n::tr(
+                                                        lang,
+                                                        "Plans baseline ($40/mo)",
+                                                        "Base planes ($40/mes)",
+                                                    )),
+                                            )
+                                            .child(
+                                                h_flex()
+                                                    .items_center()
+                                                    .gap_1p5()
+                                                    .child(status_dot(green_col))
+                                                    .child(format!(
+                                                        "{} {:.0}%",
+                                                        crate::i18n::tr(lang, "Saved", "Ahorrado"),
+                                                        saved_ratio * 100.0
+                                                    )),
+                                            ),
+                                    ),
+                            )
+                        }),
                 )
                 .child(self.render_usage_stats_section(
                     &period_summary,
@@ -556,6 +520,76 @@ impl AgentCockpitApp {
                     sky_col,
                     cx,
                 ))
+                .child(
+                    h_flex()
+                        .w_full()
+                        .justify_end()
+                        .pt_1()
+                        .child(
+                            Button::new("usage-modal-sanitize")
+                                .xsmall()
+                                .ghost()
+                                .label(crate::i18n::tr(
+                                    lang,
+                                    "Recalculate usage history",
+                                    "Recalcular historial de uso",
+                                ))
+                                .tooltip(crate::i18n::tr(
+                                    lang,
+                                    "Recalculate usage_stats.json from local event history",
+                                    "Recalcula usage_stats.json desde el historial local de eventos",
+                                ))
+                                .on_click(cx.listener(|this, _, _, cx| {
+                                    let cur_lang = this.ui_language;
+                                    this.account_notice = Some(
+                                        crate::i18n::tr(
+                                            cur_lang,
+                                            "Recalculating usage history…",
+                                            "Recalculando historial de uso…",
+                                        )
+                                        .into(),
+                                    );
+                                    cx.notify();
+                                    cx.spawn(async move |weak, cx| {
+                                        let res = cx
+                                            .background_executor()
+                                            .spawn(async move {
+                                                accounts::sanitize_legacy_usage_stats_from_events()
+                                                    .ok()
+                                                    .map(|(n, _, _)| (n, accounts::load_usage_stats()))
+                                            })
+                                            .await;
+                                        let _ = weak.update(cx, |this, cx| {
+                                            if let Some((n, loaded)) = res {
+                                                this.usage_per_model = loaded
+                                                    .into_iter()
+                                                    .map(|(k, u)| (
+                                                        k,
+                                                        UsageTotals {
+                                                            input: u.input,
+                                                            output: u.output,
+                                                            cache: u.cache,
+                                                            thinking: u.thinking,
+                                                            cost: u.cost,
+                                                            has_cost: u.has_cost,
+                                                            turns: u.turns,
+                                                        },
+                                                    ))
+                                                    .collect();
+                                                this.account_notice = Some(
+                                                    crate::i18n::format_text!(
+                                                        "History cleared. Recalculated results for {n} models.",
+                                                        "Historial depurado ({n} modelos recalculados)."
+                                                    ),
+                                                );
+                                            }
+                                            cx.notify();
+                                        });
+                                    })
+                                    .detach();
+                                })),
+                        ),
+                )
             })
     }
 
@@ -635,21 +669,31 @@ impl AgentCockpitApp {
             crate::i18n::tr(lang, "cache", "caché")
         );
 
-        let stat_cell = |lbl: &'static str, val: String| {
+        let in_col = if theme_pal.monochrome {
+            theme_pal.primary
+        } else if is_dark {
+            rgb(0x38bdf8)
+        } else {
+            rgb(0x0284c7)
+        };
+        let out_col = theme_pal.warn;
+        let cache_col = theme_pal.ok;
+        let think_col = theme_pal.primary;
+        let total_tok_f = breakdown.total_tokens.max(1) as f32;
+        let in_share = (breakdown.input_tokens as f32 / total_tok_f).clamp(0.0, 1.0);
+        let out_share = (breakdown.output_tokens as f32 / total_tok_f).clamp(0.0, 1.0);
+        let cache_share = (breakdown.cache_tokens as f32 / total_tok_f).clamp(0.0, 1.0);
+        let think_share = (breakdown.thinking_tokens as f32 / total_tok_f).clamp(0.0, 1.0);
+
+        let stat_legend = |dot_col: gpui::Rgba, lbl: &'static str, val: String| {
             h_flex()
-                .flex_1()
-                .min_w(ui_px(76.))
                 .items_center()
-                .justify_between()
-                .gap_1()
-                .px_2()
-                .py(ui_px(3.))
-                .rounded(crate::theme::radius::compact())
-                .bg(pal.pill_bg)
-                .child(div().text_size(ui_px(10.)).text_color(muted).child(lbl))
+                .gap_1p5()
+                .child(status_dot(dot_col))
+                .child(div().text_size(ui_px(11.)).text_color(muted).child(lbl))
                 .child(
                     div()
-                        .text_size(ui_px(10.5))
+                        .text_size(ui_px(11.))
                         .font_weight(gpui::FontWeight::SEMIBOLD)
                         .text_color(fg)
                         .child(val),
@@ -751,22 +795,47 @@ impl AgentCockpitApp {
                             .child(
                                 h_flex()
                                     .w_full()
-                                    .gap_1p5()
+                                    .h(ui_px(7.))
+                                    .rounded_full()
+                                    .overflow_hidden()
+                                    .bg(bar_track)
+                                    .gap(px(1.))
+                                    .when(breakdown.input_tokens > 0, |bar| {
+                                        bar.child(div().h_full().w(gpui::relative(in_share)).bg(in_col))
+                                    })
+                                    .when(breakdown.output_tokens > 0, |bar| {
+                                        bar.child(div().h_full().w(gpui::relative(out_share)).bg(out_col))
+                                    })
+                                    .when(breakdown.cache_tokens > 0, |bar| {
+                                        bar.child(div().h_full().w(gpui::relative(cache_share)).bg(cache_col))
+                                    })
+                                    .when(breakdown.thinking_tokens > 0, |bar| {
+                                        bar.child(div().h_full().w(gpui::relative(think_share)).bg(think_col))
+                                    }),
+                            )
+                            .child(
+                                h_flex()
+                                    .w_full()
+                                    .gap_4()
                                     .flex_wrap()
-                                    .child(stat_cell(
+                                    .child(stat_legend(
+                                        in_col,
                                         crate::i18n::tr(lang, "In", "Entrada"),
                                         fmt_tokens(breakdown.input_tokens),
                                     ))
-                                    .child(stat_cell(
+                                    .child(stat_legend(
+                                        out_col,
                                         crate::i18n::tr(lang, "Out", "Salida"),
                                         fmt_tokens(breakdown.output_tokens),
                                     ))
-                                    .child(stat_cell(
+                                    .child(stat_legend(
+                                        cache_col,
                                         crate::i18n::tr(lang, "Cache", "Caché"),
                                         fmt_tokens(breakdown.cache_tokens),
                                     ))
                                     .when(breakdown.thinking_tokens > 0, |strip| {
-                                        strip.child(stat_cell(
+                                        strip.child(stat_legend(
+                                            think_col,
                                             crate::i18n::tr(lang, "Think", "Razon."),
                                             fmt_tokens(breakdown.thinking_tokens),
                                         ))

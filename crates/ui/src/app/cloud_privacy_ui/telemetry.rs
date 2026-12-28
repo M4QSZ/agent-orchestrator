@@ -145,13 +145,14 @@ impl AgentCockpitApp {
 }
 
 impl AgentCockpitApp {
-    /// Tarjeta de Privacidad y Telemetría Transparente (usada en Perfil y en Onboarding).
+    /// Tarjeta de Privacidad y Telemetría Transparente (usada en Preferencias y en Onboarding).
     pub(in crate::app) fn render_privacy_transparency_card(
         &self,
         compact_onboarding: bool,
         cx: &mut Context<Self>,
     ) -> impl IntoElement {
-        let pal = crate::theme::current_palette();
+        let is_dark = cx.theme().is_dark();
+        let fpal = floating_palette(is_dark);
         let fg = cx.theme().foreground;
         let muted = cx.theme().muted_foreground;
         let crash_on = self.privacy_config.share_crash_reports;
@@ -162,80 +163,83 @@ impl AgentCockpitApp {
                           title: &'static str,
                           desc: &'static str,
                           active: bool,
+                          with_border: bool,
                           on_click: Box<dyn Fn(&mut Self, &gpui::ClickEvent, &mut Window, &mut Context<Self>) + 'static>| {
             h_flex()
                 .id(id)
                 .w_full()
-                .px_2p5()
-                .py_2()
-                .rounded(crate::theme::radius::control())
-                .cursor_pointer()
-                .bg(pal.pill_bg)
-                .border_1()
-                .border_color(if active { pal.row_active_border } else { pal.border })
+                .py(ui_px(10.))
+                .when(with_border, |row| row.border_t_1().border_color(fpal.hairline))
                 .items_center()
                 .justify_between()
-                .gap_3()
+                .gap_4()
+                .cursor_pointer()
                 .on_click(cx.listener(move |this, ev, window, cx| on_click(this, ev, window, cx)))
                 .child(
                     v_flex()
                         .flex_1()
                         .min_w_0()
-                        .gap_0p5()
+                        .gap(px(2.))
                         .child(
                             div()
-                                .text_xs()
-                                .font_weight(gpui::FontWeight::SEMIBOLD)
+                                .text_size(ui_px(13.))
+                                .font_weight(gpui::FontWeight::MEDIUM)
                                 .text_color(fg)
                                 .child(title),
                         )
                         .child(
                             div()
-                                .text_size(ui_px(11.))
+                                .text_size(ui_px(11.5))
                                 .text_color(muted)
                                 .whitespace_normal()
                                 .child(desc),
                         ),
                 )
-                .child(menu_pill_badge(
-                    if active { "ON" } else { "OFF" },
-                    active,
-                    true,
-                    pal.is_dark,
-                    fg,
-                    muted,
-                ))
+                .child(settings_switch((id, 1usize), active, title, is_dark))
         };
 
-        crate::theme::controls::settings_surface(v_flex().w_full().gap_2p5())
+        let container = v_flex()
+            .w_full()
+            .when(compact_onboarding, |d| {
+                d.p_3p5()
+                    .gap_2()
+                    .rounded(crate::theme::radius::surface())
+                    .bg(modal_surface_bg(is_dark))
+                    .border_1()
+                    .border_color(fpal.hairline)
+            })
+            .when(!compact_onboarding, |d| d.pt_1().gap_1());
+
+        container
             .child(
                 v_flex()
-                    .gap_0p5()
+                    .pb_1()
+                    .gap(px(2.))
                     .child(
                         div()
-                            .text_xs()
+                            .text_size(ui_px(13.5))
                             .font_weight(gpui::FontWeight::SEMIBOLD)
                             .text_color(fg)
                             .child(if compact_onboarding {
                                 crate::i18n::t(
-                                    "Transparent privacy (100% optional · off by default)",
-                                    "Privacidad transparente (100% opcional · apagado por defecto)",
+                                    "Transparent privacy (optional · off by default)",
+                                    "Privacidad transparente (opcional · apagado por defecto)",
                                 )
                             } else {
                                 crate::i18n::t(
-                                    "Privacy & Transparent Telemetry",
-                                    "Privacidad y Telemetría Transparente",
+                                    "Privacy & telemetry",
+                                    "Privacidad y telemetría",
                                 )
                             }),
                     )
                     .child(
                         div()
-                            .text_size(ui_px(11.))
+                            .text_size(ui_px(11.5))
                             .text_color(muted)
                             .whitespace_normal()
                             .child(crate::i18n::t(
-                                "Choose what to share. Usage is aggregated separately from individual error reports.",
-                                "Elige qué compartir. Las métricas de uso se agrupan por separado de los reportes de errores.",
+                                "Choose what to share. Never includes prompts, code, paths, API keys, or your email.",
+                                "Elige qué compartir. Nunca incluye prompts, código, rutas, claves API ni tu correo.",
                             )),
                     ),
             )
@@ -246,20 +250,22 @@ impl AgentCockpitApp {
                     "Reportes anónimos de crashes y fallos CLI",
                 ),
                 crate::i18n::t(
-                    "Share failure counts and send each incident to the private Cockpit inbox with app, OS, version, time, component, error code, exit code and line number. No chat text or paths.",
-                    "Comparte conteos y envía cada fallo a la bandeja privada de Cockpit con app, sistema, versión, hora, componente, código, salida y línea. Sin texto de chats ni rutas.",
+                    "Sends error codes, app version, OS, and component to help fix crashes. No chat text or paths.",
+                    "Envía códigos de error, versión, sistema y componente para corregir fallos. Sin chats ni rutas.",
                 ),
                 crash_on,
+                false,
                 Box::new(|this, _, _, cx| this.toggle_share_crash_reports(cx)),
             ))
             .when(crash_on, |column| column.child(toggle_row(
                 if compact_onboarding { "onboard-toggle-suite" } else { "profile-toggle-suite" },
                 crate::i18n::t("Other Cockpit Suite crashes", "Cierres de otras apps de Cockpit Suite"),
                 crate::i18n::t(
-                    "Include new system crash records for Cluster, Kepler, Tess and Obliterate. No files or memory dumps are uploaded.",
-                    "Incluye nuevos cierres de Cluster, Kepler, Tess y Obliterate registrados por el sistema. No se envían archivos ni volcados de memoria.",
+                    "Include system crash records for Cluster, Kepler, Tess and Obliterate. No files or memory dumps.",
+                    "Incluye cierres de Cluster, Kepler, Tess y Obliterate. Sin archivos ni volcados de memoria.",
                 ),
                 self.privacy_config.suite_crash_since > 0,
+                true,
                 Box::new(|this, _, _, cx| {
                     let mut cfg = this.privacy_config.clone();
                     cfg.suite_crash_since = if cfg.suite_crash_since > 0 { 0 } else { chrono::Utc::now().timestamp() };
@@ -277,87 +283,76 @@ impl AgentCockpitApp {
             .child(toggle_row(
                 if compact_onboarding { "onboard-toggle-usage" } else { "profile-toggle-usage" },
                 crate::i18n::t(
-                    "Anonymous usage, performance & token metrics",
-                    "Métricas anónimas de uso, rendimiento y tokens",
+                    "Anonymous usage & token metrics",
+                    "Métricas anónimas de uso y tokens",
                 ),
                 crate::i18n::t(
-                    "Shares a random ID (never linked to your account), features used, MCP tool health/latency, UI smoothness, and token/savings totals per model to calibrate Auto Mode.",
-                    "Comparte ID aleatorio (nunca ligado a tu cuenta), funciones usadas, salud/latencia de herramientas MCP, fluidez UI y totales de tokens/ahorro por modelo para calibrar Modo Auto.",
+                    "Shares a random ID, feature counts, tool latency, and token totals per model to calibrate Auto Mode.",
+                    "Comparte un ID aleatorio, funciones usadas, latencia y totales por modelo para calibrar Modo Auto.",
                 ),
                 usage_on,
+                true,
                 Box::new(|this, _, _, cx| this.toggle_share_usage_metrics(cx)),
             ))
             .child(
-                div()
-                    .w_full()
-                    .px_2p5()
-                    .py_1p5()
-                    .rounded(crate::theme::radius::control())
-                    .bg(cx.theme().background)
-                    .border_1()
-                    .border_color(pal.border)
-                    .text_size(ui_px(10.5))
-                    .text_color(muted)
-                    .whitespace_normal()
-                    .child(crate::i18n::t(
-                        "NEVER leaves your PC: prompts, responses, reasoning, code, diffs, local paths, repository names, environment variables, API keys, or your email.",
-                        "NUNCA sale de tu PC: prompts, respuestas, pensamiento, código, diffs, rutas locales, nombres de repositorios, variables de entorno, claves API ni tu correo.",
-                    )),
-            )
-            .child(
                 h_flex()
+                    .pt_2()
                     .items_center()
                     .justify_between()
                     .gap_2()
                     .flex_wrap()
                     .child(
                         h_flex()
-                            .gap_1p5()
+                            .gap_2()
                             .child(
-                                Button::new((id_prefix, 1usize))
-                                    .xsmall()
-                                    .outline()
-                                    .icon(LucideIconName::FileText)
-                                    .label(if self.privacy_show_json {
+                                settings_soft_button(
+                                    (id_prefix, 1usize),
+                                    if self.privacy_show_json {
                                         crate::i18n::t("Hide JSON", "Ocultar JSON")
                                     } else {
                                         crate::i18n::t("View exact JSON", "Ver JSON exacto")
-                                    })
-                                    .on_click(cx.listener(|this, _, _, cx| {
-                                        this.privacy_show_json = !this.privacy_show_json;
-                                        if this.privacy_show_json {
-                                            this.refresh_privacy_json_preview();
-                                        }
-                                        cx.notify();
-                                    })),
+                                    },
+                                    is_dark,
+                                    fg,
+                                )
+                                .on_click(cx.listener(|this, _, _, cx| {
+                                    this.privacy_show_json = !this.privacy_show_json;
+                                    if this.privacy_show_json {
+                                        this.refresh_privacy_json_preview();
+                                    }
+                                    cx.notify();
+                                })),
                             )
                             .when(!compact_onboarding && (crash_on || usage_on), |r| {
                                 r.child(
-                                    Button::new((id_prefix, 2usize))
-                                        .xsmall()
-                                        .outline()
-                                        .label(crate::i18n::t("Send now", "Enviar ahora"))
-                                        .on_click(cx.listener(|this, _, _, cx| {
-                                            this.send_telemetry_now(cx);
-                                        })),
+                                    settings_soft_button(
+                                        (id_prefix, 2usize),
+                                        crate::i18n::t("Send now", "Enviar ahora"),
+                                        is_dark,
+                                        fg,
+                                    )
+                                    .on_click(cx.listener(|this, _, _, cx| {
+                                        this.send_telemetry_now(cx);
+                                    })),
                                 )
                             }),
                     )
                     .when_some(self.privacy_notice.clone(), |r, msg| {
-                        r.child(div().text_size(ui_px(11.)).text_color(fg).child(msg))
+                        r.child(div().text_size(ui_px(11.)).text_color(muted).child(msg))
                     }),
             )
             .when(self.privacy_show_json, |col| {
                 col.child(
                     div()
+                        .mt_2()
                         .w_full()
                         .max_h(ui_px(210.))
                         .overflow_hidden()
-                        .p_2p5()
+                        .p_3()
                         .rounded(crate::theme::radius::control())
-                        .bg(cx.theme().background)
+                        .bg(modal_surface_bg(is_dark))
                         .border_1()
-                        .border_color(pal.border)
+                        .border_color(fpal.hairline)
                         .font_family(crate::theme::MONO_FONT)
                         .text_size(ui_px(10.5))
                         .text_color(fg)

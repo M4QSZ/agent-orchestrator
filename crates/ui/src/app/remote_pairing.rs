@@ -257,30 +257,42 @@ impl AgentCockpitApp {
 
     pub(in crate::app) fn render_remote_pairing(&self, cx: &mut Context<Self>) -> impl IntoElement {
         let pal = floating_palette(cx.theme().is_dark());
+        let muted = cx.theme().muted_foreground;
         v_flex()
             .w_full()
-            .gap_3()
+            .gap_4()
             .child(self.render_pair_devices(cx))
             .child(
                 v_flex()
-                    .gap_2()
+                    .gap_2p5()
                     .pt_3()
                     .border_t_1()
                     .border_color(pal.hairline)
                     .child(
-                        div()
-                            .text_base()
-                            .font_weight(gpui::FontWeight::SEMIBOLD)
-                            .child(crate::i18n::t("Link another device", "Vincular otro equipo")),
+                        v_flex()
+                            .gap_0p5()
+                            .child(modal_section_label(
+                                crate::i18n::t("PAIR NEW DEVICE", "EMPAREJAR EQUIPO"),
+                                muted,
+                            ))
+                            .child(
+                                div()
+                                    .text_sm()
+                                    .font_weight(gpui::FontWeight::SEMIBOLD)
+                                    .child(crate::i18n::t(
+                                        "Link another device",
+                                        "Vincular otro equipo",
+                                    )),
+                            ),
                     )
                     .child(self.render_pair_qr(cx)),
             )
             .when_some(self.remote_notice.clone(), |column, notice| {
                 column.child(
                     div()
-                        .py_1p5()
+                        .py_1()
                         .text_xs()
-                        .text_color(cx.theme().muted_foreground)
+                        .text_color(muted)
                         .child(notice),
                 )
             })

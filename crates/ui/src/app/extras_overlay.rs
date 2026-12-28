@@ -151,35 +151,50 @@ impl AgentCockpitApp {
                     .w_full()
                     .flex_shrink_0()
                     .px(ui_px(14.))
-                    .pb(ui_px(6.))
+                    .pt(ui_px(4.))
+                    .pb(ui_px(12.))
                     .items_center()
-                    .gap_1p5()
                     .child(
-                        div()
+                        h_flex()
                             .flex_1()
                             .min_w_0()
+                            .h(ui_px(34.))
+                            .px(ui_px(10.))
+                            .gap_2()
+                            .items_center()
+                            .rounded(crate::theme::radius::control())
+                            .bg(pal.pill_bg)
+                            .border_1()
+                            .border_color(pal.hairline)
                             .child(
-                                Input::new(&self.settings_search_input)
-                                    .xsmall()
-                                    .prefix(Icon::new(LucideIconName::Search).size(ui_px(12.5)).text_color(muted)),
-                            ),
+                                Icon::new(LucideIconName::Search)
+                                    .size(ui_px(13.5))
+                                    .flex_shrink_0()
+                                    .text_color(muted),
+                            )
+                            .child(
+                                div()
+                                    .flex_1()
+                                    .min_w_0()
+                                    .child(Input::new(&self.settings_search_input).appearance(false)),
+                            )
+                            .when(has_query, |row| {
+                                row.child(
+                                    Button::new("clear-settings-search")
+                                        .xsmall()
+                                        .ghost()
+                                        .rounded_full()
+                                        .icon(LucideIconName::Close)
+                                        .tooltip(crate::i18n::tr(lang, "Clear search", "Limpiar búsqueda"))
+                                        .on_click(cx.listener(|this, _, window, cx| {
+                                            this.settings_search_input.update(cx, |input, cx| {
+                                                input.set_value(String::new(), window, cx);
+                                            });
+                                            cx.notify();
+                                        })),
+                                )
+                            }),
                     )
-                    .when(has_query, |row| {
-                        row.child(
-                            Button::new("clear-settings-search")
-                                .xsmall()
-                                .ghost()
-                                .rounded_full()
-                                .icon(LucideIconName::Close)
-                                .tooltip(crate::i18n::tr(lang, "Clear search", "Limpiar búsqueda"))
-                                .on_click(cx.listener(|this, _, window, cx| {
-                                    this.settings_search_input.update(cx, |input, cx| {
-                                        input.set_value(String::new(), window, cx);
-                                    });
-                                    cx.notify();
-                                })),
-                        )
-                    })
             })
             .child(self.render_account_menu_contents(is_fullscreen, Some(active_modal), cx))
             .child(

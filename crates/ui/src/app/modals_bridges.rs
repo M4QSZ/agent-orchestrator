@@ -41,10 +41,6 @@ impl AgentCockpitApp {
         let chrome_live = !matches!(chrome_mode, bridges::ChromeAttachMode::IsolatedProfile);
 
         let skills_count = self.skills.len();
-        let active_catalog_bridges = self.bridge_state.values().filter(|b| b.enabled).count();
-        let active_custom_bridges = self.custom_bridges.iter().filter(|b| b.enabled).count();
-        let active_bridges = active_catalog_bridges + active_custom_bridges;
-        let total_bridges = bridges::CATALOG.len();
         let active_group = self.bridges_category_filter;
         let query = self
             .bridge_search_input
@@ -94,17 +90,10 @@ impl AgentCockpitApp {
             .map(|(ix, _)| ix)
             .collect();
 
-        let total_all = total_bridges + self.custom_bridges.len();
         let editing_name = editing
             .and_then(|id| bridges::CATALOG.iter().find(|b| b.id == id))
             .map(|b| b.name)
             .unwrap_or_else(|| crate::i18n::t("Configure bridge", "Configurar puente"));
-
-        let active_status = if lang == crate::i18n::UiLanguage::En {
-            format!("{active_bridges} active")
-        } else {
-            format!("{active_bridges} activos")
-        };
 
         let overflow_menu = {
             let view = cx.entity().clone();
@@ -334,7 +323,7 @@ impl AgentCockpitApp {
 
         v_flex()
             .gap_3()
-            // ── Single clean top bar: Search + quiet active count + Primary + Nueva + Overflow ⋯ ──
+            // ── Minimal top toolbar: Search + quiet + Nueva + overflow ⋯ ──
             .child(
                 h_flex()
                     .w_full()
@@ -344,10 +333,10 @@ impl AgentCockpitApp {
                         h_flex()
                             .flex_1()
                             .min_w_0()
+                            .h(ui_px(36.))
+                            .px(ui_px(10.))
+                            .gap_2()
                             .items_center()
-                            .gap_1p5()
-                            .pl_2p5()
-                            .pr_1()
                             .rounded(crate::theme::radius::control())
                             .bg(surface)
                             .border_1()
@@ -355,6 +344,7 @@ impl AgentCockpitApp {
                             .child(
                                 Icon::new(LucideIconName::Search)
                                     .size(ui_px(13.5))
+                                    .flex_shrink_0()
                                     .text_color(muted),
                             )
                             .child(
@@ -364,66 +354,40 @@ impl AgentCockpitApp {
                                     .child(Input::new(&self.bridge_search_input).appearance(false)),
                             ),
                     )
-                    .child(settings_status_text(
-                        active_status,
-                        if active_bridges > 0 {
-                            theme_pal.ok
-                        } else {
-                            rgba(0x71717aff)
-                        },
-                        muted,
-                    ))
                     .child(
-                        Button::new("modal-new-custom-bridge")
-                            .xsmall()
-                            .rounded_full()
-                            .primary()
-                            .icon(LucideIconName::Plus)
-                            .label(if self.show_new_bridge_form {
-                                crate::i18n::tr(lang, "Hide", "Ocultar")
+                        settings_soft_button(
+                            "modal-new-custom-bridge",
+                            if self.show_new_bridge_form {
+                                crate::i18n::tr(lang, "Close", "Cerrar")
                             } else {
-                                crate::i18n::tr(lang, "New", "Nueva")
-                            })
-                            .on_click(cx.listener(|this, _, _, cx| {
-                                this.show_new_bridge_form = !this.show_new_bridge_form;
-                                cx.notify();
-                            })),
+                                crate::i18n::tr(lang, "+ New", "+ Nueva")
+                            },
+                            is_dark,
+                            fg,
+                        )
+                        .on_click(cx.listener(|this, _, _, cx| {
+                            this.show_new_bridge_form = !this.show_new_bridge_form;
+                            cx.notify();
+                        })),
                     )
                     .child(overflow_menu),
             )
-            // ── Category segmented tabs ──
+            // ── Clean category filter pills (no noisy counts) ──
             .child(
-                settings_segmented_shell(is_dark)
+                h_flex()
                     .w_full()
+                    .items_center()
+                    .gap_1()
                     .flex_wrap()
                     .children(BridgesCategoryFilter::ALL.into_iter().enumerate().map(|(cix, group)| {
-                        let count = match group {
-                            BridgesCategoryFilter::All => total_all,
-                            BridgesCategoryFilter::Custom => self.custom_bridges.len(),
-                            _ => bridges::CATALOG
-                                .iter()
-                                .filter(|b| bridge_matches_group(b.category, group))
-                                .count(),
-                        };
                         let selected = active_group == group;
                         let label = group.label(lang);
-                        let count_col = if selected {
-                            fg.opacity(0.70)
-                        } else {
-                            muted.opacity(0.70)
-                        };
                         settings_segment(("bridge-cat-group", cix), selected, label, is_dark, fg, muted)
                             .on_click(cx.listener(move |this, _, _, cx| {
                                 this.bridges_category_filter = group;
                                 cx.notify();
                             }))
                             .child(label)
-                            .child(
-                                div()
-                                    .text_size(ui_px(10.5))
-                                    .text_color(count_col)
-                                    .child(format!("{count}")),
-                            )
                     })),
             )
             .when_some(self.bridge_notice.clone(), |col, note| {

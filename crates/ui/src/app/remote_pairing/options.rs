@@ -6,14 +6,18 @@ impl AgentCockpitApp {
         let is_dark = cx.theme().is_dark();
         let pal = floating_palette(is_dark);
         let row_hover = pal.row_hover;
+        let fg = cx.theme().foreground;
+        let surface = modal_surface_bg(is_dark);
         let relay_cfg = orchestrator_runtime::relay_bridge::load_config();
         let relay_origin = orchestrator_runtime::relay_bridge::public_relay_origin();
         v_flex()
-            .gap_1p5()
+            .gap_2()
             .child(
                 div()
                     .id("eq-toggle-advanced")
+                    .px_2p5()
                     .py_2()
+                    .rounded(crate::theme::radius::control())
                     .cursor_pointer()
                     .hover(move |s| s.bg(row_hover))
                     .on_click(cx.listener(|this, _, _, cx| {
@@ -36,7 +40,7 @@ impl AgentCockpitApp {
                                     )
                                     .child(
                                         div()
-                                            .text_sm()
+                                            .text_size(ui_px(13.))
                                             .font_weight(gpui::FontWeight::MEDIUM)
                                             .text_color(muted)
                                             .child(crate::i18n::t(
@@ -59,7 +63,12 @@ impl AgentCockpitApp {
             .when(self.equipos_show_advanced, |col| {
                 col.child(
                     v_flex()
-                        .gap_2()
+                        .p_3()
+                        .gap_2p5()
+                        .rounded(crate::theme::radius::surface())
+                        .bg(surface)
+                        .border_1()
+                        .border_color(pal.hairline)
                         .when_some(self.pair_origin.clone(), |c, origin| {
                             c.child(
                                 div()
@@ -93,44 +102,49 @@ impl AgentCockpitApp {
                         .child(Input::new(&self.remote_address))
                         .child(
                             h_flex()
-                                .gap_1p5()
+                                .gap_2()
                                 .flex_wrap()
                                 .child(
-                                    Button::new("generate-pairing")
-                                        .xsmall()
-                                        .outline()
-                                        .label(crate::i18n::t(
+                                    settings_soft_button(
+                                        "generate-pairing",
+                                        crate::i18n::t(
                                             "Save & regenerate QR",
                                             "Guardar y regenerar QR",
-                                        ))
-                                        .on_click(cx.listener(|this, _, _, cx| {
-                                            this.pair_origin = None;
-                                            this.generate_remote_pairing(cx);
-                                        })),
+                                        ),
+                                        is_dark,
+                                        fg,
+                                    )
+                                    .on_click(cx.listener(|this, _, _, cx| {
+                                        this.pair_origin = None;
+                                        this.generate_remote_pairing(cx);
+                                    })),
                                 )
                                 .when(relay_origin.is_some(), |r| {
                                     r.child(
-                                        Button::new("relay-disable-4g")
-                                            .xsmall()
-                                            .ghost()
-                                            .label(crate::i18n::t("Disable 4G", "Desactivar 4G"))
-                                            .on_click(cx.listener(|this, _, _, cx| {
-                                                this.toggle_relay_4g(false, cx);
-                                            })),
+                                        settings_soft_button(
+                                            "relay-disable-4g",
+                                            crate::i18n::t("Disable 4G", "Desactivar 4G"),
+                                            is_dark,
+                                            fg,
+                                        )
+                                        .on_click(cx.listener(|this, _, _, cx| {
+                                            this.toggle_relay_4g(false, cx);
+                                        })),
                                     )
                                 })
                                 .when(self.remote.is_some(), |row| {
                                     row.child(
-                                        Button::new("revoke-pairing")
-                                            .xsmall()
-                                            .ghost()
-                                            .label(crate::i18n::t(
+                                        settings_danger_button(
+                                            "revoke-pairing",
+                                            crate::i18n::t(
                                                 "Revoke devices",
                                                 "Revocar dispositivos",
-                                            ))
-                                            .on_click(cx.listener(|this, _, _, cx| {
-                                                this.manage_remote("revocar", cx);
-                                            })),
+                                            ),
+                                            is_dark,
+                                        )
+                                        .on_click(cx.listener(|this, _, _, cx| {
+                                            this.manage_remote("revocar", cx);
+                                        })),
                                     )
                                 }),
                         ),

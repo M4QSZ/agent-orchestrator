@@ -227,17 +227,36 @@ impl AgentCockpitApp {
                         .child(notice),
                 )
             })
-            // ── Single clean top bar: Search + primary Crear skill + overflow ⋯ ──
+            // ── Minimal top toolbar: Search + quiet Create + overflow ⋯ ──
             .child(
                 h_flex()
                     .w_full()
                     .items_center()
                     .gap_2()
                     .child(
-                        div()
+                        h_flex()
                             .flex_1()
                             .min_w_0()
-                            .child(Input::new(&self.skill_search_input).cleanable(true)),
+                            .h(ui_px(36.))
+                            .px(ui_px(10.))
+                            .gap_2()
+                            .items_center()
+                            .rounded(crate::theme::radius::control())
+                            .bg(surface)
+                            .border_1()
+                            .border_color(pal.hairline)
+                            .child(
+                                Icon::new(LucideIconName::Search)
+                                    .size(ui_px(13.5))
+                                    .flex_shrink_0()
+                                    .text_color(muted),
+                            )
+                            .child(
+                                div()
+                                    .flex_1()
+                                    .min_w_0()
+                                    .child(Input::new(&self.skill_search_input).appearance(false).cleanable(true)),
+                            ),
                     )
                     .when(picker, |row| {
                         row.child(
@@ -259,35 +278,33 @@ impl AgentCockpitApp {
                     })
                     .when(!picker, |row| {
                         row.child(
-                            Button::new("m-skill-create-toggle")
-                                .xsmall()
-                                .rounded_full()
-                                .primary()
-                                .icon(LucideIconName::Plus)
-                                .label(if self.show_new_skill_form {
-                                    crate::i18n::tr(lang, "Hide", "Ocultar")
+                            settings_soft_button(
+                                "m-skill-create-toggle",
+                                if self.show_new_skill_form {
+                                    crate::i18n::tr(lang, "Close", "Cerrar")
                                 } else {
-                                    crate::i18n::tr(lang, "Create skill", "Crear skill")
-                                })
-                                .on_click(cx.listener(|this, _, _, cx| {
-                                    this.show_new_skill_form = !this.show_new_skill_form;
-                                    cx.notify();
-                                })),
+                                    crate::i18n::tr(lang, "+ New", "+ Nueva")
+                                },
+                                is_dark,
+                                fg,
+                            )
+                            .on_click(cx.listener(|this, _, _, cx| {
+                                this.show_new_skill_form = !this.show_new_skill_form;
+                                cx.notify();
+                            })),
                         )
                         .child(overflow_menu)
                     }),
             )
-            // ── Segmented category tabs (zero-count categories hidden, All always kept) ──
+            // ── Clean category filter pills (no noisy counts) ──
             .child(
-                settings_segmented_shell(is_dark)
+                h_flex()
+                    .w_full()
+                    .items_center()
+                    .gap_1()
                     .flex_wrap()
-                    .children(categories.into_iter().enumerate().map(|(cix, (cat_opt, label, count))| {
+                    .children(categories.into_iter().enumerate().map(|(cix, (cat_opt, label, _count))| {
                         let is_active = active_filter == cat_opt;
-                        let count_col = if is_active {
-                            fg.opacity(0.70)
-                        } else {
-                            muted.opacity(0.70)
-                        };
                         settings_segment(
                             ("m-skill-cat-pill", cix),
                             is_active,
@@ -301,12 +318,6 @@ impl AgentCockpitApp {
                             cx.notify();
                         }))
                         .child(label)
-                        .child(
-                            div()
-                                .text_size(ui_px(10.5))
-                                .text_color(count_col)
-                                .child(count.to_string()),
-                        )
                     })),
             )
             // Create new skill collapsible form

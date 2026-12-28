@@ -4,48 +4,26 @@ impl AgentCockpitApp {
     pub(super) fn render_profile_identity(&self, cx: &mut Context<Self>) -> impl IntoElement {
         let pal = crate::theme::current_palette();
         let fg = cx.theme().foreground;
-        let (name, email) = &self.profile_initial_values;
-        let dirty = self.profile_name_input.read(cx).value().trim() != name.trim()
-            || self.profile_email_input.read(cx).value().trim() != email.trim();
-        let columns = if self.last_viewport_w >= 900. { 2 } else { 1 };
+        let (name, _) = &self.profile_initial_values;
+        let dirty = self.profile_name_input.read(cx).value().trim() != name.trim();
         v_flex()
             .w_full()
             .gap_4()
             .child(self.render_profile_avatar(cx))
             .child(
-                div()
+                v_flex()
                     .w_full()
-                    .grid()
-                    .grid_cols(columns)
-                    .gap_4()
-                    .mt_3()
+                    .max_w(ui_px(380.))
+                    .mt_2()
+                    .gap_2()
                     .child(
-                        v_flex()
-                            .gap_2p5()
-                            .child(
-                                div()
-                                    .text_size(ui_px(13.))
-                                    .font_weight(gpui::FontWeight::MEDIUM)
-                                    .text_color(fg)
-                                    .child(crate::i18n::t("Display name", "Nombre visible")),
-                            )
-                            .child(Input::new(&self.profile_name_input)),
+                        div()
+                            .text_size(ui_px(13.))
+                            .font_weight(gpui::FontWeight::MEDIUM)
+                            .text_color(fg)
+                            .child(crate::i18n::t("Display name", "Nombre visible")),
                     )
-                    .child(
-                        v_flex()
-                            .gap_2p5()
-                            .child(
-                                div()
-                                    .text_size(ui_px(13.))
-                                    .font_weight(gpui::FontWeight::MEDIUM)
-                                    .text_color(fg)
-                                    .child(crate::i18n::t(
-                                        "Email (optional)",
-                                        "Correo electrónico (opcional)",
-                                    )),
-                            )
-                            .child(Input::new(&self.profile_email_input)),
-                    ),
+                    .child(Input::new(&self.profile_name_input)),
             )
             .when(dirty || self.profile_notice.is_some(), |form| {
                 form.child(h_flex()
