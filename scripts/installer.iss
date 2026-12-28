@@ -2,7 +2,7 @@
 ; Compile with: iscc scripts\installer.iss
 
 #define MyAppName "Cockpit"
-#define MyAppVersion "0.2.235"
+#define MyAppVersion "0.2.236"
 #define MyAppPublisher "Cockpit Contributors"
 #define MyAppURL "https://github.com/M4QSZ/agent-orchestrator"
 #define MyAppExeName "orchestrator-ui.exe"
