@@ -1,4 +1,5 @@
 //! Tarjeta flotante del compositor con entrada de texto, adjuntos y barra inferior.
+// cockpit-size: Composer card layout coordinates textarea, ghost overlay, popovers and action bars in one render tree.
 
 use crate::readability::ui_px;
 use super::*;
@@ -581,6 +582,11 @@ impl AgentCockpitApp {
                         cx,
                     ))
                 },
+            )
+            .when(
+                self.autocomplete.is_none()
+                    && (self.last_autocorrect.is_some() || !self.gboard_chips.is_empty()),
+                |col| col.child(self.render_gboard_strip(is_dark, hairline, muted, cx)),
             )
             .child(
                 div()

@@ -1,4 +1,5 @@
 //! Persistencia atómica del espacio de trabajo, borradores por hilo y atajos de atención.
+// cockpit-size: Atomic snapshot serialization and draft lifecycle handlers share the same app state transitions.
 
 use std::cell::RefCell;
 use std::io::Write;
@@ -988,7 +989,15 @@ impl AgentCockpitApp {
     }
 
     pub(in crate::app) fn on_prompt_draft_changed(&mut self, cx: &mut Context<Self>) {
-        let (is_empty, may_trigger_ac, text_snap, cursor_snap) = {
+        self.on_prompt_draft_changed_in(None, cx);
+    }
+
+    pub(in crate::app) fn on_prompt_draft_changed_in(
+        &mut self,
+        window: Option<&mut Window>,
+        cx: &mut Context<Self>,
+    ) {
+        let (is_empty, may_trigger_ac, mut text_snap, mut cursor_snap) = {
             let input = self.prompt_input.read(cx);
             let text = input.value();
             let cursor = input.cursor();
@@ -1025,6 +1034,25 @@ impl AgentCockpitApp {
         // matches the start of the active ghost suggestion, immediately advance/trim the ghost
         // suffix instead of clearing to None before recomputing — EXCEPT when the active ghost came
         // from Stage (f) 2-char curated fallback and the user crossed >=3 chars (unlocking higher tiers).
+        let prev_chips = self.gboard_chips.clone();
+        let prev_autocorrect = self.last_autocorrect.clone();
+        if !is_empty && !may_trigger_ac {
+            if let Some(window) = window {
+                let prev_snapshot = self.last_ghost_text.clone();
+                if let Some((corrected, next_cursor)) = self.try_apply_gboard_autocorrect(
+                    &prev_snapshot,
+                    &text_snap,
+                    cursor_snap,
+                    window,
+                    cx,
+                ) {
+                    text_snap = corrected;
+                    cursor_snap = next_cursor;
+                }
+            }
+        } else {
+            self.last_autocorrect = None;
+        }
         let trimmed_draft = text_snap.trim_start();
         if let Some(dismissed) = self.dismissed_ghost_prefix.as_deref() {
             let tail_after = trimmed_draft.strip_prefix(dismissed);
@@ -1099,7 +1127,9 @@ impl AgentCockpitApp {
         if ghost_changed {
             self.inline_ghost_suggestion = next_ghost;
         }
-        if !ac_notified && (ghost_changed || was_empty != is_empty) {
+        self.refresh_gboard_chips(&text_snap, cursor_snap);
+        let gboard_changed = self.gboard_chips != prev_chips || self.last_autocorrect != prev_autocorrect;
+        if !ac_notified && (ghost_changed || gboard_changed || was_empty != is_empty) {
             // Always notify when empty <-> non-empty changes so the unified Voice/Send
             // action button and the prompt structurer button update in every chat.
             cx.notify();

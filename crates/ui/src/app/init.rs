@@ -613,7 +613,7 @@ impl AgentCockpitApp {
                         this.submit_prompt(false, window, cx);
                     }
                 }
-                InputEvent::Change => this.on_prompt_draft_changed(cx),
+                InputEvent::Change => this.on_prompt_draft_changed_in(Some(window), cx),
                 _ => {}
             },
         );
@@ -785,6 +785,13 @@ impl AgentCockpitApp {
                     && this.inline_ghost_suggestion.is_some()
                 {
                     consumed = this.accept_inline_ghost_word(window, cx);
+                } else if key_low == "backspace"
+                    && !mods.control
+                    && !mods.alt
+                    && !mods.platform
+                    && this.last_autocorrect.is_some()
+                {
+                    consumed = this.revert_last_autocorrect(true, window, cx);
                 } else if key_low == "escape"
                     && ghost_cursor_eligible
                     && this.inline_ghost_suggestion.is_some()
@@ -1294,6 +1301,9 @@ impl AgentCockpitApp {
             inline_ghost_from_curated: false,
             inline_ghost_tier: None,
             dismissed_ghost_prefix: None,
+            last_autocorrect: None,
+            ignored_autocorrects: HashSet::new(),
+            gboard_chips: Vec::new(),
             last_ghost_text: String::new(),
             prediction_index_cache: std::sync::Mutex::new(None),
             prompt_input,

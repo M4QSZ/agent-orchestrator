@@ -10,6 +10,7 @@ mod candidates;
 mod context;
 #[cfg(test)]
 mod contextual_autocomplete_tests;
+mod gboard;
 mod history;
 mod matching;
 mod pipeline;
@@ -28,6 +29,7 @@ use context::{
     extract_reply_questions_and_options,
     first_unfinished_plan_step,
 };
+pub(in crate::app) use gboard::LastAutocorrect;
 pub(in crate::app) use matching::{
     fuzzy_match_score,
     strip_prefix_case_insensitive,

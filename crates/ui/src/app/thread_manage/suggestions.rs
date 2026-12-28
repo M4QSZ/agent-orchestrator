@@ -7,6 +7,8 @@ impl AgentCockpitApp {
         self.inline_ghost_from_curated = false;
         self.inline_ghost_tier = None;
         self.dismissed_ghost_prefix = None;
+        self.last_autocorrect = None;
+        self.gboard_chips.clear();
         self.last_ghost_text.clear();
     }
 

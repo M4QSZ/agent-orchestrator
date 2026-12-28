@@ -153,6 +153,17 @@ fn edit_distance_le_1(a: &str, b: &str) -> bool {
     }
 }
 
+fn is_3char_transposition(a: &str, b: &str) -> bool {
+    let mut ai = a.chars();
+    let mut bi = b.chars();
+    match (ai.next(), ai.next(), ai.next(), ai.next(), bi.next(), bi.next(), bi.next(), bi.next()) {
+        (Some(a0), Some(a1), Some(a2), None, Some(b0), Some(b1), Some(b2), None) => {
+            (a0 == b1 && a1 == b0 && a2 == b2) || (a0 == b0 && a1 == b2 && a2 == b1)
+        }
+        _ => false,
+    }
+}
+
 pub(super) fn match_word(q: &str, cand: &str, allow_prefix: bool) -> Option<WordMatch> {
     if q == cand {
         return Some(WordMatch::Exact);
@@ -160,7 +171,9 @@ pub(super) fn match_word(q: &str, cand: &str, allow_prefix: bool) -> Option<Word
     if allow_prefix && cand.starts_with(q) && cand.len() > q.len() {
         return Some(WordMatch::Prefix);
     }
-    if q.chars().count() >= 4 && cand.chars().count() >= 4 && edit_distance_le_1(q, cand) {
+    if (q.chars().count() >= 4 && cand.chars().count() >= 4 && edit_distance_le_1(q, cand))
+        || is_3char_transposition(q, cand)
+    {
         return Some(WordMatch::Typo);
     }
     None

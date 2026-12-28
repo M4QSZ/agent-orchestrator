@@ -8,6 +8,7 @@
 //!   (`{FILE}`, `{CMD}`, `{SYM}`, `{ERR}`, `{REPO}`, `{SKILL}`, `{BRANCH}`, `{BRIDGE}`, `{MODEL}`).
 //! - `eval` (`#[cfg(test)]`): harness offline de métricas KSR, Precision@Show y latencia p99.
 
+pub mod autocorrect;
 pub mod base_ngrams;
 pub mod calibration;
 pub mod entities;
@@ -20,6 +21,9 @@ pub mod templates;
 #[cfg(test)]
 mod eval;
 
+pub use autocorrect::{
+    AutocorrectMatch, SuggestionChip, autocorrect_committed_word, suggest_word_corrections,
+};
 pub use base_ngrams::predict_base_ngram;
 pub use calibration::{
     PredictiveStyleProfile, SuggestionTier, TierCalibrationEntry, passes_interaction_cost_gate,
