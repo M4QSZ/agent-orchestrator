@@ -361,6 +361,9 @@ impl AgentCockpitApp {
                                                 ActiveModal::ComputerControl => {
                                                     self.render_computer_control_modal(cx).into_any_element()
                                                 }
+                                                ActiveModal::CockpitSuite => {
+                                                    self.render_cockpit_suite_modal(cx).into_any_element()
+                                                }
                                                 ActiveModal::Vpn => {
                                                     self.render_vpn_modal(cx).into_any_element()
                                                 }

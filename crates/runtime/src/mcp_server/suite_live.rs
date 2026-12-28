@@ -152,7 +152,7 @@ pub(crate) fn is_suite_bridge_installed() -> bool {
 }
 
 /// Fast non-spawning scan of live Cockpit Suite apps (`inertia`, `orbit`, `tess`, `kepler`).
-pub(crate) fn discover_live_app_names_fast() -> Vec<String> {
+pub fn discover_live_app_names_fast() -> Vec<String> {
     let dir = suite_live_dir();
     let Ok(entries) = std::fs::read_dir(&dir) else {
         return Vec::new();
@@ -221,7 +221,8 @@ pub(super) fn handle_suite_live(args: &Value) -> Value {
         }
     };
 
-    let payload = serde_json::to_vec(args).unwrap_or_else(|_| b"{}".to_vec());
+    let effective_args = super::suite_launcher::prepare_live_args(args);
+    let payload = serde_json::to_vec(&effective_args).unwrap_or_else(|_| b"{}".to_vec());
     if let Some(mut stdin) = child.stdin.take() {
         let _ = stdin.write_all(&payload);
     }
@@ -288,5 +289,20 @@ mod tests {
         unsafe {
             std::env::remove_var("COCKPIT_SUITE_LIVE_DIR");
         }
+    }
+
+    #[test]
+    fn headless_mode_does_not_auto_launch_or_inject_live_view() {
+        let _guard = ENV_LOCK.lock().unwrap();
+        let mut cfg = crate::suite_prefs::SuiteLiveConfig::default();
+        cfg.set_for("inertia", crate::suite_prefs::SuiteAppLivePrefs {
+            show_live_window: false,
+            ..Default::default()
+        });
+        let _ = crate::suite_prefs::save_suite_live_config(&cfg);
+        let input = json!({"app": "inertia", "op": "dsl", "args": {"script": "scene \"T\" {}"}});
+        let prepared = super::super::suite_launcher::prepare_live_args(&input);
+        assert_eq!(prepared, input);
+        assert!(prepared["args"].get("_live_view").is_none());
     }
 }

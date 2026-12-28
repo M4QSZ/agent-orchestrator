@@ -22,6 +22,7 @@ pub mod pc_overlay;
 pub mod proton_vpn;
 pub mod router;
 pub mod skills;
+pub mod suite_prefs;
 pub mod system_audio;
 pub mod ui_sounds;
 pub mod voice;

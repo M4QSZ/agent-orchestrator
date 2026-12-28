@@ -146,6 +146,16 @@ pub(in crate::app) const SETTINGS_SEARCH_ITEMS: &[SettingsSearchItem] = &[
         keywords: "control pc computer pantalla screen mouse raton cursor teclado keyboard navegador browser dom chrome webview permisos permissions kill switch",
     },
     SettingsSearchItem {
+        id: "opt-cockpit-suite",
+        modal: Some(ActiveModal::CockpitSuite),
+        icon: LucideIconName::Zap,
+        title_en: "Cockpit Suite",
+        title_es: "Cockpit Suite",
+        group_en: "AI & tools",
+        group_es: "IA y herramientas",
+        keywords: "cockpit suite inertia orbit tess kepler live window ventana en vivo efecto wow animacion paso a paso gpu reposo ipc 3d",
+    },
+    SettingsSearchItem {
         id: "opt-spaces-modes",
         modal: Some(ActiveModal::Spaces),
         icon: LucideIconName::Folder,
@@ -447,6 +457,7 @@ impl AgentCockpitApp {
             }
             "opt-live-voice" => self.open_live_voice_modal(cx),
             "opt-computer-control" => self.open_computer_control_modal(window, cx),
+            "opt-cockpit-suite" => self.open_cockpit_suite_modal(cx),
             "opt-spaces-modes" => self.open_spaces_modal(window, cx),
             "opt-projects" => self.open_projects_modal(None, window, cx),
             "opt-triage" => self.active_modal = Some(ActiveModal::TriageInbox),
@@ -492,5 +503,9 @@ mod tests {
         assert_eq!(top("api key"), Some("opt-ai-accounts"));
         assert_eq!(top("estadísticas"), Some("opt-usage"));
         assert_eq!(top("reglas carpeta"), Some("opt-projects"));
+        let suite = search_settings_items("Cockpit Suite");
+        assert_eq!(suite.first().map(|i| i.id), Some("opt-cockpit-suite"));
+        assert_eq!(suite.first().map(|i| i.group_es), Some("IA y herramientas"));
+        assert_eq!(suite.first().map(|i| i.group_en), Some("AI & tools"));
     }
 }

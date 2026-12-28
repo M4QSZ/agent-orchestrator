@@ -81,6 +81,15 @@ impl AgentCockpitApp {
                 )
                 .into(),
             ),
+            ActiveModal::CockpitSuite => (
+                LucideIconName::Zap,
+                crate::i18n::tr(
+                    lang,
+                    "Cockpit Suite · Live View",
+                    "Cockpit Suite · Vista en Vivo",
+                )
+                .into(),
+            ),
             ActiveModal::Vpn => (
                 if self.vpn_info.state.is_protected() {
                     LucideIconName::ShieldCheck

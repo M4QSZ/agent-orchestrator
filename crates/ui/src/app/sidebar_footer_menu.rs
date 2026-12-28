@@ -437,6 +437,9 @@ impl AgentCockpitApp {
         let v_bench = view.clone();
         let v_live_voice = view.clone();
         let v_computer_ctrl = view.clone();
+        let v_cockpit_suite = view.clone();
+        let suite_live_count =
+            orchestrator_runtime::mcp_server::suite_live::discover_live_app_names_fast().len();
         let v_bot = view.clone();
         let v_presets = view.clone();
         let v_imp = view.clone();
@@ -774,6 +777,19 @@ impl AgentCockpitApp {
                                                 v_computer_ctrl.update(cx, |this, cx| {
                                                     this.modal_standalone = false;
                                                     this.open_computer_control_modal(window, cx);
+                                                });
+                                            }),
+                                        ))
+                                        .child(menu_item(
+                                            "opt-cockpit-suite",
+                                            Some(ActiveModal::CockpitSuite),
+                                            LucideIconName::Zap,
+                                            "Cockpit Suite".into(),
+                                            format!("{suite_live_count} LIVE"),
+                                            suite_live_count > 0,
+                                            std::rc::Rc::new(move |_, cx| {
+                                                v_cockpit_suite.update(cx, |this, cx| {
+                                                    this.open_cockpit_suite_modal(cx);
                                                 });
                                             }),
                                         ))

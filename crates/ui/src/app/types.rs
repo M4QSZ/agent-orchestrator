@@ -40,6 +40,7 @@ pub(in crate::app) enum ActiveModal {
     Trash,
     Accessibility,
     ComputerControl,
+    CockpitSuite,
     Vpn,
     GameMode,
     HelpShortcuts,
