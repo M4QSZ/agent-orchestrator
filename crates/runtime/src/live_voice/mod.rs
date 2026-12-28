@@ -123,7 +123,7 @@ fn default_openai_model() -> String {
 }
 
 fn default_ollama_url() -> String {
-    local_offline::DEFAULT_OLLAMA_URL.to_string()
+    local_offline::default_ollama_url()
 }
 
 fn default_ollama_model() -> String {

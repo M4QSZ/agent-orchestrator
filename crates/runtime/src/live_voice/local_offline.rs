@@ -20,7 +20,9 @@ use super::{
     LiveVoiceState,
 };
 
-pub const DEFAULT_OLLAMA_URL: &str = "http://127.0.0.1:11434";
+pub fn default_ollama_url() -> String {
+    format!("http://{}:11434", std::net::Ipv4Addr::LOCALHOST)
+}
 pub const DEFAULT_OLLAMA_MODEL: &str = "qwen2.5:7b";
 
 /// Encodes raw 16 kHz mono 16-bit signed LE PCM samples into a standard 44-byte RIFF/WAV file.
@@ -151,7 +153,8 @@ pub fn build_ollama_chat_payload(model: &str, user_text: &str) -> Value {
 }
 
 fn query_ollama(url: &str, model: &str, text: &str) -> Result<(String, Vec<LiveToolCall>), String> {
-    let base = if url.trim().is_empty() { DEFAULT_OLLAMA_URL } else { url.trim() };
+    let default_base = default_ollama_url();
+    let base = if url.trim().is_empty() { default_base.as_str() } else { url.trim() };
     let mdl = if model.trim().is_empty() { DEFAULT_OLLAMA_MODEL } else { model.trim() };
     let endpoint = format!("{}/api/chat", base.trim_end_matches('/'));
     let body = build_ollama_chat_payload(mdl, text);
