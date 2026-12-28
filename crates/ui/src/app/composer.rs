@@ -584,8 +584,7 @@ impl AgentCockpitApp {
                 },
             )
             .when(
-                self.autocomplete.is_none()
-                    && (self.last_autocorrect.is_some() || !self.gboard_chips.is_empty()),
+                self.autocomplete.is_none() && self.last_autocorrect.is_some(),
                 |col| col.child(self.render_gboard_strip(is_dark, hairline, muted, cx)),
             )
             .child(

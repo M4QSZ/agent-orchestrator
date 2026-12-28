@@ -1034,7 +1034,6 @@ impl AgentCockpitApp {
         // matches the start of the active ghost suggestion, immediately advance/trim the ghost
         // suffix instead of clearing to None before recomputing — EXCEPT when the active ghost came
         // from Stage (f) 2-char curated fallback and the user crossed >=3 chars (unlocking higher tiers).
-        let prev_chips = self.gboard_chips.clone();
         let prev_autocorrect = self.last_autocorrect.clone();
         if !is_empty && !may_trigger_ac {
             if let Some(window) = window {
@@ -1127,9 +1126,8 @@ impl AgentCockpitApp {
         if ghost_changed {
             self.inline_ghost_suggestion = next_ghost;
         }
-        self.refresh_gboard_chips(&text_snap, cursor_snap);
-        let gboard_changed = self.gboard_chips != prev_chips || self.last_autocorrect != prev_autocorrect;
-        if !ac_notified && (ghost_changed || gboard_changed || was_empty != is_empty) {
+        let autocorrect_changed = self.last_autocorrect != prev_autocorrect;
+        if !ac_notified && (ghost_changed || autocorrect_changed || was_empty != is_empty) {
             // Always notify when empty <-> non-empty changes so the unified Voice/Send
             // action button and the prompt structurer button update in every chat.
             cx.notify();

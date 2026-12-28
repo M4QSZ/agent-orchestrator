@@ -1304,7 +1304,6 @@ impl AgentCockpitApp {
             dismissed_ghost_prefix: None,
             last_autocorrect: None,
             ignored_autocorrects: HashSet::new(),
-            gboard_chips: Vec::new(),
             last_ghost_text: String::new(),
             prediction_index_cache: std::sync::Mutex::new(None),
             prompt_input,

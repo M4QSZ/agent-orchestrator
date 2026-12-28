@@ -381,7 +381,6 @@ pub struct AgentCockpitApp {
     pub(in crate::app) dismissed_ghost_prefix: Option<String>,
     pub(in crate::app) last_autocorrect: Option<crate::app::thread_manage::LastAutocorrect>,
     pub(in crate::app) ignored_autocorrects: HashSet<String>,
-    pub(in crate::app) gboard_chips: Vec<orchestrator_runtime::predictive::SuggestionChip>,
     pub(in crate::app) prediction_index_cache: std::sync::Mutex<
         Option<(
             PredictionIndexKey,
