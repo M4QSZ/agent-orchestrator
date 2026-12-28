@@ -1,12 +1,21 @@
 //! N-gramas base embebidos ES/EN (`$0`, 0 disco, 0 red, `<0.05 ms`).
 //!
+//! cockpit-size: Embedded static ES/EN cold-start ngram tables and unit tests kept together for cohesive lookup maintenance.
+//!
 //! Permiten predicciones naturales desde el día 1 (*cold start*) sin depender de que el
 //! usuario haya repetido la frase `count >= 2` veces. Se rankean estrictamente por debajo
 //! del Markov personal (`310`), inflexión verbal (`295`), `mid_clause` (`280`), dominio (`265`)
 //! y vocabulario contextual (`255`), pero por encima del curado genérico (`150`).
 
 use crate::autocomplete_usage::fold_spanish;
-use crate::predictive::spanish_grammar::bilingual_grammar_score;
+use crate::predictive::en_lexicon::{
+    lookup_extended_bigram as lookup_en_extended_bigram,
+    lookup_extended_trigram as lookup_en_extended_trigram,
+};
+use crate::predictive::es_lexicon::{lookup_extended_bigram, lookup_extended_trigram};
+use crate::predictive::spanish_grammar::{
+    bilingual_grammar_score, english_sentence_tense_coherence, sentence_tense_coherence,
+};
 
 /// Trigramas base `(prev2, prev1, continuation)` en español (dev + conversación).
 const BASE_TRIGRAMS_ES: &[(&str, &str, &str)] = &[
@@ -407,16 +416,37 @@ pub fn predict_base_ngram(draft: &str, prefer_spanish: bool) -> Option<String> {
                 (&[BASE_TRIGRAMS_EN], &[BASE_BIGRAMS_EN])
             };
 
+        let use_es = std::ptr::eq(tri_banks[0], BASE_TRIGRAMS_ES);
+        let passes_tense = |cont: &str| -> bool {
+            let first = cont.split_whitespace().next().unwrap_or("");
+            if use_es {
+                sentence_tense_coherence(&tokens, first) > -80
+            } else {
+                english_sentence_tense_coherence(&tokens, first) > -80
+            }
+        };
         if let Some(ref p2_k) = p2 {
             for bank in tri_banks {
                 for &(t2, t1, cont) in *bank {
                     if eq_folded(t2, p2_k)
                         && eq_folded(t1, &p1)
                         && passes_grammar_guard(prev2_raw, prev1_raw, cont)
+                        && passes_tense(cont)
                     {
                         return Some(cont.to_string());
                     }
                 }
+            }
+            let ext_tri = if use_es {
+                lookup_extended_trigram(p2_k, &p1)
+            } else {
+                lookup_en_extended_trigram(p2_k, &p1)
+            };
+            if let Some(cont) = ext_tri
+                && passes_grammar_guard(prev2_raw, prev1_raw, cont)
+                && passes_tense(cont)
+            {
+                return Some(cont.to_string());
             }
         }
         for bank in bi_banks {
@@ -428,10 +458,24 @@ pub fn predict_base_ngram(draft: &str, prefer_spanish: bool) -> Option<String> {
                 } else {
                     eq_folded(t1, &p1)
                 };
-                if matches_key && passes_grammar_guard(prev2_raw, prev1_raw, cont) {
+                if matches_key
+                    && passes_grammar_guard(prev2_raw, prev1_raw, cont)
+                    && passes_tense(cont)
+                {
                     return Some(cont.to_string());
                 }
             }
+        }
+        let ext_bi = if use_es {
+            lookup_extended_bigram(&p1)
+        } else {
+            lookup_en_extended_bigram(&p1)
+        };
+        if let Some(cont) = ext_bi
+            && passes_grammar_guard(prev2_raw, prev1_raw, cont)
+            && passes_tense(cont)
+        {
+            return Some(cont.to_string());
         }
         return None;
     }
@@ -473,6 +517,16 @@ pub fn predict_base_ngram(draft: &str, prefer_spanish: bool) -> Option<String> {
             (&[BASE_TRIGRAMS_EN], &[BASE_BIGRAMS_EN])
         };
 
+    let use_es = std::ptr::eq(tri_banks[0], BASE_TRIGRAMS_ES);
+    let prior_tokens = &tokens[..tokens.len().saturating_sub(1)];
+    let passes_tense = |cont: &str| -> bool {
+        let first = cont.split_whitespace().next().unwrap_or("");
+        if use_es {
+            sentence_tense_coherence(prior_tokens, first) > -80
+        } else {
+            english_sentence_tense_coherence(prior_tokens, first) > -80
+        }
+    };
     if let Some(ref p2_k) = p2 {
         for bank in tri_banks {
             for &(t2, t1, cont) in *bank {
@@ -481,12 +535,31 @@ pub fn predict_base_ngram(draft: &str, prefer_spanish: bool) -> Option<String> {
                     if cont_fold.starts_with(&partial_fold)
                         && cont.chars().count() > partial_chars
                         && passes_grammar_guard(prev2_raw, prev1_raw, cont)
+                        && passes_tense(cont)
                     {
                         let sfx: String = cont.chars().skip(partial_chars).collect();
                         if !sfx.is_empty() {
                             return Some(sfx);
                         }
                     }
+                }
+            }
+        }
+        let ext_tri = if use_es {
+            lookup_extended_trigram(p2_k, &p1)
+        } else {
+            lookup_en_extended_trigram(p2_k, &p1)
+        };
+        if let Some(cont) = ext_tri {
+            let cont_fold = fold_spanish(&cont.to_lowercase());
+            if cont_fold.starts_with(&partial_fold)
+                && cont.chars().count() > partial_chars
+                && passes_grammar_guard(prev2_raw, prev1_raw, cont)
+                && passes_tense(cont)
+            {
+                let sfx: String = cont.chars().skip(partial_chars).collect();
+                if !sfx.is_empty() {
+                    return Some(sfx);
                 }
             }
         }
@@ -505,12 +578,31 @@ pub fn predict_base_ngram(draft: &str, prefer_spanish: bool) -> Option<String> {
                 if cont_fold.starts_with(&partial_fold)
                     && cont.chars().count() > partial_chars
                     && passes_grammar_guard(prev2_raw, prev1_raw, cont)
+                    && passes_tense(cont)
                 {
                     let sfx: String = cont.chars().skip(partial_chars).collect();
                     if !sfx.is_empty() {
                         return Some(sfx);
                     }
                 }
+            }
+        }
+    }
+    let ext_bi = if use_es {
+        lookup_extended_bigram(&p1)
+    } else {
+        lookup_en_extended_bigram(&p1)
+    };
+    if let Some(cont) = ext_bi {
+        let cont_fold = fold_spanish(&cont.to_lowercase());
+        if cont_fold.starts_with(&partial_fold)
+            && cont.chars().count() > partial_chars
+            && passes_grammar_guard(prev2_raw, prev1_raw, cont)
+            && passes_tense(cont)
+        {
+            let sfx: String = cont.chars().skip(partial_chars).collect();
+            if !sfx.is_empty() {
+                return Some(sfx);
             }
         }
     }

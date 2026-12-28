@@ -168,3 +168,42 @@ fn enforces_spanish_and_english_verb_conjugation_rules() {
     assert!(spanish_grammar_score(None, "ha", "dado") > 0);
     assert!(english_grammar_score(None, "this", "file") > 0);
 }
+
+#[test]
+fn enforces_spanish_tense_mood_person_and_passive_coherence() {
+    // Cláusula condicional `si` rechaza condicional y futuro, pero `no sé si` (interrogativa indirecta) lo permite.
+    assert!(spanish_grammar_score(None, "si", "funcionaría") <= -100);
+    assert!(spanish_grammar_score(None, "si", "funcionará") <= -100);
+    assert!(spanish_grammar_score(None, "si", "funcionara") > 0);
+    assert!(spanish_grammar_score(None, "si", "hubiera") > 0);
+    assert!(spanish_grammar_score(Some("sé"), "si", "funcionará") >= 0);
+    assert!(spanish_grammar_score(Some("ver"), "si", "mejorará") >= 0);
+
+    // Subjuntivo imperfecto obligado tras `como si` / `gustaría que` / `quería que`.
+    assert!(spanish_grammar_score(Some("como"), "si", "fuera") > 0);
+    assert!(spanish_grammar_score(Some("gustaría"), "que", "funcionara") > 0);
+    assert!(spanish_grammar_score(Some("gustaría"), "que", "funcionar") <= -100);
+    assert!(spanish_grammar_score(Some("quería"), "que", "funcionará") <= -100);
+
+    // Coherencia temporal con adverbios (`ayer` vs `mañana`).
+    assert!(spanish_grammar_score(None, "ayer", "funcionó") > 0);
+    assert!(spanish_grammar_score(None, "ayer", "funcionará") <= -100);
+    assert!(spanish_grammar_score(None, "mañana", "funcionará") > 0);
+    assert!(spanish_grammar_score(None, "mañana", "funcionó") <= -100);
+
+    // Concordancia estricta de persona sujeto-verbo.
+    assert!(spanish_grammar_score(None, "yo", "tengo") > 0);
+    assert!(spanish_grammar_score(None, "yo", "tienen") <= -100);
+    assert!(spanish_grammar_score(None, "nosotros", "tenemos") > 0);
+    assert!(spanish_grammar_score(None, "nosotros", "tengo") <= -100);
+    assert!(spanish_grammar_score(None, "ellos", "funcionan") > 0);
+    assert!(spanish_grammar_score(None, "ellos", "estoy") <= -100);
+
+    // Perífrasis y tiempos compuestos ampliados + voz pasiva.
+    assert!(spanish_grammar_score(None, "hubiera", "resuelto") > 0);
+    assert!(spanish_grammar_score(None, "habría", "hecho") > 0);
+    assert!(spanish_grammar_score(None, "podría", "mejorar") > 0);
+    assert!(spanish_grammar_score(Some("acabo"), "de", "probar") > 0);
+    assert!(spanish_grammar_score(None, "fue", "corregido") > 0);
+    assert!(spanish_grammar_score(None, "fue", "corregir") <= -100);
+}

@@ -8,13 +8,18 @@ use crate::autocomplete_usage::fold_spanish;
 mod clauses;
 mod english;
 mod english_lexicon;
+mod english_tense;
 mod morphology;
+mod tense;
+mod tense_verbs;
 #[cfg(test)]
 mod tests;
 mod typos;
 
 pub use clauses::{extract_reusable_clauses, truncate_ghost_to_clause};
 pub use english::english_grammar_score;
+pub use english_tense::english_sentence_tense_coherence;
+pub use tense::sentence_tense_coherence;
 use english_lexicon::{
     is_english_base_verb,
     is_english_clear_plural,
@@ -139,7 +144,11 @@ pub fn spanish_grammar_score(prev2: Option<&str>, prev1: &str, candidate: &str) 
         let p2_fold = fold_spanish(&p2.to_lowercase());
         if matches!(
             p2_fold.as_str(),
-            "para" | "quiero" | "necesito" | "espero" | "sin" | "dudo" | "ojala" | "evitar"
+            "para" | "quiero" | "quieres" | "quiere" | "queremos" | "necesito" | "necesitas"
+                | "necesita" | "espero" | "esperas" | "espera" | "sin" | "dudo" | "ojala"
+                | "evitar" | "conviene" | "importa" | "basta" | "falta" | "pena" | "puede"
+                | "mejor" | "posible" | "probable" | "necesario" | "importante" | "antes"
+                | "despues" | "menos" | "hasta"
         ) {
             return match morph.pos {
                 WordPos::VerbSubj => 50,
@@ -199,46 +208,40 @@ pub fn spanish_grammar_score(prev2: Option<&str>, prev1: &str, candidate: &str) 
         return 0;
     }
 
-    // 5. Triggers de infinitivo (`para`, `sin`, `al`, `puedes`, `quiero`, `necesito`, `hay que`, `voy a`).
+    // 5. Triggers de infinitivo (`para`, `sin`, `al`, `puedes`, `podría`, `debería`, `hay que`, `voy a`, `acabo de`).
     let expects_infinitive = matches!(
         p1_fold.as_str(),
-        "para"
-            | "sin"
-            | "al"
-            | "puedes"
-            | "puede"
-            | "puedo"
-            | "podemos"
-            | "quiero"
-            | "quiere"
-            | "necesito"
-            | "necesita"
-            | "debe"
-            | "debes"
-            | "debo"
-            | "intenta"
-            | "intentar"
-            | "evitar"
-            | "lograr"
+        "para" | "sin" | "al" | "puedes" | "puede" | "puedo" | "podemos" | "podria" | "podrias"
+            | "podriamos" | "podrian" | "podre" | "podra" | "quiero" | "quieres" | "quiere"
+            | "queremos" | "queria" | "quisiera" | "necesito" | "necesitas" | "necesita"
+            | "necesitamos" | "necesitaba" | "debe" | "debes" | "debo" | "debemos" | "deberia"
+            | "deberias" | "deberiamos" | "deberian" | "suele" | "suelo" | "suelen" | "solia"
+            | "preferiria" | "intenta" | "intento" | "intentar" | "evitar" | "lograr" | "logra"
+            | "permite" | "conviene"
     ) || (p1_fold == "a"
         && prev2.is_some_and(|p2| {
             matches!(
                 fold_spanish(p2).as_str(),
-                "voy" | "vas" | "va" | "vamos" | "vuelve" | "volver" | "empieza" | "ayuda"
+                "voy" | "vas" | "va" | "vamos" | "van" | "iba" | "ibamos" | "iban" | "vuelve"
+                    | "vuelvo" | "volvio" | "volver" | "empieza" | "empiezo" | "empezo" | "empezar"
+                    | "comienza" | "comenzar" | "ayuda" | "ayudar" | "aprender" | "llegar" | "pasar"
             )
         }))
         || (p1_fold == "que"
             && prev2.is_some_and(|p2| {
                 matches!(
                     fold_spanish(p2).as_str(),
-                    "hay" | "tengo" | "tienes" | "tiene" | "tenemos"
+                    "hay" | "habia" | "habra" | "habria" | "tengo" | "tienes" | "tiene"
+                        | "tenemos" | "tienen" | "tenia" | "tendre" | "tendra" | "tendria"
                 )
             }))
         || (p1_fold == "de"
             && prev2.is_some_and(|p2| {
                 matches!(
                     fold_spanish(p2).as_str(),
-                    "antes" | "despues" | "trata" | "deja" | "acaba" | "termina"
+                    "antes" | "despues" | "trata" | "trato" | "tratar" | "deja" | "dejo" | "dejar"
+                        | "acaba" | "acabo" | "acabamos" | "acaban" | "termina" | "termino"
+                        | "terminar" | "capaz" | "forma" | "manera" | "hora" | "ganas"
                 )
             }));
 
@@ -250,17 +253,20 @@ pub fn spanish_grammar_score(prev2: Option<&str>, prev1: &str, candidate: &str) 
         };
     }
 
-    // 5b. Perífrasis progresivas ES (`está`, `están`, `estoy`, `estaba`, `sigue`, `anda`, `lleva`, `viene`).
+    // 5b. Perífrasis progresivas ES (`está`, `están`, `estoy`, `estaba`, `estará`, `sigue`, `anda`, `lleva`, `viene`).
     // Nota: `esta` (sin tilde) es demostrativo femenino y se maneja arriba en determinantes.
     let is_es_estar_prog = matches!(
         p1_low.as_str(),
         "está" | "están" | "estás" | "esté" | "estén" | "estés" | "estoy" | "estamos"
-            | "estaba" | "estaban" | "estabas" | "estuve" | "estuvo"
+            | "estaba" | "estaban" | "estabas" | "estábamos" | "estuve" | "estuvo"
+            | "estuvimos" | "estuvieron" | "estaré" | "estará" | "estarán" | "estaría"
+            | "estarían"
     );
     let is_es_other_prog = matches!(
         p1_low.as_str(),
-        "sigue" | "siguen" | "sigues" | "seguía" | "seguia" | "anda" | "andan" | "lleva"
-            | "llevan" | "viene" | "vienen"
+        "sigo" | "sigue" | "siguen" | "sigues" | "seguimos" | "seguía" | "seguia"
+            | "anda" | "andan" | "llevo" | "lleva" | "llevamos" | "llevan"
+            | "viene" | "vienen" | "continúa" | "continúan"
     );
     if is_es_estar_prog || is_es_other_prog {
         if cand_fold == "a" || morph.pos == WordPos::CliticOrAdv {
@@ -324,8 +330,11 @@ pub fn spanish_grammar_score(prev2: Option<&str>, prev1: &str, candidate: &str) 
     }
     let is_es_haber_strict = matches!(
         p1_low.as_str(),
-        "ha" | "han" | "hemos" | "había" | "habia" | "habían" | "habian"
-            | "habrá" | "habra" | "habrían" | "habrian" | "haya" | "hayan"
+        "ha" | "han" | "hemos" | "había" | "habia" | "habías" | "habíamos" | "habían" | "habian"
+            | "habré" | "habrás" | "habrá" | "habra" | "habremos" | "habrán" | "habran"
+            | "habría" | "habria" | "habrías" | "habríamos" | "habrían" | "habrian"
+            | "haya" | "hayas" | "hayamos" | "hayan"
+            | "hubiera" | "hubieras" | "hubiéramos" | "hubieran" | "hubiese" | "hubiesen"
     );
     let is_es_has_ctx = p1_low == "has"
         && !prev2_is_en_has_cue
@@ -364,6 +373,19 @@ pub fn spanish_grammar_score(prev2: Option<&str>, prev1: &str, candidate: &str) 
             }
             return 0;
         }
+    }
+
+    // 5d. Coherencia de tiempo verbal, modo (condicional/subjuntivo imperfecto), persona sujeto-verbo y voz pasiva ES.
+    let tense_sc = tense::spanish_tense_score(
+        prev2,
+        &p1_low,
+        &p1_fold,
+        candidate,
+        &cand_low,
+        &cand_fold,
+    );
+    if tense_sc != 0 {
+        return tense_sc;
     }
 
     // 6. Reglas gramaticales en inglés (no colisionan con español; manejan `a`/`an` fonético,

@@ -261,5 +261,6 @@ pub fn english_grammar_score(prev2: Option<&str>, prev1: &str, candidate: &str) 
         return -120;
     }
 
-    0
+    // 7. Coherencia temporal local EN (`yesterday`/`tomorrow`, `have already <participle>`).
+    super::english_tense::english_tense_local_score(prev2, &p1, &cand)
 }

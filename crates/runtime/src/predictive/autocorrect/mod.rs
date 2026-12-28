@@ -167,7 +167,10 @@ fn preserve_case(original: &str, replacement: &str) -> String {
 }
 
 fn is_valid_known_word(folded: &str, extra_vocab: &[&str]) -> bool {
-    if lexicon::folded_known_set().contains(folded) {
+    if lexicon::folded_known_set().contains(folded)
+        || crate::predictive::es_lexicon::is_known_spanish_word(folded)
+        || crate::predictive::en_lexicon::is_known_english_word(folded)
+    {
         return true;
     }
     if extra_vocab.iter().any(|w| fold_spanish(w) == folded) {
@@ -222,11 +225,15 @@ fn rank_corrections(
     ignored: &HashSet<String>,
 ) -> Vec<(String, f32)> {
     let folded = fold_spanish(token);
-    if ignored.contains(&folded) || is_valid_known_word(&folded, extra_vocab) {
+    if ignored.contains(&folded) {
+        return Vec::new();
+    }
+    let exact_override = exact_typo_lookup(&folded, prefer_spanish);
+    if exact_override.is_none() && is_valid_known_word(&folded, extra_vocab) {
         return Vec::new();
     }
     let mut ranked: Vec<(String, f32)> = Vec::new();
-    if let Some(exact) = exact_typo_lookup(&folded, prefer_spanish) {
+    if let Some(exact) = exact_override {
         ranked.push((exact.to_string(), 0.25));
     }
     let char_len = folded.chars().count();
@@ -236,7 +243,7 @@ fn rank_corrections(
     } else {
         (lexicon::COMMON_EN, lexicon::COMMON_ES)
     };
-    let mut consider = |cand: &str, lang_bias: f32| {
+    let consider = |ranked: &mut Vec<(String, f32)>, cand: &str, lang_bias: f32| {
         let cf = fold_spanish(cand);
         if cf == folded || is_inflection_pair(&folded, &cf) {
             return;
@@ -259,14 +266,34 @@ fn rank_corrections(
         }
     };
     for &w in primary {
-        consider(w, 0.0);
+        consider(&mut ranked, w, 0.0);
+    }
+    // Si el diccionario compacto no produjo un acierto claro, consultar el top-12k comprimido (ES o EN).
+    let best_so_far = ranked
+        .iter()
+        .map(|(_, c)| *c)
+        .fold(f32::INFINITY, f32::min);
+    if char_len >= 4 && best_so_far > 0.70 {
+        let top_words = if prefer_spanish {
+            crate::predictive::es_lexicon::top_words_for_autocorrect()
+        } else {
+            crate::predictive::en_lexicon::top_words_for_autocorrect()
+        };
+        for (idx, w) in top_words.iter().enumerate() {
+            if w.len().abs_diff(folded.len()) > 3 {
+                continue;
+            }
+            // Ligero sesgo por frecuencia para preferir palabras cotidianas frente a términos raros.
+            let freq_bias = 0.03 + (idx as f32 / 120_000.0);
+            consider(&mut ranked, w.as_str(), freq_bias);
+        }
     }
     for &w in secondary {
-        consider(w, 0.12);
+        consider(&mut ranked, w, 0.12);
     }
     for &w in extra_vocab {
         if w.chars().count() >= 4 && w.chars().all(char::is_alphabetic) && !is_likely_typo(w, 1) {
-            consider(w, 0.05);
+            consider(&mut ranked, w, 0.05);
         }
     }
     ranked.sort_by(|a, b| a.1.total_cmp(&b.1).then_with(|| a.0.len().cmp(&b.0.len())));

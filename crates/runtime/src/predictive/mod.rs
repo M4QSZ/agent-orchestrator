@@ -11,7 +11,9 @@
 pub mod autocorrect;
 pub mod base_ngrams;
 pub mod calibration;
+pub mod en_lexicon;
 pub mod entities;
+pub mod es_lexicon;
 pub mod index;
 pub mod lm;
 pub mod morphology;
@@ -34,8 +36,8 @@ pub use lm::{BilingualLm, Lang, LmPrediction, SessionCache};
 pub use morphology::{inflect_partial_verb, lemmatize_verb, verb_forms_for_lemma};
 pub use spanish_grammar::{
     MAX_GHOST_CLAUSE_CHARS, analyze_word_morph, bilingual_grammar_score, english_grammar_score,
-    extract_reusable_clauses, is_likely_typo, ngram_key_spanish, spanish_grammar_score,
-    truncate_ghost_to_clause,
+    english_sentence_tense_coherence, extract_reusable_clauses, is_likely_typo, ngram_key_spanish,
+    sentence_tense_coherence, spanish_grammar_score, truncate_ghost_to_clause,
 };
 pub use templates::{
     MAX_TEMPLATE_ENTRIES, extract_template_pattern, extract_template_pattern_with_known,

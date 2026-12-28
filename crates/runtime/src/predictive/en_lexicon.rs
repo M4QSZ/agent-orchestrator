@@ -1,0 +1,203 @@
+//! Diccionario inglés comprimido embebido (`flate2` gzip, 0 dependencias extra, `$0`).
+//!
+//! Paridad directa con `es_lexicon.rs`:
+//! - `data/en_vocab.txt.gz`: ~38,000 palabras inglesas ordenadas por frecuencia decreciente (~146 KB).
+//! - `data/en_ngrams.txt.gz`: ~1,300 trigramas y bigramas ingleses naturales (~12 KB).
+//! - Descompresión perezosa única (`OnceLock`), búsqueda por prefijo `O(log N)` (`<0.02 ms`).
+
+use std::collections::{HashMap, HashSet};
+use std::io::Read;
+use std::sync::OnceLock;
+
+use flate2::read::GzDecoder;
+
+const EN_VOCAB_GZ: &[u8] = include_bytes!("data/en_vocab.txt.gz");
+const EN_NGRAMS_GZ: &[u8] = include_bytes!("data/en_ngrams.txt.gz");
+
+/// Máximo de palabras frecuentes consideradas como candidatas de autocorrección por distancia 1.
+const AUTOCORRECT_TOP_LIMIT: usize = 12_000;
+
+pub struct EnVocabIndex {
+    /// Palabras en orden de frecuencia decreciente (`rank = índice`).
+    words: Vec<String>,
+    /// `(lower_word, rank, char_len)` ordenado lexicográficamente por `(lower_word, rank)`.
+    by_lower: Vec<(String, u32, u8)>,
+    /// Conjunto `O(1)` de palabras inglesas válidas para evitar falsos positivos en autocorrector.
+    known_lower: HashSet<String>,
+}
+
+pub struct EnNgramBank {
+    trigrams: HashMap<(String, String), String>,
+    bigrams: HashMap<String, String>,
+}
+
+fn gunzip_to_string(bytes: &[u8]) -> String {
+    let mut decoder = GzDecoder::new(bytes);
+    let mut out = String::new();
+    let _ = decoder.read_to_string(&mut out);
+    out
+}
+
+pub fn en_vocab() -> &'static EnVocabIndex {
+    static VOCAB: OnceLock<EnVocabIndex> = OnceLock::new();
+    VOCAB.get_or_init(|| {
+        let text = gunzip_to_string(EN_VOCAB_GZ);
+        let mut words = Vec::with_capacity(40_000);
+        let mut by_lower = Vec::with_capacity(40_000);
+        let mut known_lower = HashSet::with_capacity(40_000);
+        for line in text.lines() {
+            let w = line.trim();
+            if w.is_empty() {
+                continue;
+            }
+            let rank = words.len() as u32;
+            let low = w.to_ascii_lowercase();
+            let chars = w.chars().count().min(u8::MAX as usize) as u8;
+            known_lower.insert(low.clone());
+            by_lower.push((low, rank, chars));
+            words.push(w.to_string());
+        }
+        by_lower.sort_unstable_by(|a, b| a.0.cmp(&b.0).then_with(|| a.1.cmp(&b.1)));
+        EnVocabIndex {
+            words,
+            by_lower,
+            known_lower,
+        }
+    })
+}
+
+pub fn en_ngrams() -> &'static EnNgramBank {
+    static NGRAMS: OnceLock<EnNgramBank> = OnceLock::new();
+    NGRAMS.get_or_init(|| {
+        let text = gunzip_to_string(EN_NGRAMS_GZ);
+        let mut trigrams = HashMap::with_capacity(1_024);
+        let mut bigrams = HashMap::with_capacity(768);
+        for line in text.lines() {
+            let mut parts = line.split('\t');
+            match parts.next() {
+                Some("3") => {
+                    if let (Some(p2), Some(p1), Some(cont)) =
+                        (parts.next(), parts.next(), parts.next())
+                    {
+                        trigrams
+                            .entry((p2.to_string(), p1.to_string()))
+                            .or_insert_with(|| cont.to_string());
+                    }
+                }
+                Some("2") => {
+                    if let (Some(p1), Some(cont)) = (parts.next(), parts.next()) {
+                        bigrams
+                            .entry(p1.to_string())
+                            .or_insert_with(|| cont.to_string());
+                    }
+                }
+                _ => {}
+            }
+        }
+        EnNgramBank { trigrams, bigrams }
+    })
+}
+
+/// Comprueba en `O(1)` si `lower` pertenece al diccionario inglés ampliado (~38k palabras).
+#[inline]
+pub fn is_known_english_word(lower: &str) -> bool {
+    en_vocab().known_lower.contains(lower)
+}
+
+/// Devuelve las palabras más frecuentes del diccionario inglés para autocorrección por distancia 1.
+#[inline]
+pub fn top_words_for_autocorrect() -> &'static [String] {
+    let words = &en_vocab().words;
+    &words[..words.len().min(AUTOCORRECT_TOP_LIMIT)]
+}
+
+/// Devuelve `(palabra, rank_frecuencia, char_len)` para todas las palabras cuyo prefijo
+/// coincide con `lower_prefix` (acotado a `max_scan`).
+pub fn prefix_matches(lower_prefix: &str, max_scan: usize) -> Vec<(&'static str, u32, usize)> {
+    let idx = en_vocab();
+    let start = idx
+        .by_lower
+        .partition_point(|(f, _, _)| f.as_str() < lower_prefix);
+    let mut out = Vec::new();
+    for (f, rank, chars) in &idx.by_lower[start..] {
+        if !f.starts_with(lower_prefix) {
+            break;
+        }
+        out.push((idx.words[*rank as usize].as_str(), *rank, *chars as usize));
+        if out.len() >= max_scan {
+            break;
+        }
+    }
+    out
+}
+
+/// Busca continuación inglesa extendida por trigrama `(p2_low, p1_low)` en `O(1)`.
+#[inline]
+pub fn lookup_extended_trigram(p2_low: &str, p1_low: &str) -> Option<&'static str> {
+    let bank = en_ngrams();
+    bank.trigrams
+        .get(&(p2_low.to_string(), p1_low.to_string()))
+        .map(String::as_str)
+}
+
+/// Busca continuación inglesa extendida por bigrama `p1_low` en `O(1)`.
+#[inline]
+pub fn lookup_extended_bigram(p1_low: &str) -> Option<&'static str> {
+    en_ngrams().bigrams.get(p1_low).map(String::as_str)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::autocomplete_usage::complete_word_in_context;
+    use crate::predictive::english_sentence_tense_coherence;
+
+    #[test]
+    fn loads_large_compressed_english_lexicon_and_ngrams() {
+        assert!(en_vocab().words.len() >= 35_000);
+        assert!(is_known_english_word("dictionary"));
+        assert!(is_known_english_word("library"));
+        assert!(is_known_english_word("wonderful"));
+        assert!(is_known_english_word("architecture"));
+        assert!(en_ngrams().trigrams.len() >= 500);
+        assert!(en_ngrams().bigrams.len() >= 400);
+    }
+
+    #[test]
+    fn completes_everyday_english_words_with_tense_coherence() {
+        // Everyday words absent from the old ~500-word curated list
+        assert_eq!(
+            complete_word_in_context("I went to the libr", "", false, false).as_deref(),
+            Some("ary")
+        );
+        // Full-clause English tense coherence
+        assert!(
+            english_sentence_tense_coherence(&["yesterday", "we", "tested", "the", "fix", "and", "it"], "worked")
+                > 0
+        );
+        assert!(
+            english_sentence_tense_coherence(&["yesterday", "we", "tested", "the", "fix", "and", "it"], "will")
+                <= -80
+        );
+        assert!(
+            english_sentence_tense_coherence(&["yesterday", "we", "tested", "the", "fix", "and", "it"], "fails")
+                <= -80
+        );
+        assert!(
+            english_sentence_tense_coherence(&["if", "we", "had", "more", "time", "we"], "would")
+                > 0
+        );
+        assert!(
+            english_sentence_tense_coherence(&["if", "we", "had", "more", "time", "we"], "will")
+                <= -80
+        );
+        assert!(
+            english_sentence_tense_coherence(&["tomorrow", "we", "will", "see", "what"], "happened")
+                <= -80
+        );
+        // Passive future ("tomorrow it will be fixed") must NOT be rejected
+        assert!(
+            english_sentence_tense_coherence(&["tomorrow", "it", "will", "be"], "fixed") >= 0
+        );
+    }
+}

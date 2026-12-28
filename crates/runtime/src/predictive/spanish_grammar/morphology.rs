@@ -290,7 +290,7 @@ pub(super) fn lookup_lexicon_morph(folded: &str, low: &str) -> Option<WordMorph>
         "mano" | "foto" | "moto" | "radio" | "interfaz" | "terminal" | "red" | "web" | "app"
         | "ui" | "api" | "ia" | "pr" | "ram" | "cpu" | "gpu" | "db" | "bd" | "url" | "ruta"
         | "carpeta" | "pantalla" | "ventana" | "tabla" | "lista" | "linea" | "clave" | "base"
-        | "fase" | "clase" | "parte" | "fuente" | "version" | "sesion" | "conexion" | "opcion"
+        | "fase" | "frase" | "clase" | "parte" | "fuente" | "version" | "sesion" | "conexion" | "opcion"
         | "funcion" | "solucion" | "revision" | "extension" | "regresion" | "precision"
         | "velocidad" | "seguridad" | "calidad" | "compatibilidad" | "funcionalidad"
         | "latencia" | "memoria" | "bateria" | "auditoria" | "telemetria" | "busqueda"
@@ -301,7 +301,7 @@ pub(super) fn lookup_lexicon_morph(folded: &str, low: &str) -> Option<WordMorph>
         }
         "manos" | "fotos" | "interfaces" | "terminales" | "redes" | "apps" | "apis" | "ias"
         | "prs" | "urls" | "rutas" | "carpetas" | "pantallas" | "ventanas" | "tablas"
-        | "listas" | "lineas" | "claves" | "bases" | "fases" | "clases" | "partes" | "fuentes"
+        | "listas" | "lineas" | "claves" | "bases" | "fases" | "frases" | "clases" | "partes" | "fuentes"
         | "versiones" | "sesiones" | "conexiones" | "opciones" | "funciones" | "soluciones"
         | "revisiones" | "extensiones" | "regresiones" | "dependencias" | "preferencias"
         | "herramientas" | "plantillas" | "sugerencias" | "respuestas" | "pruebas" | "ramas"

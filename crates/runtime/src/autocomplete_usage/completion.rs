@@ -259,32 +259,63 @@ pub fn complete_word_in_context(
         }
     }
 
-    // 2. Curated bilingual vocabulary (pre-folded once in OnceLock — zero per-keystroke String allocs).
-    static VOCAB_ES_FOLDED: std::sync::OnceLock<Vec<(String, &'static str, usize)>> =
-        std::sync::OnceLock::new();
-    static VOCAB_EN_FOLDED: std::sync::OnceLock<Vec<(String, &'static str, usize)>> =
-        std::sync::OnceLock::new();
-    let es_bank = VOCAB_ES_FOLDED.get_or_init(|| {
-        VOCAB_ES
-            .iter()
-            .map(|&w| (fold_spanish(w), w, w.chars().count()))
-            .collect()
-    });
-    let en_bank = VOCAB_EN_FOLDED.get_or_init(|| {
-        VOCAB_EN
-            .iter()
-            .map(|&w| (fold_spanish(w), w, w.chars().count()))
-            .collect()
-    });
-    // Strict language isolation: never complete a Spanish word using the English dictionary.
-    let bank = if effective_es {
-        es_bank.as_slice()
-    } else {
-        en_bank.as_slice()
-    };
+    // 2. Curated / extended bilingual vocabulary:
+    //    - ES: diccionario comprimido ~38k palabras ordenadas por frecuencia (`O(log N)` prefix lookup)
+    //          + concordancia gramatical y coherencia temporal de frase (`sentence_tense_coherence`).
+    //    - EN: banco curado pre-plegado en `OnceLock`.
+    if effective_es {
+        let mut best: Option<(i32, &str)> = None;
+        for (word, rank, w_chars) in
+            crate::predictive::es_lexicon::prefix_matches(&folded_last, 256)
+        {
+            if w_chars <= last_chars + 1 {
+                continue;
+            }
+            let g = if prev1.is_empty() {
+                0
+            } else {
+                crate::predictive::spanish_grammar_score(prev2, prev1, word)
+            };
+            if g <= -90 {
+                continue;
+            }
+            let t = crate::predictive::sentence_tense_coherence(&prior_words, word);
+            if t <= -80 {
+                continue;
+            }
+            // Bonus por frecuencia real (top-500: +60, top-3k: +45, top-10k: +25, resto: 0..15).
+            let freq_bonus: i32 = if rank < 500 {
+                60
+            } else if rank < 3_000 {
+                45
+            } else if rank < 10_000 {
+                25
+            } else if rank < 20_000 {
+                12
+            } else {
+                0
+            };
+            let score = g * 5 + t * 3 + freq_bonus - (w_chars as i32);
+            if best.is_none_or(|(b_sc, _)| score > b_sc) {
+                best = Some((score, word));
+            }
+        }
+        if let Some((_, word)) = best {
+            let suffix: String = word.chars().skip(last_chars).collect();
+            if suffix.chars().count() >= 2 {
+                return Some(suffix);
+            }
+        }
+        return None;
+    }
+
+    //    - EN: diccionario comprimido ~38k palabras ordenadas por frecuencia (`O(log N)` prefix lookup)
+    //          + concordancia gramatical y coherencia temporal de frase (`english_sentence_tense_coherence`).
     let mut best: Option<(i32, &str)> = None;
-    for (folded, word, w_chars) in bank {
-        if *w_chars <= last_chars + 1 || !folded.starts_with(&folded_last) {
+    for (word, rank, w_chars) in
+        crate::predictive::en_lexicon::prefix_matches(&folded_last, 256)
+    {
+        if w_chars <= last_chars + 1 {
             continue;
         }
         let g = if prev1.is_empty() {
@@ -295,10 +326,25 @@ pub fn complete_word_in_context(
         if g <= -90 {
             continue;
         }
-        // Priorizar concordancia gramatical española y, a igualdad, palabra más concisa.
-        let score = g * 4 - (*w_chars as i32);
+        let t = crate::predictive::english_sentence_tense_coherence(&prior_words, word);
+        if t <= -80 {
+            continue;
+        }
+        let freq_bonus: i32 = if rank < 500 {
+            60
+        } else if rank < 3_000 {
+            45
+        } else if rank < 10_000 {
+            25
+        } else if rank < 20_000 {
+            12
+        } else {
+            0
+        };
+        let dev_bonus: i32 = if VOCAB_EN.contains(&word) { 25 } else { 0 };
+        let score = g * 5 + t * 3 + freq_bonus + dev_bonus - (w_chars as i32);
         if best.is_none_or(|(b_sc, _)| score > b_sc) {
-            best = Some((score, *word));
+            best = Some((score, word));
         }
     }
     if let Some((_, word)) = best {

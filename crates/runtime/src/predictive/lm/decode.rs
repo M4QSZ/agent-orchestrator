@@ -7,7 +7,9 @@ use super::langid::{Lang, detect_sentence_lang, normalize_key, tokenize_sentence
 use super::mixer::mixed_next_candidates;
 use super::store::NgramStore;
 use crate::autocomplete_usage::fold_spanish;
-use crate::predictive::spanish_grammar::bilingual_grammar_score;
+use crate::predictive::spanish_grammar::{
+    bilingual_grammar_score, english_sentence_tense_coherence, sentence_tense_coherence,
+};
 
 const MIN_FIRST_STEP_PROB: f32 = 0.055;
 const MIN_CHAIN_CUM_PROB: f32 = 0.028;
@@ -105,6 +107,7 @@ pub fn decode_draft(
     let prev1_disp = ctx_displays.last().map(String::as_str);
     let prev2_disp = ctx_displays.len().checked_sub(2).map(|i| ctx_displays[i].as_str());
 
+    let ctx_refs: Vec<&str> = ctx_displays.iter().map(String::as_str).collect();
     let best = cands.into_iter().find(|c| {
         if c.prob < MIN_FIRST_STEP_PROB * 0.6 {
             return false;
@@ -112,6 +115,12 @@ pub fn decode_draft(
         if let Some(p1) = prev1_disp
             && bilingual_grammar_score(prev2_disp, p1, &c.display) <= -80
         {
+            return false;
+        }
+        if lang == Lang::Es && sentence_tense_coherence(&ctx_refs, &c.display) <= -80 {
+            return false;
+        }
+        if lang == Lang::En && english_sentence_tense_coherence(&ctx_refs, &c.display) <= -80 {
             return false;
         }
         true
@@ -171,6 +180,7 @@ fn beam_continue(
         let cands = mixed_next_candidates(store, cache, &cur_keys, None, raw_opt, lang, 5);
         let prev1 = cur_disp.last().map(String::as_str);
         let prev2 = cur_disp.len().checked_sub(2).map(|i| cur_disp[i].as_str());
+        let cur_refs: Vec<&str> = cur_disp.iter().map(String::as_str).collect();
         let picked = cands.into_iter().find(|c| {
             let min_p = if step == 0 {
                 MIN_FIRST_STEP_PROB
@@ -183,6 +193,12 @@ fn beam_continue(
             if let Some(p1) = prev1
                 && bilingual_grammar_score(prev2, p1, &c.display) <= -80
             {
+                return false;
+            }
+            if lang == Lang::Es && sentence_tense_coherence(&cur_refs, &c.display) <= -80 {
+                return false;
+            }
+            if lang == Lang::En && english_sentence_tense_coherence(&cur_refs, &c.display) <= -80 {
                 return false;
             }
             true
