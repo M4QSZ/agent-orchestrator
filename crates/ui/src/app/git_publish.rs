@@ -11,6 +11,7 @@ impl AgentCockpitApp {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        self.modal_standalone = true;
         self.active_modal = Some(ActiveModal::GitPublish);
         self.refresh_git_publish_state(true, window, cx);
         cx.notify();

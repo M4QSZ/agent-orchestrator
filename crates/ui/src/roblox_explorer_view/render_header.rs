@@ -102,37 +102,22 @@ impl AgentCockpitApp {
                                     .child(if mode == ExplorerMode::Files {
                                         ws_folder_name
                                     } else {
-                                        "Roblox Explorer".to_string()
+                                        "Roblox".to_string()
                                     }),
-                            )
-                            .when(mode == ExplorerMode::Roblox, |r| {
-                                r.child(
-                                    div()
-                                        .px_1p5()
-                                        .py(ui_px(1.))
-                                        .rounded(crate::theme::radius::compact())
-                                        .bg(badge_bg)
-                                        .text_size(ui_px(9.5))
-                                        .text_color(muted)
-                                        .flex_shrink_0()
-                                        .child("$0"),
-                                )
-                            }),
+                            ),
                     )
                     .child(
                         h_flex()
                             .items_center()
-                            .gap_1()
+                            .gap_0p5()
                             .when(mode == ExplorerMode::Files, |r| {
                                 r.child(
                                     Button::new("fs-exp-hidden")
+                                        .rounded_full()
                                         .xsmall()
                                         .ghost()
-                                        .label(if self.roblox_explorer.fs_show_hidden {
-                                            "Ocultos ✓"
-                                        } else {
-                                            "Ocultos"
-                                        })
+                                        .icon(LucideIconName::Eye)
+                                        .toggled(self.roblox_explorer.fs_show_hidden)
                                         .tooltip(crate::i18n::t("Show hidden files and build folders", "Mostrar archivos ocultos y carpetas compiladas"))
                                         .on_click(cx.listener(|this, _, _, cx| {
                                             this.roblox_explorer.fs_show_hidden =
@@ -142,6 +127,7 @@ impl AgentCockpitApp {
                                 )
                                 .child(
                                     Button::new("fs-exp-collapse")
+                                        .rounded_full()
                                         .xsmall()
                                         .ghost()
                                         .icon(LucideIconName::Minimize)
@@ -153,6 +139,7 @@ impl AgentCockpitApp {
                                 )
                                 .child(
                                     Button::new("fs-exp-open-os")
+                                        .rounded_full()
                                         .xsmall()
                                         .ghost()
                                         .icon(LucideIconName::FolderOpen)
@@ -163,6 +150,7 @@ impl AgentCockpitApp {
                                 )
                                 .child(
                                     Button::new("fs-exp-refresh")
+                                        .rounded_full()
                                         .xsmall()
                                         .ghost()
                                         .icon(LucideIconName::RefreshCw)
@@ -175,28 +163,26 @@ impl AgentCockpitApp {
                             })
                             .when(mode == ExplorerMode::Roblox, |r| {
                                 let wc = self.roblox_explorer.watchlist.len();
-                                let w_lbl = if wc > 0 {
-                                    format!("{wc}")
-                                } else {
-                                    "Watch".to_string()
-                                };
                                 r.child(
                                     Button::new("rbx-exp-ui-audit")
+                                        .rounded_full()
                                         .xsmall()
                                         .ghost()
-                                        .label("UI")
+                                        .icon(LucideIconName::Sparkles)
                                         .loading(self.roblox_explorer.ui_audit_busy)
-                                        .tooltip(crate::i18n::t("UI layout audit ($0) checks overlaps, offscreen items, TextFits and mobile layout without screenshots", "UI Layout / Overlap Audit ($0): solapes, fuera de pantalla, TextFits y móvil sin screenshots"))
+                                        .tooltip(crate::i18n::t("UI layout audit ($0) checks overlaps, offscreen items, TextFits and mobile layout without screenshots", "Auditoría UI ($0): solapes, fuera de pantalla, TextFits y móvil sin screenshots"))
                                         .on_click(cx.listener(|this, _, _, cx| {
                                             this.roblox_explorer_run_ui_audit(None, cx);
                                         })),
                                 )
                                 .child(
                                     Button::new("rbx-exp-watch-toggle")
+                                        .rounded_full()
                                         .xsmall()
                                         .ghost()
                                         .icon(LucideIconName::Pin)
-                                        .label(w_lbl)
+                                        .toggled(self.roblox_explorer.watchlist_open)
+                                        .when(wc > 0, |b| b.label(format!("{wc}")))
                                         .tooltip(crate::i18n::t("Live variable watchlist ($0 · Client/Server/Edit without print())", "Watchlist de variables en vivo ($0 · Client/Server/Edit sin print())"))
                                         .on_click(cx.listener(|this, _, _, cx| {
                                             this.roblox_explorer.watchlist_open =
@@ -212,13 +198,11 @@ impl AgentCockpitApp {
                                 )
                                 .child(
                                     Button::new("rbx-exp-toggle-hidden")
+                                        .rounded_full()
                                         .xsmall()
                                         .ghost()
-                                        .label(if self.roblox_explorer.include_hidden_services {
-                                            "Todos ✓"
-                                        } else {
-                                            "Todos"
-                                        })
+                                        .icon(LucideIconName::Eye)
+                                        .toggled(self.roblox_explorer.include_hidden_services)
                                         .tooltip(crate::i18n::t("Include hidden internal Roblox services", "Mostrar también servicios internos ocultos de Roblox"))
                                         .on_click(cx.listener(|this, _, _, cx| {
                                             this.roblox_explorer.include_hidden_services =
@@ -228,6 +212,7 @@ impl AgentCockpitApp {
                                 )
                                 .child(
                                     Button::new("rbx-exp-refresh")
+                                        .rounded_full()
                                         .xsmall()
                                         .ghost()
                                         .icon(LucideIconName::RefreshCw)

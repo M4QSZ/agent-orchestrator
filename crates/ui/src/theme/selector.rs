@@ -72,9 +72,11 @@ pub(crate) fn picker<V: 'static>(
         let selected = preset == active;
         let line =
             |width: f32, color: u32| div().h(ui_px(4.)).w(ui_px(width)).rounded_full().bg(rgb(color));
+        let inner_r = super::radius::control_inner();
         let preview = h_flex()
             .w_full()
             .h(ui_px(62.))
+            .rounded_t(inner_r)
             .bg(rgb(s.bg))
             .overflow_hidden()
             .child(
@@ -82,6 +84,7 @@ pub(crate) fn picker<V: 'static>(
                     .h_full()
                     .w(ui_px(44.))
                     .flex_shrink_0()
+                    .rounded_tl(inner_r)
                     .bg(rgb(s.sidebar))
                     .border_r_1()
                     .border_color(rgb(s.sidebar_border))

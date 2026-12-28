@@ -131,12 +131,12 @@ impl AgentCockpitApp {
                             .gap_0p5()
                             .child(
                                 Button::new("changes-audit-2nd-btn")
+                                    .rounded_full()
                                     .xsmall()
-                                    .outline()
+                                    .ghost()
                                     .icon(LucideIconName::Sparkles)
                                     .loading(self.diff_review_running)
                                     .disabled(self.diff_review_running)
-                                    .label(crate::i18n::t("Audit", "Auditar"))
                                     .tooltip(crate::i18n::t(
                                         "Audit diff with an independent 2nd agent (Read-Only + RADAR)",
                                         "Auditar el diff con un 2º agente independiente (Read-Only + RADAR)",
@@ -147,12 +147,13 @@ impl AgentCockpitApp {
                             )
                             .child(
                                 Button::new("changes-publish-pr-btn")
+                                    .rounded_full()
                                     .xsmall()
-                                    .outline()
-                                    .label("PR")
+                                    .ghost()
+                                    .icon(LucideIconName::Send)
                                     .tooltip(crate::i18n::t(
-                                        "Open Git Publish: Staged/Unstaged, Commit, Push & Draft PR",
-                                        "Abrir Git Publish: Staged/Unstaged, Commit, Push y Draft PR",
+                                        "Git Publish: Staged/Unstaged, Commit, Push & Draft PR",
+                                        "Publicar en Git: Staged/Unstaged, Commit, Push y Draft PR",
                                     ))
                                     .on_click(cx.listener(|this, _, window, cx| {
                                         this.open_git_publish_modal(window, cx);
@@ -160,23 +161,13 @@ impl AgentCockpitApp {
                             )
                             .child(
                                 Button::new("changes-refresh-panel")
+                                    .rounded_full()
                                     .xsmall()
                                     .ghost()
                                     .icon(LucideIconName::RefreshCw)
                                     .tooltip(crate::i18n::t("Refresh Git changes", "Actualizar cambios Git"))
                                     .on_click(cx.listener(|this, _, _, cx| {
                                         this.refresh_changes_diff(cx);
-                                    })),
-                            )
-                            .child(
-                                Button::new("changes-to-account")
-                                    .xsmall()
-                                    .ghost()
-                                    .label(crate::i18n::t("Account", "Cuenta"))
-                                    .tooltip(crate::i18n::t("Back to Account & Quotas", "Volver a Cuenta y Cuotas"))
-                                    .on_click(cx.listener(|this, _, _, cx| {
-                                        this.right_panel_changes_open = false;
-                                        cx.notify();
                                     })),
                             )
                             .child(panel_close())
@@ -188,14 +179,17 @@ impl AgentCockpitApp {
                     .w_full()
                     .px_2p5()
                     .pb_1p5()
+                    .border_b_1()
+                    .border_color(pal.hairline)
                     .items_center()
                     .gap_1()
                     .child(
                         Button::new("changes-scope-session")
+                            .rounded_full()
                             .xsmall()
                             .when(!show_all, |b| b.secondary())
                             .when(show_all, |b| b.ghost())
-                            .label(format!("{} ({session_count})", crate::i18n::t("This session", "Esta sesión")))
+                            .label(format!("{} ({session_count})", crate::i18n::t("Session", "Sesión")))
                             .tooltip(crate::i18n::t(
                                 "Show only files modified in this chat",
                                 "Mostrar solo archivos modificados en este chat",
@@ -207,10 +201,11 @@ impl AgentCockpitApp {
                     )
                     .child(
                         Button::new("changes-scope-all")
+                            .rounded_full()
                             .xsmall()
                             .when(show_all && !self.diff_multibuffer_mode, |b| b.secondary())
                             .when(!show_all || self.diff_multibuffer_mode, |b| b.ghost())
-                            .label(format!("{} ({all_count})", crate::i18n::t("All repo", "Todo el repo")))
+                            .label(format!("{} ({all_count})", crate::i18n::t("Repo", "Repo")))
                             .tooltip(crate::i18n::t(
                                 "Show all pending Git changes in the repository",
                                 "Mostrar todos los cambios Git pendientes del repositorio",
@@ -223,13 +218,14 @@ impl AgentCockpitApp {
                     )
                     .child(
                         Button::new("changes-scope-multibuffer")
+                            .rounded_full()
                             .xsmall()
                             .when(self.diff_multibuffer_mode, |b| b.secondary())
                             .when(!self.diff_multibuffer_mode, |b| b.ghost())
-                            .label("Multibuffer")
+                            .label("Hunks")
                             .tooltip(crate::i18n::t(
-                                "View all modified hunks in a single scroll (accept/discard per block)",
-                                "Ver todos los hunks modificados en un solo scroll (aceptar/descartar por bloque)",
+                                "Multibuffer: view all modified hunks in a single scroll (accept/discard per block)",
+                                "Multibuffer: ver todos los hunks modificados en un solo scroll (aceptar/descartar por bloque)",
                             ))
                             .on_click(cx.listener(|this, _, _, cx| {
                                 this.diff_multibuffer_mode = !this.diff_multibuffer_mode;

@@ -1,4 +1,5 @@
 //! Panel derecho de Terminal interactiva embebida por worktree (perezosa: 0 RAM cuando está cerrada).
+// cockpit-size: Coordina el ciclo de vida del PTY, sesiones estacionadas, pestañas de procesos y render GPUI compartido.
 
 use crate::readability::ui_px;
 use super::*;
@@ -643,6 +644,15 @@ impl AgentCockpitApp {
         };
         let win_ctrl_pad = self.right_panel_win_ctrl_pad();
 
+        let viewing_proc = self.process_log.is_some();
+        let is_dark = pal.is_dark;
+        let theme_bg = cx.theme().background;
+        let border = cx.theme().border;
+        let sel_bd = gpui::rgb_to_hsla(if is_dark { rgba(0xffffff42) } else { rgba(0x00000038) });
+        let sel_bg = gpui::rgb_to_hsla(if is_dark { rgba(0xffffff12) } else { rgba(0x0000000a) });
+        let ok_dot = gpui::rgb_to_hsla(pal.ok);
+        let has_proc_tabs = !self.active_processes.is_empty() || self.process_log.is_some();
+
         v_flex()
             .size_full()
             .min_w_0()
@@ -654,16 +664,17 @@ impl AgentCockpitApp {
                     .flex_shrink_0()
                     .px_3()
                     .when(win_ctrl_pad > 0.0, |row| row.pr(ui_px(win_ctrl_pad)))
+                    .border_b_1()
+                    .border_color(pal.hairline)
                     .items_center()
                     .justify_between()
-                    .gap_2()
+                    .gap_1p5()
                     .child(
                         h_flex()
                             .min_w_0()
                             .overflow_hidden()
                             .items_center()
                             .gap_1p5()
-                            .min_w_0()
                             .child(Icon::new(LucideIconName::Terminal).size(ui_px(13.)).text_color(cx.theme().primary))
                             .child(
                                 div()
@@ -673,25 +684,24 @@ impl AgentCockpitApp {
                                     .truncate()
                                     .child(format!("Terminal · {dir_label}")),
                             )
-                            .child(menu_pill_badge(
-                                if snap.running { "LIVE" } else { "OFF" },
-                                snap.running,
-                                false,
-                                pal.is_dark,
-                                fg,
-                                muted,
-                            )),
+                            .child(
+                                div()
+                                    .size(ui_px(6.))
+                                    .rounded_full()
+                                    .flex_shrink_0()
+                                    .bg(if snap.running { ok_dot } else { muted }),
+                            ),
                     )
                     .child(
                         h_flex()
                             .items_center()
-                            .gap_1()
-                            .when(!snap.running, |r| {
+                            .gap_0p5()
+                            .when(!snap.running && !viewing_proc, |r| {
                                 r.child(
                                     Button::new("term-restart").rounded_full().tab_stop(true)
                                         .xsmall()
                                         .ghost()
-                                        .label(crate::i18n::t("Restart", "Reiniciar"))
+                                        .icon(LucideIconName::RefreshCw)
                                         .tooltip(crate::i18n::t(
                                             "Restart interactive shell in this folder",
                                             "Reiniciar shell interactiva en esta carpeta",
@@ -708,7 +718,7 @@ impl AgentCockpitApp {
                                 Button::new("term-open-native").rounded_full().tab_stop(true)
                                     .xsmall()
                                     .ghost()
-                                    .label(crate::i18n::t("External", "Externa"))
+                                    .icon(LucideIconName::ExternalLink)
                                     .tooltip(crate::i18n::t(
                                         "Open this folder in the system native terminal (TUIs / Tab)",
                                         "Abrir esta carpeta en la terminal nativa del sistema (TUIs / Tab)",
@@ -717,33 +727,39 @@ impl AgentCockpitApp {
                                         this.open_native_terminal(cx);
                                     })),
                             )
-                            .child(
-                                Button::new("term-ctrl-c").rounded_full().tab_stop(true)
-                                    .xsmall()
-                                    .ghost()
-                                    .label("Ctrl+C")
-                                    .tooltip(crate::i18n::t(
-                                        "Send interrupt (SIGINT) to active process",
-                                        "Enviar interrupción (SIGINT) al proceso activo",
-                                    ))
-                                    .on_click(cx.listener(|this, _, _, cx| {
-                                        if let Some(ref t) = this.embedded_terminal {
-                                            this.terminal_notice = t.send_ctrl_c().err();
-                                        }
-                                        cx.notify();
-                                    })),
-                            )
+                            .when(!viewing_proc, |r| {
+                                r.child(
+                                    Button::new("term-ctrl-c").rounded_full().tab_stop(true)
+                                        .xsmall()
+                                        .ghost()
+                                        .icon(LucideIconName::Square)
+                                        .tooltip(crate::i18n::t(
+                                            "Send Ctrl+C (SIGINT) to active shell process",
+                                            "Enviar Ctrl+C (SIGINT) al proceso activo",
+                                        ))
+                                        .on_click(cx.listener(|this, _, _, cx| {
+                                            if let Some(ref t) = this.embedded_terminal {
+                                                this.terminal_notice = t.send_ctrl_c().err();
+                                            }
+                                            cx.notify();
+                                        })),
+                                )
+                            })
                             .child(
                                 Button::new("term-copy-buf").rounded_full().tab_stop(true)
                                     .xsmall()
                                     .ghost()
                                     .icon(LucideIconName::Copy)
                                     .tooltip(crate::i18n::t(
-                                        "Copy terminal output",
-                                        "Copiar salida de terminal",
+                                        "Copy output",
+                                        "Copiar salida",
                                     ))
                                     .on_click(cx.listener(|this, _, _, cx| {
-                                        if let Some(ref t) = this.embedded_terminal {
+                                        if let Some((_, ref out)) = this.process_log {
+                                            if !out.trim().is_empty() {
+                                                cx.write_to_clipboard(gpui::ClipboardItem::new_string(out.clone()));
+                                            }
+                                        } else if let Some(ref t) = this.embedded_terminal {
                                             let text = t.snapshot(220).lines.join("\n");
                                             if !text.trim().is_empty() {
                                                 cx.write_to_clipboard(gpui::ClipboardItem::new_string(text));
@@ -752,47 +768,220 @@ impl AgentCockpitApp {
                                         cx.notify();
                                     })),
                             )
-                            .child(
-                                Button::new("term-to-chat").rounded_full().tab_stop(true)
-                                    .xsmall()
-                                    .ghost()
-                                    .label(crate::i18n::t("To chat", "Al chat"))
-                                    .tooltip(crate::i18n::t(
-                                        "Paste filtered output ($0 extra tokens) into composer",
-                                        "Pegar salida filtrada ($0 tokens extra) al compositor",
-                                    ))
-                                    .on_click(cx.listener(|this, _, window, cx| {
-                                        if let Some(ref t) = this.embedded_terminal {
-                                            let tail = t.filtered_tail_for_chat(80);
-                                            if !tail.trim().is_empty() {
-                                                let snippet = format!("```text\n{tail}\n```\n");
-                                                this.prompt_input.update(cx, |inp, cx| {
-                                                    let cur = inp.value().to_string();
-                                                    let next = if cur.is_empty() { snippet } else { format!("{cur}\n{snippet}") };
-                                                    inp.set_value(&next, window, cx);
-                                                });
+                            .when(!viewing_proc, |r| {
+                                r.child(
+                                    Button::new("term-to-chat").rounded_full().tab_stop(true)
+                                        .xsmall()
+                                        .ghost()
+                                        .icon(LucideIconName::Send)
+                                        .tooltip(crate::i18n::t(
+                                            "Paste filtered output ($0 extra tokens) into composer",
+                                            "Pegar salida filtrada ($0 tokens extra) al compositor",
+                                        ))
+                                        .on_click(cx.listener(|this, _, window, cx| {
+                                            if let Some(ref t) = this.embedded_terminal {
+                                                let tail = t.filtered_tail_for_chat(80);
+                                                if !tail.trim().is_empty() {
+                                                    let snippet = format!("```text\n{tail}\n```\n");
+                                                    this.prompt_input.update(cx, |inp, cx| {
+                                                        let cur = inp.value().to_string();
+                                                        let next = if cur.is_empty() { snippet } else { format!("{cur}\n{snippet}") };
+                                                        inp.set_value(&next, window, cx);
+                                                    });
+                                                }
                                             }
-                                        }
-                                        cx.notify();
-                                    })),
-                            )
-                            .child(
-                                Button::new("term-clear").rounded_full().tab_stop(true)
-                                    .xsmall()
-                                    .ghost()
-                                    .label(crate::i18n::t("Clear", "Limpiar"))
-                                    .on_click(cx.listener(|this, _, _, cx| {
-                                        if let Some(ref t) = this.embedded_terminal {
-                                            t.clear_buffer();
-                                        }
-                                        cx.notify();
-                                    })),
-                            )
+                                            cx.notify();
+                                        })),
+                                )
+                                .child(
+                                    Button::new("term-clear").rounded_full().tab_stop(true)
+                                        .xsmall()
+                                        .ghost()
+                                        .icon(LucideIconName::Delete)
+                                        .tooltip(crate::i18n::t("Clear terminal", "Limpiar terminal"))
+                                        .on_click(cx.listener(|this, _, _, cx| {
+                                            if let Some(ref t) = this.embedded_terminal {
+                                                t.clear_buffer();
+                                            }
+                                            cx.notify();
+                                        })),
+                                )
+                            })
                             .child(panel_close())
                             .map(Self::drawer_actions),
                     ),
             )
-            .child(self.cli_bar(cx))
+            .when(has_proc_tabs, |col| {
+                let procs: Vec<_> = self.active_processes.clone();
+                let now_ts = chrono::Utc::now().timestamp();
+                let active_proc_key = self.process_log.as_ref().map(|(k, _)| k.clone());
+                let detached_key = active_proc_key.as_ref().filter(|k| !procs.iter().any(|p| &p.key == *k)).cloned();
+                let fmt_dur = |secs: i64| -> String {
+                    let s = secs.max(0);
+                    let h = s / 3600;
+                    let m = (s % 3600) / 60;
+                    let rem_s = s % 60;
+                    if h > 0 {
+                        format!("{h}h {m:02}m")
+                    } else if m > 0 {
+                        format!("{m}m {rem_s:02}s")
+                    } else {
+                        format!("{rem_s}s")
+                    }
+                };
+                let shell_sel = !viewing_proc;
+                col.child(
+                    h_flex()
+                        .w_full()
+                        .flex_shrink_0()
+                        .px_2p5()
+                        .py_1p5()
+                        .border_b_1()
+                        .border_color(pal.hairline)
+                        .items_center()
+                        .justify_between()
+                        .gap_1p5()
+                        .child(
+                            h_flex()
+                                .flex_1()
+                                .min_w_0()
+                                .items_center()
+                                .gap_1()
+                                .flex_wrap()
+                                .child(
+                                    h_flex()
+                                        .id("term-tab-shell")
+                                        .items_center()
+                                        .gap_1()
+                                        .px_2()
+                                        .py(ui_px(3.))
+                                        .rounded(crate::theme::radius::control())
+                                        .border_1()
+                                        .border_color(if shell_sel { sel_bd } else { border })
+                                        .bg(if shell_sel { sel_bg } else { theme_bg })
+                                        .cursor_pointer()
+                                        .on_click(cx.listener(|this, _, _, cx| {
+                                            this.process_log = None;
+                                            this.process_log_task = None;
+                                            cx.notify();
+                                        }))
+                                        .child(
+                                            Icon::new(LucideIconName::Terminal)
+                                                .size(ui_px(11.))
+                                                .text_color(if shell_sel { cx.theme().primary } else { muted }),
+                                        )
+                                        .child(
+                                            div()
+                                                .text_size(ui_px(10.5))
+                                                .font_weight(if shell_sel {
+                                                    gpui::FontWeight::SEMIBOLD
+                                                } else {
+                                                    gpui::FontWeight::NORMAL
+                                                })
+                                                .text_color(if shell_sel { fg } else { muted })
+                                                .child("Shell"),
+                                        )
+                                        .when(snap.running, |r| {
+                                            r.child(div().size(ui_px(5.5)).rounded_full().bg(ok_dot))
+                                        }),
+                                )
+                                .children(procs.into_iter().enumerate().map(|(ix, p)| {
+                                    let is_sel = active_proc_key.as_deref() == Some(p.key.as_str());
+                                    let selected = p.clone();
+                                    let is_queued = matches!(
+                                        p.source,
+                                        orchestrator_runtime::resource_guard::TerminalProcessSource::QueuedJob {
+                                            queued: true,
+                                            ..
+                                        }
+                                    );
+                                    let dur_lbl = if is_queued {
+                                        crate::i18n::t("Queued", "En cola").to_string()
+                                    } else {
+                                        fmt_dur(now_ts.saturating_sub(p.started_at))
+                                    };
+                                    let pid_lbl = p.pid.map(|id| format!("PID {id}")).unwrap_or_default();
+                                    let tip_text = {
+                                        let mut parts = vec![p.command.clone(), dur_lbl];
+                                        if !pid_lbl.is_empty() {
+                                            parts.push(pid_lbl);
+                                        }
+                                        if let Some(cwd) = &p.cwd {
+                                            parts.push(cwd.to_string_lossy().to_string());
+                                        }
+                                        parts.join("\n")
+                                    };
+                                    let tab_label = format!("#{} · {}", ix + 1, clip_chars(&p.label, 14));
+                                    h_flex()
+                                        .id(("term-tab-proc", ix))
+                                        .items_center()
+                                        .gap_1()
+                                        .px_2()
+                                        .py(ui_px(3.))
+                                        .rounded(crate::theme::radius::control())
+                                        .border_1()
+                                        .border_color(if is_sel { sel_bd } else { border })
+                                        .bg(if is_sel { sel_bg } else { theme_bg })
+                                        .cursor_pointer()
+                                        .tooltip(move |w, cx| make_wrapped_tooltip(tip_text.clone(), w, cx))
+                                        .on_click(cx.listener(move |this, _, _, cx| {
+                                            this.show_process_output(selected.clone(), cx);
+                                        }))
+                                        .child(
+                                            div()
+                                                .text_size(ui_px(10.5))
+                                                .font_weight(if is_sel {
+                                                    gpui::FontWeight::SEMIBOLD
+                                                } else {
+                                                    gpui::FontWeight::NORMAL
+                                                })
+                                                .text_color(if is_sel { fg } else { muted })
+                                                .child(tab_label),
+                                        )
+                                        .when(!is_queued, |r| {
+                                            r.child(crate::usage_ring::orbital_arc(
+                                                ("term-tab-arc", ix),
+                                                10.5,
+                                                fg,
+                                                is_dark,
+                                            ))
+                                        })
+                                }))
+                                .when_some(detached_key, |r, dkey| {
+                                    r.child(
+                                        h_flex()
+                                            .id("term-tab-detached")
+                                            .items_center()
+                                            .gap_1()
+                                            .px_2()
+                                            .py(ui_px(3.))
+                                            .rounded(crate::theme::radius::control())
+                                            .border_1()
+                                            .border_color(sel_bd)
+                                            .bg(sel_bg)
+                                            .child(
+                                                div()
+                                                    .text_size(ui_px(10.5))
+                                                    .font_weight(gpui::FontWeight::SEMIBOLD)
+                                                    .text_color(fg)
+                                                    .child(clip_chars(&dkey, 16)),
+                                            ),
+                                    )
+                                }),
+                        )
+                        .child(
+                            Button::new("term-refresh-procs").rounded_full().tab_stop(true)
+                                .xsmall()
+                                .ghost()
+                                .icon(LucideIconName::RefreshCw)
+                                .tooltip(crate::i18n::t("Refresh active processes", "Actualizar procesos activos"))
+                                .on_click(cx.listener(|this, _, _, cx| {
+                                    this.refresh_terminal_processes_now(cx);
+                                })),
+                        ),
+                )
+            })
+            .when(!viewing_proc, |col| col.child(self.cli_bar(cx)))
             .when_some(self.active_thread_ref()
                 .filter(|_| !self.simple_mode && self.process_log.is_none())
                 .and_then(|t| t.turns.iter().rev().find(|turn| !turn.is_user))
@@ -822,200 +1011,154 @@ impl AgentCockpitApp {
                                     .child(crate::stream_viewer::render_styled_ansi_line(line, fg))))
                     )))
             })
-            .when(!self.active_processes.is_empty(), |col| {
-                let procs: Vec<_> = self.active_processes.clone();
-                let proc_count = procs.len();
-                let now_ts = chrono::Utc::now().timestamp();
+            .when_some(self.process_log.as_ref(), |col, (key, output)| {
+                let proc_meta = self.active_processes.iter().find(|p| &p.key == key).cloned();
                 let err_col = gpui::rgb_to_hsla(pal.err);
-                let fmt_dur = |secs: i64| -> String {
-                    let s = secs.max(0);
-                    let h = s / 3600;
-                    let m = (s % 3600) / 60;
-                    let rem_s = s % 60;
-                    if h > 0 {
-                        format!("{h}h {m:02}m")
-                    } else if m > 0 {
-                        format!("{m}m {rem_s:02}s")
+                let now_ts = chrono::Utc::now().timestamp();
+                let meta_title = proc_meta
+                    .as_ref()
+                    .map(|p| p.command.clone())
+                    .unwrap_or_else(|| key.clone());
+                let meta_pid = proc_meta
+                    .as_ref()
+                    .and_then(|p| p.pid)
+                    .map(|id| format!("PID {id}"))
+                    .unwrap_or_default();
+                let meta_dur = proc_meta.as_ref().map(|p| {
+                    let s = now_ts.saturating_sub(p.started_at).max(0);
+                    if s >= 3600 {
+                        format!("{}h {:02}m", s / 3600, (s % 3600) / 60)
+                    } else if s >= 60 {
+                        format!("{}m {:02}s", s / 60, s % 60)
                     } else {
-                        format!("{rem_s}s")
+                        format!("{s}s")
                     }
-                };
+                });
                 col.child(
-                    v_flex()
-                        .mx_2p5()
-                        .mb_1p5()
+                    h_flex()
+                        .w_full()
+                        .flex_shrink_0()
                         .px_2p5()
                         .py_1p5()
-                        .gap_1()
-                        .rounded(crate::theme::radius::control())
-                        .bg(pal.pill_bg)
+                        .border_b_1()
+                        .border_color(pal.hairline)
+                        .items_center()
+                        .justify_between()
+                        .gap_1p5()
                         .child(
                             h_flex()
-                                .w_full()
+                                .flex_1()
+                                .min_w_0()
                                 .items_center()
-                                .justify_between()
+                                .gap_1p5()
+                                .when_some(meta_dur, |r, d| {
+                                    r.child(
+                                        div()
+                                            .flex_shrink_0()
+                                            .px(ui_px(4.))
+                                            .py(ui_px(0.5))
+                                            .rounded(crate::theme::radius::compact())
+                                            .border_1()
+                                            .border_color(pal.hairline)
+                                            .font_family(crate::theme::MONO_FONT)
+                                            .text_size(ui_px(9.5))
+                                            .text_color(muted)
+                                            .child(d),
+                                    )
+                                })
                                 .child(
                                     div()
-                                        .text_size(ui_px(10.))
-                                        .font_weight(gpui::FontWeight::SEMIBOLD)
-                                        .text_color(muted)
-                                        .child(format!(
-                                            "{} ({proc_count})",
-                                            crate::i18n::t("Active processes", "Procesos activos")
-                                        )),
+                                        .flex_1()
+                                        .min_w_0()
+                                        .truncate()
+                                        .font_family(crate::theme::MONO_FONT)
+                                        .text_size(ui_px(10.5))
+                                        .text_color(fg)
+                                        .child(meta_title),
                                 )
-                                .child(
-                                    Button::new("term-refresh-procs").rounded_full().tab_stop(true)
-                                        .xsmall()
-                                        .ghost()
-                                        .label(crate::i18n::t("Refresh", "Actualizar"))
-                                        .on_click(cx.listener(|this, _, _, cx| {
-                                            this.refresh_terminal_processes_now(cx);
-                                        })),
-                                ),
+                                .when(!meta_pid.is_empty(), |r| {
+                                    r.child(
+                                        div()
+                                            .flex_shrink_0()
+                                            .font_family(crate::theme::MONO_FONT)
+                                            .text_size(ui_px(9.5))
+                                            .text_color(muted)
+                                            .child(meta_pid),
+                                    )
+                                }),
                         )
                         .child(
-                            v_flex()
-                                .id("term-active-procs-list")
-                                .w_full()
-                                .max_h(ui_px(180.))
-                                .overflow_y_scroll()
-                                .gap_1()
-                                .children(procs.into_iter().enumerate().map(|(ix, p)| {
-                                    let selected = p.clone();
-                                    let key = p.key.clone();
-                                    let src = p.source.clone();
-                                    let is_queued = matches!(
-                                        p.source,
-                                        orchestrator_runtime::resource_guard::TerminalProcessSource::QueuedJob {
-                                            queued: true,
-                                            ..
-                                        }
-                                    );
-                                    let dur_lbl = if is_queued {
-                                        crate::i18n::t("Queued", "En cola").to_string()
-                                    } else {
-                                        fmt_dur(now_ts.saturating_sub(p.started_at))
-                                    };
-                                    let pid_lbl = p.pid.map(|id| format!("PID {id}")).unwrap_or_default();
-                                    let tip_text = {
-                                        let mut parts = vec![p.command.clone()];
-                                        if !pid_lbl.is_empty() {
-                                            parts.push(pid_lbl.clone());
-                                        }
-                                        if let Some(cwd) = &p.cwd {
-                                            parts.push(cwd.to_string_lossy().to_string());
-                                        }
-                                        parts.join("\n")
-                                    };
-                                    h_flex()
-                                        .id(("term-active-proc-row", ix))
-                                        .w_full()
-                                        .items_center()
-                                        .justify_between()
-                                        .gap_2()
-                                        .tooltip(move |window, cx| {
-                                            make_wrapped_tooltip(tip_text.clone().into(), window, cx)
-                                        })
-                                        .child(
-                                            h_flex()
-                                                .flex_1()
-                                                .min_w_0()
-                                                .items_center()
-                                                .gap_1p5()
-                                                .child(
-                                                    div()
-                                                        .size(ui_px(5.5))
-                                                        .rounded_full()
-                                                        .flex_shrink_0()
-                                                        .bg(cx.theme().primary),
-                                                )
-                                                .child(
-                                                    div()
-                                                        .flex_shrink_0()
-                                                        .px(ui_px(4.))
-                                                        .py(ui_px(0.5))
-                                                        .rounded(crate::theme::radius::compact())
-                                                        .border_1()
-                                                        .border_color(pal.hairline)
-                                                        .font_family(crate::theme::MONO_FONT)
-                                                        .text_size(ui_px(9.5))
-                                                        .text_color(muted)
-                                                        .child(dur_lbl),
-                                                )
-                                                .child(
-                                                    div()
-                                                        .flex_1()
-                                                        .min_w_0()
-                                                        .truncate()
-                                                        .font_family(crate::theme::MONO_FONT)
-                                                        .text_size(ui_px(10.5))
-                                                        .text_color(fg)
-                                                        .child(p.label),
-                                                )
-                                                .when(!pid_lbl.is_empty(), |r| {
-                                                    r.child(
-                                                        div()
-                                                            .flex_shrink_0()
-                                                            .font_family(crate::theme::MONO_FONT)
-                                                            .text_size(ui_px(9.5))
-                                                            .text_color(muted)
-                                                            .child(pid_lbl),
-                                                    )
-                                                }),
-                                        )
-                                        .child(
-                                            Button::new(("term-view-proc", ix)).rounded_full().tab_stop(true)
-                                                .xsmall()
-                                                .ghost()
-                                                .label(crate::i18n::t("Output", "Salida"))
-                                                .when(self.process_log.as_ref().is_some_and(|(k, _)| *k == p.key), |b| b.primary())
-                                                .on_click(cx.listener(move |this, _, _, cx| {
-                                                    this.show_process_output(selected.clone(), cx);
-                                                })),
-                                        )
-                                        .child(
-                                            Button::new(("term-stop-proc", ix)).rounded_full().tab_stop(true)
-                                                .xsmall()
-                                                .ghost()
-                                                .label(crate::i18n::t("Stop", "Detener"))
-                                                .text_color(err_col)
-                                                .on_click(cx.listener(move |this, _, _, cx| {
-                                                    let Some(owner) = this.active_thread.map(|id| id.to_string()) else { return; };
-                                                    if !this.active_processes.iter().any(|p| p.key == key && p.thread_id.as_deref() == Some(owner.as_str())) { return; }
-                                                    let src_c = src.clone();
-                                                    let key_c = key.clone();
-                                                    this.active_processes.retain(|x| x.key != key_c);
-                                                    cx.background_executor()
-                                                        .spawn(async move {
-                                                            let _ = orchestrator_runtime::resource_guard::stop_terminal_process(&src_c, Some(owner.as_str()));
-                                                        })
-                                                        .detach();
-                                                    cx.notify();
-                                                })),
-                                        )
-                                })),
+                            h_flex()
+                                .items_center()
+                                .gap_0p5()
+                                .when_some(proc_meta, |r, p| {
+                                    let p_key = p.key.clone();
+                                    let p_src = p.source.clone();
+                                    r.child(
+                                        Button::new("term-stop-active-proc")
+                                            .rounded_full()
+                                            .tab_stop(true)
+                                            .xsmall()
+                                            .ghost()
+                                            .label(crate::i18n::t("Stop", "Detener"))
+                                            .text_color(err_col)
+                                            .on_click(cx.listener(move |this, _, _, cx| {
+                                                let Some(owner) = this.active_thread.map(|id| id.to_string()) else { return; };
+                                                if !this.active_processes.iter().any(|x| x.key == p_key && x.thread_id.as_deref() == Some(owner.as_str())) { return; }
+                                                let src_c = p_src.clone();
+                                                let key_c = p_key.clone();
+                                                this.active_processes.retain(|x| x.key != key_c);
+                                                this.process_log = None;
+                                                this.process_log_task = None;
+                                                cx.background_executor()
+                                                    .spawn(async move {
+                                                        let _ = orchestrator_runtime::resource_guard::stop_terminal_process(&src_c, Some(owner.as_str()));
+                                                    })
+                                                    .detach();
+                                                cx.notify();
+                                            })),
+                                    )
+                                })
+                                .child(
+                                    Button::new("process-log-close")
+                                        .rounded_full()
+                                        .tab_stop(true)
+                                        .xsmall()
+                                        .ghost()
+                                        .icon(LucideIconName::Close)
+                                        .tooltip(crate::i18n::t("Back to Shell", "Volver a Shell"))
+                                        .on_click(cx.listener(|this, _, _, cx| {
+                                            this.process_log = None;
+                                            this.process_log_task = None;
+                                            cx.notify();
+                                        })),
+                                ),
                         ),
                 )
+                .child(
+                    div()
+                        .id("process-log-scroll")
+                        .flex_1()
+                        .min_h_0()
+                        .w_full()
+                        .overflow_y_scroll()
+                        .p_2p5()
+                        .when(!pal.glass || pal.high_contrast, |d| d.bg(cx.theme().background))
+                        .when(pal.glass && !pal.high_contrast, |d| d.bg(pal.glass_card_bg()))
+                        .font_family(crate::theme::MONO_FONT)
+                        .text_size(ui_px(10.5))
+                        .text_color(fg)
+                        .child(if output.trim().is_empty() {
+                            div()
+                                .text_color(muted)
+                                .child(crate::i18n::t("Waiting for process output…", "Esperando salida del proceso…"))
+                                .into_any_element()
+                        } else {
+                            div().w_full().whitespace_normal().child(output.clone()).into_any_element()
+                        }),
+                )
             })
-            .when_some(self.process_log.as_ref(), |col, (key, output)| {
-                col.child(v_flex().mx_2p5().mb_1p5().min_h_0().px_2p5().py_1p5().gap_1()
-                    .rounded(crate::theme::radius::control()).bg(pal.pill_bg)
-                    .child(h_flex().gap_2().items_center()
-                        .child(Button::new("process-log-close").rounded_full().tab_stop(true).xsmall().ghost()
-                            .icon(LucideIconName::Close)
-                            .on_click(cx.listener(|this, _, _, cx| {
-                                this.process_log = None;
-                                this.process_log_task = None;
-                                cx.notify();
-                            })))
-                        .child(div().text_xs().truncate().child(format!("{} · {key}",
-                            crate::i18n::t("Process output", "Salida del proceso")))))
-                    .child(div().id("process-log-scroll").max_h(ui_px(210.)).overflow_y_scroll()
-                        .font_family(crate::theme::MONO_FONT).text_size(ui_px(11.)).text_color(fg)
-                        .child(output.clone())))
-            })
-            .when(!snap.detected_urls.is_empty(), |col| {
+            .when(!viewing_proc && !snap.detected_urls.is_empty(), |col| {
                 col.child(
                     h_flex()
                         .mx_2p5()
@@ -1049,115 +1192,117 @@ impl AgentCockpitApp {
                         .child(msg),
                 )
             })
-            .child(
-                div()
-                    .relative()
-                    .flex_1()
-                    .min_h_0()
-                    .w_full()
-                    .when(!pal.glass || pal.high_contrast, |d| d.bg(cx.theme().background))
-                    .when(pal.glass && !pal.high_contrast, |d| d.bg(pal.glass_card_bg()))
-                    .child(
-                        div()
-                            .id("embedded-terminal-scroll")
-                            .track_scroll(&self.terminal_scroll)
-                            .size_full()
-                            .overflow_y_scroll()
-                            .p_2p5()
-                            .pr_3()
-                            .font_family(crate::theme::MONO_FONT)
-                            .text_size(ui_px(10.5))
-                            .text_color(fg)
-                            .child(if snap.styled_lines.is_empty() && !snap.running {
-                                div().text_color(muted).child(crate::i18n::t(
-                                    "Terminal offline", "Terminal desconectada",
-                                )).into_any_element()
-                            } else if snap.styled_lines.is_empty() {
-                                div()
-                                    .text_color(muted)
-                                    .child(crate::i18n::t(
-                                        "Shell ready. Type a command below and press Enter or Send (Ctrl+L clears, Ctrl+C interrupts).",
-                                        "Shell lista. Escribe un comando abajo y pulsa Enter o Enviar (Ctrl+L limpia, Ctrl+C interrumpe).",
-                                    ))
-                                    .into_any_element()
-                            } else {
-                                v_flex()
-                                    .w_full()
-                                    .gap(ui_px(1.))
-                                    .children(snap.styled_lines.into_iter().map(|segs| {
-                                        div()
-                                            .w_full()
-                                            .whitespace_normal()
-                                            .child(crate::stream_viewer::render_styled_ansi_line(&segs, fg))
-                                    }))
-                                    .into_any_element()
-                            }),
-                    )
-                    .child(
-                        Scrollbar::vertical(&self.terminal_scroll)
-                            .id("embedded-terminal-scrollbar")
-                            .mode(ScrollbarMode::Hover),
-                    ),
-            )
-            .child(
-                h_flex()
-                    .w_full()
-                    .p_2()
-                    .gap_1p5()
-                    .items_center()
-                    .on_key_down(cx.listener(|this, ev: &gpui::KeyDownEvent, window, cx| {
-                        let k = ev.keystroke.key.as_str();
-                        let ctrl = ev.keystroke.modifiers.control;
-                        if ctrl && k.eq_ignore_ascii_case("l") {
-                            if let Some(ref t) = this.embedded_terminal {
-                                t.clear_buffer();
-                            }
-                            cx.notify();
-                        } else if ctrl && k.eq_ignore_ascii_case("c") {
-                            // Keep Ctrl+C available to copy text while typing in the input box;
-                            // when empty, forward SIGINT to the live PTY.
-                            if this.terminal_input.read(cx).value().is_empty()
-                                && let Some(ref t) = this.embedded_terminal
-                            {
-                                this.terminal_notice = t.send_ctrl_c().err();
+            .when(!viewing_proc, |col| {
+                col.child(
+                    div()
+                        .relative()
+                        .flex_1()
+                        .min_h_0()
+                        .w_full()
+                        .when(!pal.glass || pal.high_contrast, |d| d.bg(cx.theme().background))
+                        .when(pal.glass && !pal.high_contrast, |d| d.bg(pal.glass_card_bg()))
+                        .child(
+                            div()
+                                .id("embedded-terminal-scroll")
+                                .track_scroll(&self.terminal_scroll)
+                                .size_full()
+                                .overflow_y_scroll()
+                                .p_2p5()
+                                .pr_3()
+                                .font_family(crate::theme::MONO_FONT)
+                                .text_size(ui_px(10.5))
+                                .text_color(fg)
+                                .child(if snap.styled_lines.is_empty() && !snap.running {
+                                    div().text_color(muted).child(crate::i18n::t(
+                                        "Terminal offline", "Terminal desconectada",
+                                    )).into_any_element()
+                                } else if snap.styled_lines.is_empty() {
+                                    div()
+                                        .text_color(muted)
+                                        .child(crate::i18n::t(
+                                            "Shell ready. Type a command below and press Enter or Send (Ctrl+L clears, Ctrl+C interrupts).",
+                                            "Shell lista. Escribe un comando abajo y pulsa Enter o Enviar (Ctrl+L limpia, Ctrl+C interrumpe).",
+                                        ))
+                                        .into_any_element()
+                                } else {
+                                    v_flex()
+                                        .w_full()
+                                        .gap(ui_px(1.))
+                                        .children(snap.styled_lines.into_iter().map(|segs| {
+                                            div()
+                                                .w_full()
+                                                .whitespace_normal()
+                                                .child(crate::stream_viewer::render_styled_ansi_line(&segs, fg))
+                                        }))
+                                        .into_any_element()
+                                }),
+                        )
+                        .child(
+                            Scrollbar::vertical(&self.terminal_scroll)
+                                .id("embedded-terminal-scrollbar")
+                                .mode(ScrollbarMode::Hover),
+                        ),
+                )
+                .child(
+                    h_flex()
+                        .w_full()
+                        .p_2()
+                        .gap_1p5()
+                        .items_center()
+                        .on_key_down(cx.listener(|this, ev: &gpui::KeyDownEvent, window, cx| {
+                            let k = ev.keystroke.key.as_str();
+                            let ctrl = ev.keystroke.modifiers.control;
+                            if ctrl && k.eq_ignore_ascii_case("l") {
+                                if let Some(ref t) = this.embedded_terminal {
+                                    t.clear_buffer();
+                                }
                                 cx.notify();
-                            }
-                        } else if k == "up" {
-                            this.step_terminal_history(true, window, cx);
-                        } else if k == "down" {
-                            this.step_terminal_history(false, window, cx);
-                        }
-                    }))
-                    .child(
-                        Button::new("term-hist-up").rounded_full().tab_stop(true)
-                            .xsmall()
-                            .ghost()
-                            .label("↑")
-                            .tooltip(crate::i18n::t("Previous command (↑)", "Comando anterior (↑)"))
-                            .on_click(cx.listener(|this, _, window, cx| {
+                            } else if ctrl && k.eq_ignore_ascii_case("c") {
+                                // Keep Ctrl+C available to copy text while typing in the input box;
+                                // when empty, forward SIGINT to the live PTY.
+                                if this.terminal_input.read(cx).value().is_empty()
+                                    && let Some(ref t) = this.embedded_terminal
+                                {
+                                    this.terminal_notice = t.send_ctrl_c().err();
+                                    cx.notify();
+                                }
+                            } else if k == "up" {
                                 this.step_terminal_history(true, window, cx);
-                            })),
-                    )
-                    .child(
-                        Button::new("term-hist-down").rounded_full().tab_stop(true)
-                            .xsmall()
-                            .ghost()
-                            .label("↓")
-                            .tooltip(crate::i18n::t("Next command (↓)", "Comando siguiente (↓)"))
-                            .on_click(cx.listener(|this, _, window, cx| {
+                            } else if k == "down" {
                                 this.step_terminal_history(false, window, cx);
-                            })),
-                    )
-                    .child(div().flex_1().min_w_0().child(Input::new(&self.terminal_input).small()))
-                    .child(
-                        Button::new("term-send-btn").rounded_full().tab_stop(true)
-                            .small()
-                            .primary()
-                            .label(crate::i18n::t("Send", "Enviar"))
-                            .on_click(cx.listener(|this, _, window, cx| {
-                                this.send_terminal_input(window, cx);
-                            })),
-                    ),
-            )
+                            }
+                        }))
+                        .child(
+                            Button::new("term-hist-up").rounded_full().tab_stop(true)
+                                .xsmall()
+                                .ghost()
+                                .label("↑")
+                                .tooltip(crate::i18n::t("Previous command (↑)", "Comando anterior (↑)"))
+                                .on_click(cx.listener(|this, _, window, cx| {
+                                    this.step_terminal_history(true, window, cx);
+                                })),
+                        )
+                        .child(
+                            Button::new("term-hist-down").rounded_full().tab_stop(true)
+                                .xsmall()
+                                .ghost()
+                                .label("↓")
+                                .tooltip(crate::i18n::t("Next command (↓)", "Comando siguiente (↓)"))
+                                .on_click(cx.listener(|this, _, window, cx| {
+                                    this.step_terminal_history(false, window, cx);
+                                })),
+                        )
+                        .child(div().flex_1().min_w_0().child(Input::new(&self.terminal_input).small()))
+                        .child(
+                            Button::new("term-send-btn").rounded_full().tab_stop(true)
+                                .small()
+                                .primary()
+                                .label(crate::i18n::t("Send", "Enviar"))
+                                .on_click(cx.listener(|this, _, window, cx| {
+                                    this.send_terminal_input(window, cx);
+                                })),
+                        ),
+                )
+            })
     }
 }

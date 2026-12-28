@@ -31,6 +31,7 @@ pub(in crate::app) fn is_menu_hub_modal(modal: ActiveModal) -> bool {
             | ActiveModal::CommandPalette
             | ActiveModal::ProjectSettings
             | ActiveModal::Colab
+            | ActiveModal::GitPublish
     )
 }
 
@@ -290,7 +291,8 @@ mod modal_hub_tests {
         assert!(is_menu_hub_modal(ActiveModal::StarredOutputs));
         assert!(is_menu_hub_modal(ActiveModal::AssistantBot));
         assert!(is_menu_hub_modal(ActiveModal::Changes));
-        assert!(is_menu_hub_modal(ActiveModal::GitPublish));
+        assert!(!is_menu_hub_modal(ActiveModal::GitPublish));
+        assert!(!should_show_hub_sidebar(ActiveModal::GitPublish, false));
         assert!(is_menu_hub_modal(ActiveModal::BlindCompare));
         assert!(is_menu_hub_modal(ActiveModal::Presets));
         assert!(is_menu_hub_modal(ActiveModal::Projects));

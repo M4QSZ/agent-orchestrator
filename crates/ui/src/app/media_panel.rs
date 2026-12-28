@@ -363,14 +363,14 @@ impl AgentCockpitApp {
                             .child(
                                 h_flex()
                                     .items_center()
-                                    .gap_1()
+                                    .gap_0p5()
                                     .when(total_count > 0, |r| {
                                         r.child(
                                             Button::new("media-clear-all")
+                                                .rounded_full()
                                                 .xsmall()
                                                 .ghost()
                                                 .icon(LucideIconName::Delete)
-                                                .label(crate::i18n::t("Clear", "Vaciar"))
                                                 .tooltip(crate::i18n::t(
                                                     "Delete non-favorite images from this chat (keeps ★ favorites)",
                                                     "Borrar imágenes no favoritas de este chat (conserva ★ favoritas)",
@@ -380,20 +380,6 @@ impl AgentCockpitApp {
                                                 })),
                                         )
                                     })
-                                    .child(
-                                        Button::new("media-to-account")
-                                            .xsmall()
-                                            .ghost()
-                                            .label(crate::i18n::t("Account", "Cuenta"))
-                                            .tooltip(crate::i18n::t(
-                                                "Back to Account & Quotas panel",
-                                                "Volver al panel de Cuenta y Cuotas",
-                                            ))
-                                            .on_click(cx.listener(|this, _, _, cx| {
-                                                this.right_panel_media_open = false;
-                                                cx.notify();
-                                            })),
-                                    )
                                     .child(panel_close())
                                     .map(Self::drawer_actions),
                             ),
@@ -404,67 +390,35 @@ impl AgentCockpitApp {
                             .items_center()
                             .gap_1()
                             .child(
-                                div()
-                                    .px_1p5()
-                                    .py(ui_px(1.))
-                                    .rounded(crate::theme::radius::compact())
-                                    .bg(badge_bg)
-                                    .text_size(ui_px(10.))
-                                    .text_color(muted)
-                                    .flex_shrink_0()
-                                    .child("Chat"),
+                                Button::new("media-filter-all")
+                                    .rounded_full()
+                                    .xsmall()
+                                    .when(!self.media_favorites_only, |b| b.secondary())
+                                    .when(self.media_favorites_only, |b| b.ghost())
+                                    .label(format!("{} ({total_count})", crate::i18n::t("All", "Todas")))
+                                    .tooltip(chat_title)
+                                    .on_click(cx.listener(|this, _, _, cx| {
+                                        this.media_favorites_only = false;
+                                        this.media_visible_limit = MEDIA_PAGE_SIZE;
+                                        cx.notify();
+                                    })),
                             )
                             .child(
-                                div()
-                                    .flex_1()
-                                    .min_w_0()
-                                    .text_size(ui_px(11.))
-                                    .font_weight(gpui::FontWeight::MEDIUM)
-                                    .text_color(cx.theme().foreground)
-                                    .truncate()
-                                    .child(chat_title),
-                            ),
-                    )
-                    .child(
-                        h_flex()
-                            .w_full()
-                            .items_center()
-                            .justify_between()
-                            .gap_1p5()
-                            .child(
-                                h_flex()
-                                    .items_center()
-                                    .gap_1()
-                                    .child(
-                                        Button::new("media-filter-all")
-                                            .xsmall()
-                                            .when(!self.media_favorites_only, |b| b.secondary())
-                                            .when(self.media_favorites_only, |b| b.ghost())
-                                            .label(format!("{} ({total_count})", crate::i18n::t("All", "Todas")))
-                                            .on_click(cx.listener(|this, _, _, cx| {
-                                                this.media_favorites_only = false;
-                                                this.media_visible_limit = MEDIA_PAGE_SIZE;
-                                                cx.notify();
-                                            })),
-                                    )
-                                    .child(
-                                        Button::new("media-filter-favs")
-                                            .xsmall()
-                                            .when(self.media_favorites_only, |b| b.secondary())
-                                            .when(!self.media_favorites_only, |b| b.ghost())
-                                            .label(format!("★ {} ({fav_count})", crate::i18n::t("Favorites", "Favoritas")))
-                                            .on_click(cx.listener(|this, _, _, cx| {
-                                                this.media_favorites_only = true;
-                                                this.media_visible_limit = MEDIA_PAGE_SIZE;
-                                                cx.notify();
-                                            })),
-                                    ),
-                            )
-                            .child(
-                                div()
-                                    .text_size(ui_px(9.5))
-                                    .text_color(muted)
-                                    .child(crate::i18n::t("48h auto-cleanup · ★ protected", "Auto-limpieza 48h · ★ protegidas")),
+                                Button::new("media-filter-favs")
+                                    .rounded_full()
+                                    .xsmall()
+                                    .when(self.media_favorites_only, |b| b.secondary())
+                                    .when(!self.media_favorites_only, |b| b.ghost())
+                                    .label(format!("★ {} ({fav_count})", crate::i18n::t("Favorites", "Favoritas")))
+                                    .tooltip(crate::i18n::t(
+                                        "48h auto-cleanup · ★ favorites are protected",
+                                        "Auto-limpieza 48h · ★ favoritas protegidas",
+                                    ))
+                                    .on_click(cx.listener(|this, _, _, cx| {
+                                        this.media_favorites_only = true;
+                                        this.media_visible_limit = MEDIA_PAGE_SIZE;
+                                        cx.notify();
+                                    })),
                             ),
                     ),
             )
