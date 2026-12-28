@@ -177,6 +177,8 @@ impl AgentCockpitApp {
                     .when(!is_renaming && self.hovered_section_ix == Some(s_ix), |row| {
                         row.child(
                             h_flex()
+                                // Keep hover actions mounted until mouse-up instead of starting a section drag.
+                                .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
                                 .flex_shrink_0()
                                 .items_center()
                                 .gap(ui_px(1.))

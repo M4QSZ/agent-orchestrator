@@ -334,6 +334,9 @@ impl AgentCockpitApp {
                     .when(is_folder_hovered, |row| {
                         row.child(
                             h_flex()
+                                // A pointer move during a pending row press clears GPUI hover.
+                                // Keep the actions mounted until their buttons receive mouse-up.
+                                .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
                                 .flex_shrink_0()
                                 .items_center()
                                 .gap_0p5()
