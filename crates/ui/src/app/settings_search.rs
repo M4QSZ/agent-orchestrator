@@ -257,7 +257,7 @@ pub(in crate::app) const SETTINGS_SEARCH_ITEMS: &[SettingsSearchItem] = &[
     },
     SettingsSearchItem {
         id: "opt-game-mode",
-        modal: Some(ActiveModal::RemotePairing),
+        modal: Some(ActiveModal::GameMode),
         icon: LucideIconName::Monitor,
         title_en: "Game Mode · remote AI",
         title_es: "Modo Juego · IA remota",
@@ -277,7 +277,7 @@ pub(in crate::app) const SETTINGS_SEARCH_ITEMS: &[SettingsSearchItem] = &[
     },
     SettingsSearchItem {
         id: "opt-help",
-        modal: None,
+        modal: Some(ActiveModal::HelpShortcuts),
         icon: LucideIconName::Wrench,
         title_en: "Help & shortcuts",
         title_es: "Ayuda y atajos",
@@ -427,8 +427,12 @@ impl AgentCockpitApp {
                 self.active_modal = Some(ActiveModal::Usage);
                 self.refresh_all_accounts_telemetry(cx);
             }
-            "opt-devices-qr" | "opt-game-mode" => {
+            "opt-devices-qr" => {
                 self.open_equipos(remote_view::EquiposTab::Local, cx);
+            }
+            "opt-game-mode" => {
+                self.modal_standalone = false;
+                self.active_modal = Some(ActiveModal::GameMode);
             }
             "opt-bridges" => self.active_modal = Some(ActiveModal::Bridges),
             "opt-skills" => {
@@ -460,7 +464,8 @@ impl AgentCockpitApp {
                 self.refresh_all_accounts_telemetry(cx);
             }
             "opt-help" => {
-                self.command_result(orchestrator_runtime::slash::help(), cx);
+                self.modal_standalone = false;
+                self.active_modal = Some(ActiveModal::HelpShortcuts);
             }
             _ => {}
         }

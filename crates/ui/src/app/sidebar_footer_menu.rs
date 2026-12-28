@@ -445,7 +445,6 @@ impl AgentCockpitApp {
         let v_bug = view.clone();
         let v_help = view.clone();
 
-        let gm_peer_name = peer_name_now.clone();
         v_flex()
             .flex_1()
             .min_w_0()
@@ -1026,65 +1025,31 @@ impl AgentCockpitApp {
                                             }),
                                         ))
                                         .child({
-                                            let peer_for_click = gm_peer_name.clone();
-                                            let gm_label = if game_mode_now && has_peer_now {
-                                                format!(
-                                                    "{} · {gm_peer_name}",
-                                                    crate::i18n::tr(ui_language, "Game Mode · remote AI", "Modo Juego · IA remota")
-                                                )
+                                            let gm_label = crate::i18n::tr(
+                                                ui_language,
+                                                "Game Mode · remote AI",
+                                                "Modo Juego · IA remota",
+                                            )
+                                            .to_string();
+                                            let gm_badge = if game_mode_now {
+                                                "ON".to_string()
                                             } else {
-                                                crate::i18n::tr(ui_language, "Game Mode · remote AI", "Modo Juego · IA remota").to_string()
-                                            };
-                                            let gm_badge = if has_peer_now {
-                                                if game_mode_now { "ON".to_string() } else { "OFF".to_string() }
-                                            } else {
-                                                crate::i18n::tr(ui_language, "Pair", "Emparejar").to_string()
+                                                String::new()
                                             };
                                             menu_item(
-                                                        "opt-game-mode",
-                                                        if has_peer_now {
-                                                            None
-                                                        } else {
-                                                            Some(ActiveModal::RemotePairing)
-                                                        },
-                                                        LucideIconName::Monitor,
-                                                        gm_label,
-                                                        gm_badge,
-                                                        !has_peer_now,
-                                                        std::rc::Rc::new(move |_, cx| {
-                                                            v_gm.update(cx, |this, cx| {
-                                                                if this.peers.peers.is_empty() {
-                                                                    this.open_equipos(remote_view::EquiposTab::Add, cx);
-                                                                    this.prompt_opt_notice = Some(
-                                                                        crate::i18n::t(
-                                                                            "Pair another device in Devices to enable Game Mode.",
-                                                                            "Empareja otro equipo en Equipos para activar Modo Juego.",
-                                                                        )
-                                                                        .into(),
-                                                                    );
-                                                                } else {
-                                                                    this.game_mode = !this.game_mode;
-                                                                    let _ = orchestrator_runtime::offload::set_game_mode(
-                                                                        this.game_mode,
-                                                                    );
-                                                                    this.save_workspace_snapshot();
-                                                                    this.prompt_opt_notice = Some(if this.game_mode {
-                                                                        if crate::i18n::current() == crate::i18n::UiLanguage::En {
-                                                                            format!("Game Mode ON: prompts run on {peer_for_click}.")
-                                                                        } else {
-                                                                            format!("Modo Juego ACTIVADO: prompts corren en {peer_for_click}.")
-                                                                        }
-                                                                    } else {
-                                                                        crate::i18n::t(
-                                                                            "Game Mode off: prompts run on this device.",
-                                                                            "Modo Juego desactivado: prompts corren en este equipo.",
-                                                                        )
-                                                                        .into()
-                                                                    });
-                                                                }
-                                                                cx.notify();
-                                                            });
-                                                        }),
+                                                "opt-game-mode",
+                                                Some(ActiveModal::GameMode),
+                                                LucideIconName::Monitor,
+                                                gm_label,
+                                                gm_badge,
+                                                true,
+                                                std::rc::Rc::new(move |_, cx| {
+                                                    v_gm.update(cx, |this, cx| {
+                                                        this.modal_standalone = false;
+                                                        this.active_modal = Some(ActiveModal::GameMode);
+                                                        cx.notify();
+                                                    });
+                                                }),
                                             )
                                         })
                                         .child(group_header(
@@ -1117,7 +1082,7 @@ impl AgentCockpitApp {
                                                     ))
                                                     .child(menu_item(
                                                         "opt-help",
-                                                        None,
+                                                        Some(ActiveModal::HelpShortcuts),
                                                         LucideIconName::Wrench,
                                                         crate::i18n::tr(
                                                             ui_language,
@@ -1129,10 +1094,9 @@ impl AgentCockpitApp {
                                                         true,
                                                         std::rc::Rc::new(move |_, cx| {
                                                             v_help.update(cx, |this, cx| {
-                                                                this.command_result(
-                                                                    orchestrator_runtime::slash::help(),
-                                                                    cx,
-                                                                );
+                                                                this.modal_standalone = false;
+                                                                this.active_modal = Some(ActiveModal::HelpShortcuts);
+                                                                cx.notify();
                                                             });
                                                         }),
                                                     )),

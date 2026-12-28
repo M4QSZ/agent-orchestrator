@@ -98,6 +98,8 @@ mod copy_popover;
 mod dispatch_queue;
 mod dispatch_turns;
 mod extras_overlay;
+mod game_mode_modal;
+mod help_shortcuts_modal;
 mod vpn_modal;
 mod failover_timers;
 mod feed_turn_diffs;

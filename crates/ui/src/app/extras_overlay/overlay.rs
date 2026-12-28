@@ -407,6 +407,12 @@ impl AgentCockpitApp {
                                                 ActiveModal::Trash => {
                                                     self.render_trash_modal(cx).into_any_element()
                                                 }
+                                                ActiveModal::GameMode => {
+                                                    self.render_game_mode_modal(cx).into_any_element()
+                                                }
+                                                ActiveModal::HelpShortcuts => {
+                                                    self.render_help_shortcuts_modal(cx).into_any_element()
+                                                }
                                             })
                                             .into_any_element()
                                     }),

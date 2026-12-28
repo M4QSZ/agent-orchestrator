@@ -27,7 +27,6 @@ impl AgentCockpitApp {
         let name = inputs.bot_name_input.read(cx).value().trim().to_owned();
         let tagline = inputs.bot_tagline_input.read(cx).value().trim().to_owned();
         let touch = cfg!(any(target_os = "ios", target_os = "android"));
-        let control_height = ui_px(if touch { 44. } else { 30. });
         let action_height = ui_px(if touch { 44. } else { 34. });
 
         let (active_tab, editing_index, add_input, edit_input) =
@@ -51,6 +50,10 @@ impl AgentCockpitApp {
                 .child(text)
         };
 
+        let is_dark = cx.theme().is_dark();
+        let fpal = floating_palette(is_dark);
+        let tile_bg = modal_tile_bg(is_dark);
+
         let preview = h_flex()
             .w_full()
             .min_w_0()
@@ -59,12 +62,10 @@ impl AgentCockpitApp {
             .items_center()
             .rounded(crate::theme::radius::surface())
             .when(!cfg!(target_os = "windows"), |d| d.rounded_smoothing_ios())
-            .border_1()
-            .border_color(accent.opacity(0.45))
-            .bg(pal.pill_bg)
+            .map(|g| settings_section(g, tile_bg, fpal.hairline))
             .child(
                 div()
-                    .size(ui_px(76.))
+                    .size(ui_px(64.))
                     .flex_shrink_0()
                     .rounded_full()
                     .bg(accent.opacity(if pal.is_dark { 0.14 } else { 0.10 }))
@@ -76,21 +77,21 @@ impl AgentCockpitApp {
                             id,
                             preset_state.visual_pose(),
                             pal.monochrome,
-                            72.,
+                            60.,
                         )
                     } else {
-                        pet_art::icon(None, draft.accent_rgb_u32(), 38.)
+                        pet_art::icon(None, draft.accent_rgb_u32(), 32.)
                     }),
             )
             .child(
                 v_flex()
                     .flex_1()
                     .min_w_0()
-                    .gap_1p5()
+                    .gap(px(2.))
                     .child(
                         div()
                             .truncate()
-                            .text_sm()
+                            .text_size(ui_px(14.))
                             .font_weight(FontWeight::SEMIBOLD)
                             .text_color(fg)
                             .child(if name.is_empty() {
@@ -101,154 +102,80 @@ impl AgentCockpitApp {
                     )
                     .when(!tagline.is_empty(), |column| {
                         column.child(div().text_xs().truncate().text_color(muted).child(tagline))
-                    })
+                    }),
+            )
+            .child(
+                h_flex()
+                    .flex_shrink_0()
+                    .items_center()
+                    .gap_2()
                     .child(
-                        h_flex()
-                            .w_full()
-                            .gap_2()
-                            .flex_wrap()
-                            .justify_start()
-                            .child(
-                                Button::new("bot-toggle-enabled")
-                                    .small()
-                                    .outline()
-                                    .rounded_full()
-                                    .h(control_height)
-                                    .px_3()
-                                    .toggled(draft.enabled)
-                                    .label(if draft.enabled {
-                                        label("Activo", "Active")
-                                    } else {
-                                        label("En pausa", "Paused")
-                                    })
-                                    .on_click(cx.listener(|this, _, _, cx| {
-                                        let draft = &mut this.bot_draft;
-                                        draft.enabled = !draft.enabled;
-                                        cx.notify();
-                                    })),
-                            )
-                            .child(
-                                Button::new("bot-icon-only")
-                                    .small()
-                                    .outline()
-                                    .rounded_full()
-                                    .h(control_height)
-                                    .px_3()
-                                    .toggled(selected.is_none())
-                                    .when(selected.is_none(), |b| b.bg(accent.opacity(0.15)))
-                                    .child(pet_art::icon(None, draft.accent_rgb_u32(), 16.))
-                                    .label(label("Solo icono", "Icon only"))
-                                    .on_click(cx.listener(|this, _, _, cx| {
-                                        this.bot_draft.use_icon();
-                                        cx.notify();
-                                    })),
-                            ),
+                        settings_soft_button(
+                            "bot-icon-only",
+                            label("Solo icono", "Icon only"),
+                            is_dark,
+                            fg,
+                        )
+                        .when(selected.is_none(), |b| {
+                            b.border_1().border_color(fpal.row_active_border)
+                        })
+                        .on_click(cx.listener(|this, _, _, cx| {
+                            this.bot_draft.use_icon();
+                            cx.notify();
+                        })),
+                    )
+                    .child(
+                        settings_switch(
+                            "bot-toggle-enabled",
+                            draft.enabled,
+                            label("Activo", "Active"),
+                            is_dark,
+                        )
+                        .on_click(cx.listener(|this, _, _, cx| {
+                            let draft = &mut this.bot_draft;
+                            draft.enabled = !draft.enabled;
+                            cx.notify();
+                        })),
                     ),
             );
 
         // Clean segmented pill tabs: Customize vs Memory (with live count badge).
         let mem_count = draft.memory_notes.len();
-        let tab_bar = h_flex()
+        let mem_label = format!("{} ({mem_count})", label("Memoria", "Memory"));
+        let tab_bar = settings_segmented_shell(is_dark)
             .w_full()
-            .p_1()
-            .gap_1()
-            .rounded_full()
-            .map(|group| settings_section(group, pal.pill_bg, pal.hairline))
             .child(
-                Button::new("bot-tab-customize")
-                    .small()
-                    .ghost()
-                    .flex_1()
-                    .h(ui_px(30.))
-                    .rounded_full()
-                    .when(active_tab == BotModalTab::Customize, |b| {
-                        b.bg(accent.opacity(if pal.is_dark { 0.24 } else { 0.16 }))
-                            .border_1()
-                            .border_color(accent.opacity(0.45))
-                    })
-                    .child(
-                        h_flex()
-                            .items_center()
-                            .justify_center()
-                            .gap_1p5()
-                            .child(
-                                Icon::new(LucideIconName::Sparkles)
-                                    .size(ui_px(13.))
-                                    .text_color(if active_tab == BotModalTab::Customize {
-                                        fg
-                                    } else {
-                                        muted
-                                    }),
-                            )
-                            .child(
-                                div()
-                                    .text_xs()
-                                    .font_weight(if active_tab == BotModalTab::Customize {
-                                        FontWeight::SEMIBOLD
-                                    } else {
-                                        FontWeight::MEDIUM
-                                    })
-                                    .text_color(if active_tab == BotModalTab::Customize {
-                                        fg
-                                    } else {
-                                        muted
-                                    })
-                                    .child(label("Personalizar", "Customize")),
-                            ),
-                    )
-                    .on_click(cx.listener(|_, _, _, cx| {
-                        cx.default_global::<BotModalUiState>().tab = BotModalTab::Customize;
-                        cx.notify();
-                    })),
+                settings_segment(
+                    "bot-tab-customize",
+                    active_tab == BotModalTab::Customize,
+                    label("Personalizar", "Customize"),
+                    is_dark,
+                    fg,
+                    muted,
+                )
+                .flex_1()
+                .child(label("Personalizar", "Customize"))
+                .on_click(cx.listener(|_, _, _, cx| {
+                    cx.default_global::<BotModalUiState>().tab = BotModalTab::Customize;
+                    cx.notify();
+                })),
             )
             .child(
-                Button::new("bot-tab-memory")
-                    .small()
-                    .ghost()
-                    .flex_1()
-                    .h(ui_px(30.))
-                    .rounded_full()
-                    .when(active_tab == BotModalTab::Memory, |b| {
-                        b.bg(accent.opacity(if pal.is_dark { 0.24 } else { 0.16 }))
-                            .border_1()
-                            .border_color(accent.opacity(0.45))
-                    })
-                    .child(
-                        h_flex()
-                            .items_center()
-                            .justify_center()
-                            .gap_1p5()
-                            .child(
-                                Icon::empty()
-                                    .data(desktop_pet::controls_memory_svg())
-                                    .size(ui_px(13.))
-                                    .text_color(if active_tab == BotModalTab::Memory {
-                                        fg
-                                    } else {
-                                        muted
-                                    }),
-                            )
-                            .child(
-                                div()
-                                    .text_xs()
-                                    .font_weight(if active_tab == BotModalTab::Memory {
-                                        FontWeight::SEMIBOLD
-                                    } else {
-                                        FontWeight::MEDIUM
-                                    })
-                                    .text_color(if active_tab == BotModalTab::Memory {
-                                        fg
-                                    } else {
-                                        muted
-                                    })
-                                    .child(format!("{} ({mem_count})", label("Memoria", "Memory"))),
-                            ),
-                    )
-                    .on_click(cx.listener(|this, _, window, cx| {
-                        this.ensure_bot_memory_inputs(window, cx);
-                        cx.default_global::<BotModalUiState>().tab = BotModalTab::Memory;
-                        cx.notify();
-                    })),
+                settings_segment(
+                    "bot-tab-memory",
+                    active_tab == BotModalTab::Memory,
+                    mem_label.clone(),
+                    is_dark,
+                    fg,
+                    muted,
+                )
+                .flex_1()
+                .child(mem_label)
+                .on_click(cx.listener(|this, _, window, cx| {
+                    this.ensure_bot_memory_inputs(window, cx);
+                    cx.default_global::<BotModalUiState>().tab = BotModalTab::Memory;
+                    cx.notify();
+                })),
             );
 
         // 3 Independent Toggleable Presets section (not linked to any specific pet).
@@ -812,6 +739,8 @@ impl AgentCockpitApp {
                     .gap_1p5()
                     .px_5()
                     .py_3()
+                    .border_t_1()
+                    .border_color(fpal.hairline)
                     .when_some(self.bot_notice.clone(), |col, note| {
                         col.child(div().text_xs().text_color(pal.err).child(note))
                     })

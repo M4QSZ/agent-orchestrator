@@ -41,6 +41,8 @@ pub(in crate::app) enum ActiveModal {
     Accessibility,
     ComputerControl,
     Vpn,
+    GameMode,
+    HelpShortcuts,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]

@@ -528,7 +528,12 @@ impl AgentCockpitApp {
         cx: &mut Context<Self>,
     ) -> impl IntoElement {
         let lang = self.ui_language;
+        let is_dark = cx.theme().is_dark();
+        let pal = floating_palette(is_dark);
+        let theme_pal = crate::theme::current_palette();
+        let fg = cx.theme().foreground;
         let muted = cx.theme().muted_foreground;
+        let tile_bg = modal_tile_bg(is_dark);
         let update = self
             .available_update
             .as_ref()
@@ -536,120 +541,116 @@ impl AgentCockpitApp {
 
         v_flex()
             .w_full()
-            .gap_2()
             .p_3()
-            .rounded(crate::theme::radius::surface()).when(!cfg!(target_os = "windows"), |d| d.rounded_smoothing_ios())
-            .bg(cx.theme().secondary)
-            .border_1()
-            .border_color(crate::theme::current_palette().border)
+            .gap_1()
+            .rounded(crate::theme::radius::surface())
+            .when(!cfg!(target_os = "windows"), |d| d.rounded_smoothing_ios())
+            .map(|g| settings_section(g, tile_bg, pal.hairline))
+            .child(modal_section_label(
+                tr(lang, "SOFTWARE UPDATES", "ACTUALIZACIONES DE SOFTWARE"),
+                muted,
+            ))
+            .child(settings_row(
+                format!("Cockpit v{CURRENT_VERSION}"),
+                self.update_check_status
+                    .clone()
+                    .map(Into::into)
+                    .or_else(|| {
+                        Some(
+                            tr(
+                                lang,
+                                "Check for new releases from GitHub.",
+                                "Busca nuevas versiones desde GitHub.",
+                            )
+                            .into(),
+                        )
+                    }),
+                settings_soft_button(
+                    "check-for-updates",
+                    if self.checking_update.requested() {
+                        tr(lang, "Checking…", "Buscando…")
+                    } else {
+                        tr(lang, "Check now", "Buscar ahora")
+                    },
+                    is_dark,
+                    fg,
+                )
+                .on_click(cx.listener(|this, _, _, cx| {
+                    if !this.checking_update.requested() && !this.update_installing {
+                        this.check_for_updates(true, cx);
+                    }
+                }))
+                .into_any_element(),
+                fg,
+                muted,
+            ))
             .child(
-                h_flex()
-                    .flex_wrap()
-                    .justify_between()
-                    .gap_2()
-                    .child(
-                        div()
-                            .text_xs()
-                            .font_weight(gpui::FontWeight::SEMIBOLD)
-                            .child(format!(
-                                "{} v{CURRENT_VERSION}",
-                                tr(lang, "Version", "Versión"),
-                            )),
-                    )
-                    .child(
-                        h_flex()
-                            .flex_wrap()
-                            .items_center()
-                            .gap_1()
-                            .child(
-                                Button::new("toggle-auto-updates")
-                                    .xsmall()
-                                    .outline()
-                                    .label(if self.auto_update_enabled {
-                                        tr(lang, "Auto-update: On", "Auto-actualizar: Sí")
-                                    } else {
-                                        tr(lang, "Auto-update: Off", "Auto-actualizar: No")
-                                    })
-                                    .tooltip(tr(
-                                        lang,
-                                        "Downloads new versions in the background and installs them when you quit Cockpit.",
-                                        "Descarga versiones nuevas en segundo plano y las instala al salir de Cockpit.",
-                                    ))
-                                    .on_click(cx.listener(|this, _, _, cx| {
-                                        let next = !this.auto_update_enabled;
-                                        match set_auto_update_enabled(next) {
-                                            Ok(()) => {
-                                                this.auto_update_enabled = next;
-                                                if next && is_packaged_install()
-                                                    && this.staged_update.is_none()
-                                                    && this.available_update.as_ref().is_some_and(|u| u.install_asset_url.is_some())
-                                                {
-                                                    this.start_update_install(false, cx);
-                                                }
-                                            }
-                                            Err(err) => this.update_check_status = Some(err),
-                                        }
-                                        cx.notify();
-                                    })),
+                div()
+                    .w_full()
+                    .border_t_1()
+                    .border_color(pal.hairline)
+                    .child(settings_row(
+                        tr(lang, "Automatic updates", "Actualizaciones automáticas"),
+                        Some(
+                            tr(
+                                lang,
+                                "Download new versions in the background and install on quit.",
+                                "Descarga versiones nuevas en segundo plano y las instala al salir.",
                             )
-                            .child(
-                                Button::new("open-whats-new")
-                                    .xsmall()
-                                    .ghost()
-                                    .icon(LucideIconName::Sparkles)
-                                    .label(tr(lang, "What's new", "Novedades"))
-                                    .tooltip(tr(
-                                        lang,
-                                        "See what was added in this version",
-                                        "Ver qué se agregó en esta versión",
-                                    ))
-                                    .on_click(cx.listener(|this, _, _, cx| {
-                                        this.active_modal = Some(ActiveModal::WhatsNew);
-                                        cx.notify();
-                                    })),
-                            )
-                            .child(
-                                Button::new("check-for-updates")
-                                    .xsmall()
-                                    .outline()
-                                    .icon(LucideIconName::RefreshCw)
-                                    .label(if self.checking_update.requested() {
-                                        tr(lang, "Checking…", "Buscando…")
-                                    } else {
-                                        tr(lang, "Check for updates", "Buscar actualizaciones")
-                                    })
-                                    .disabled(self.checking_update.requested() || self.update_installing)
-                                    .on_click(cx.listener(|this, _, _, cx| {
-                                        this.check_for_updates(true, cx);
-                                    })),
-                            ),
-                    ),
+                            .into(),
+                        ),
+                        settings_switch(
+                            "toggle-auto-updates",
+                            self.auto_update_enabled,
+                            tr(lang, "Automatic updates", "Actualizaciones automáticas"),
+                            is_dark,
+                        )
+                        .on_click(cx.listener(|this, _, _, cx| {
+                            let next = !this.auto_update_enabled;
+                            match set_auto_update_enabled(next) {
+                                Ok(()) => {
+                                    this.auto_update_enabled = next;
+                                    if next
+                                        && is_packaged_install()
+                                        && this.staged_update.is_none()
+                                        && this
+                                            .available_update
+                                            .as_ref()
+                                            .is_some_and(|u| u.install_asset_url.is_some())
+                                    {
+                                        this.start_update_install(false, cx);
+                                    }
+                                }
+                                Err(err) => this.update_check_status = Some(err),
+                            }
+                            cx.notify();
+                        }))
+                        .into_any_element(),
+                        fg,
+                        muted,
+                    )),
             )
-            .when_some(self.update_check_status.clone(), |card, status| {
-                card.child(div().text_xs().whitespace_normal().text_color(muted).child(status))
-            })
             .when(self.disk_binary_updated, |card| {
                 card.child(
-                    h_flex()
-                        .flex_wrap()
-                        .justify_between()
-                        .items_center()
-                        .gap_2()
-                        .child(div().text_xs().child(tr(
-                            lang,
-                            "Updated version ready on disk",
-                            "Versión actualizada lista para reiniciar",
-                        )))
-                        .child(
+                    div()
+                        .w_full()
+                        .border_t_1()
+                        .border_color(pal.hairline)
+                        .child(settings_row(
+                            tr(lang, "Update ready on disk", "Actualización lista en disco"),
+                            None,
                             Button::new("update-settings-disk-restart")
-                                .xsmall()
+                                .small()
                                 .primary()
-                                .icon(LucideIconName::RefreshCw)
+                                .rounded_full()
                                 .label(tr(lang, "Restart to update", "Reiniciar y actualizar"))
                                 .on_click(cx.listener(|this, _, _, cx| {
                                     this.restart_to_apply_disk_update(cx);
-                                })),
-                        ),
+                                }))
+                                .into_any_element(),
+                            fg,
+                            muted,
+                        )),
                 )
             })
             .when_some(update, |card, update| {
@@ -659,32 +660,49 @@ impl AgentCockpitApp {
                     .is_some_and(|s| s.version == update.latest_version);
                 let can_ota = update.install_asset_url.is_some();
                 card.child(
-                    h_flex()
-                        .flex_wrap()
-                        .justify_between()
-                        .items_center()
-                        .gap_2()
-                        .child(div().text_xs().child(format!(
-                            "{} v{}",
-                            tr(lang, "Update available", "Actualización disponible"),
-                            update.latest_version,
-                        )))
+                    div()
+                        .w_full()
+                        .border_t_1()
+                        .border_color(pal.hairline)
+                        .pt_2()
                         .child(
                             h_flex()
                                 .flex_wrap()
+                                .justify_between()
                                 .items_center()
-                                .gap_1()
-                                .when(can_ota, |row| {
-                                    row.child(self.update_install_button(
-                                        ("update-settings-install", 1usize),
-                                        is_staged,
-                                        cx,
-                                    ))
-                                })
-                                .child(self.update_download_button(
-                                    ("update-settings-download", 1usize),
-                                    update,
-                                )),
+                                .gap_2()
+                                .child(settings_status_text(
+                                    format!(
+                                        "{} v{}",
+                                        tr(lang, "Available", "Disponible"),
+                                        update.latest_version,
+                                    ),
+                                    theme_pal.ok,
+                                    fg,
+                                ))
+                                .child(
+                                    h_flex()
+                                        .flex_wrap()
+                                        .items_center()
+                                        .gap_1p5()
+                                        .when(can_ota, |row| {
+                                            row.child(
+                                                self.update_install_button(
+                                                    ("update-settings-install", 1usize),
+                                                    is_staged,
+                                                    cx,
+                                                )
+                                                .rounded_full(),
+                                            )
+                                        })
+                                        .child(
+                                            self.update_download_button(
+                                                ("update-settings-download", 1usize),
+                                                update,
+                                            )
+                                            .rounded_full(),
+                                        ),
+                                ),
                         ),
                 )
             })

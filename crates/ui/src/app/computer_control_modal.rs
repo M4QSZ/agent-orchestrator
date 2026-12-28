@@ -514,7 +514,8 @@ impl AgentCockpitApp {
                                                 .into_any_element()
                                             } else {
                                                 Button::new("cc-start-voice")
-                                                    .xsmall()
+                                                    .small()
+                                                    .h(ui_px(28.))
                                                     .rounded_full()
                                                     .primary()
                                                     .icon(LucideIconName::Mic)
@@ -773,7 +774,8 @@ impl AgentCockpitApp {
                                             )
                                             .child(
                                                 Button::new("cc-save-allowlist")
-                                                    .xsmall()
+                                                    .small()
+                                                    .h(ui_px(28.))
                                                     .primary()
                                                     .rounded_full()
                                                     .label(crate::i18n::tr(lang, "Save", "Guardar"))

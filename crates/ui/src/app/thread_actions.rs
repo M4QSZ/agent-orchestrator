@@ -636,12 +636,15 @@ impl AgentCockpitApp {
         }
         // Modo Juego / Offload: `self.game_mode` stays synced via `/juego`, settings IPC, and
         // background ticks (no synchronous disk read on the UI thread when sending a prompt).
-        if self.game_mode && self.coordinating()
+        if self.game_mode
+            && self.game_mode_routing.any_scope_enabled()
+            && self.coordinating()
             && let Some(peer) = self
-                .peers
-                .peers
-                .iter()
-                .find(|p| p.trusted)
+                .game_mode_routing
+                .target_peer_id
+                .as_deref()
+                .and_then(|id| self.peers.peers.iter().find(|p| p.id == id))
+                .or_else(|| self.peers.peers.iter().find(|p| p.trusted))
                 .or_else(|| self.peers.peers.first())
                 .cloned()
         {

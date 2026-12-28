@@ -1043,11 +1043,8 @@ impl AgentCockpitApp {
 
     pub(in crate::app) fn render_benchmarks_modal(&self, cx: &mut Context<Self>) -> impl IntoElement {
         let is_dark = cx.theme().is_dark();
-        let pal = floating_palette(is_dark);
         let fg = cx.theme().foreground;
         let muted = cx.theme().muted_foreground;
-        let surface = modal_surface_bg(is_dark);
-        let row_hover = pal.row_hover;
         let lang = self.ui_language;
         let active_tab = self.benchmarks_modal_tab;
 
@@ -1061,60 +1058,30 @@ impl AgentCockpitApp {
                     .flex_wrap()
                     .gap_2()
                     .child(
-                        h_flex()
-                            .p(ui_px(3.))
-                            .gap(ui_px(2.))
-                            .rounded_full()
-                            .map(|group| settings_section(group, surface, pal.hairline))
-                            .children(BenchmarksModalTab::ALL.into_iter().enumerate().map(
-                                |(ix, tab)| {
-                                    let sel = active_tab == tab;
-                                    div()
-                                        .id(("bench-modal-tab", ix))
-                                        .px_3()
-                                        .py(ui_px(4.))
-                                        .rounded_full()
-                                        .cursor_pointer()
-                                        .text_size(ui_px(11.5))
-                                        .font_weight(if sel {
-                                            gpui::FontWeight::SEMIBOLD
-                                        } else {
-                                            gpui::FontWeight::MEDIUM
-                                        })
-                                        .when(sel, |d| {
-                                            d.bg(pal.row_active)
-                                                .border_1()
-                                                .border_color(pal.row_active_border)
-                                                .text_color(fg)
-                                        })
-                                        .when(!sel, |d| {
-                                            d.border_1()
-                                                .border_color(rgba(0x00000000))
-                                                .text_color(muted)
-                                                .hover(move |s| s.bg(row_hover).text_color(fg))
-                                        })
-                                        .on_click(cx.listener(move |this, _, _, cx| {
-                                            this.benchmarks_modal_tab = tab;
-                                            cx.notify();
-                                        }))
-                                        .child(tab.label(lang))
-                                },
-                            )),
+                        settings_segmented_shell(is_dark).children(
+                            BenchmarksModalTab::ALL.into_iter().enumerate().map(|(ix, tab)| {
+                                let sel = active_tab == tab;
+                                let lbl = tab.label(lang);
+                                settings_segment(("bench-modal-tab", ix), sel, lbl, is_dark, fg, muted)
+                                    .child(lbl)
+                                    .on_click(cx.listener(move |this, _, _, cx| {
+                                        this.benchmarks_modal_tab = tab;
+                                        cx.notify();
+                                    }))
+                            }),
+                        ),
                     )
                     .child(
-                        Button::new("bench-modal-open-usage")
-                            .xsmall()
-                            .ghost()
-                            .icon(LucideIconName::Zap)
-                            .label(crate::i18n::tr(
-                                lang,
-                                "Usage and limits",
-                                "Usos y límites",
-                            ))
-                            .on_click(cx.listener(|this, _, _, cx| {
-                                this.active_modal = Some(ActiveModal::Usage);
-                                cx.notify();
-                            })),
+                        settings_soft_button(
+                            "bench-modal-open-usage",
+                            crate::i18n::tr(lang, "Usage & limits", "Usos y límites"),
+                            is_dark,
+                            fg,
+                        )
+                        .on_click(cx.listener(|this, _, _, cx| {
+                            this.active_modal = Some(ActiveModal::Usage);
+                            cx.notify();
+                        })),
                     ),
             )
             .when(active_tab == BenchmarksModalTab::RankingRouter, |col| {

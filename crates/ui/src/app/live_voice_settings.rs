@@ -129,7 +129,7 @@ impl AgentCockpitApp {
                         h_flex()
                             .w_full()
                             .items_center()
-                            .gap_1p5()
+                            .gap_2()
                             .child(
                                 div()
                                     .flex_1()
@@ -178,18 +178,20 @@ impl AgentCockpitApp {
                         muted,
                     ))
                     .child(
-                        settings_segmented_shell(is_dark)
-                            .flex_wrap()
-                            .children(LIVE_VOICE_VOICES.iter().enumerate().map(|(ix, &voice)| {
-                                let sel = cur_voice == voice;
-                                settings_segment(("lv-voice-pick", ix), sel, voice, is_dark, fg, muted)
-                                    .child(voice)
-                                    .on_click(cx.listener(move |this, _, _, cx| {
-                                        this.live_voice.config.voice_name = voice.to_string();
-                                        let _ = live_voice::save_config(&this.live_voice.config);
-                                        cx.notify();
-                                    }))
-                            })),
+                        h_flex().w_full().flex_wrap().child(
+                            settings_segmented_shell(is_dark)
+                                .flex_wrap()
+                                .children(LIVE_VOICE_VOICES.iter().enumerate().map(|(ix, &voice)| {
+                                    let sel = cur_voice == voice;
+                                    settings_segment(("lv-voice-pick", ix), sel, voice, is_dark, fg, muted)
+                                        .child(voice)
+                                        .on_click(cx.listener(move |this, _, _, cx| {
+                                            this.live_voice.config.voice_name = voice.to_string();
+                                            let _ = live_voice::save_config(&this.live_voice.config);
+                                            cx.notify();
+                                        }))
+                                })),
+                        ),
                     )
                     .child(settings_row(
                         crate::i18n::tr(lang, "Listening mode", "Modo de escucha"),

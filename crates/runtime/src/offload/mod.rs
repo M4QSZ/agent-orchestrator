@@ -32,6 +32,56 @@ pub use dispatch::{
 pub use inspector::{inspect_local_chats, inspect_remote_chats, watch_chat};
 
 const GAME_MODE_FILE: &str = "game_mode.json";
+const GAME_MODE_ROUTING_FILE: &str = "game_mode_routing.json";
+
+/// Configuración granular de **Modo Juego · IA remota**: qué fases delegar,
+/// a qué equipo emparejado y con qué modelo preferido.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct GameModeRoutingConfig {
+    /// Delegar lectura, búsqueda y análisis de archivos a la máquina remota.
+    pub delegate_read: bool,
+    /// Delegar edición y escritura de código a la máquina remota.
+    pub delegate_edit: bool,
+    /// Delegar ejecución de terminal, compilación y pruebas a la máquina remota.
+    pub delegate_execute: bool,
+    /// ID del equipo destino emparejado (`None` = elegir automáticamente el mejor par).
+    pub target_peer_id: Option<String>,
+    /// ID o etiqueta del modelo remoto preferido (`None` = automático / modelo actual).
+    pub target_model: Option<String>,
+}
+
+impl Default for GameModeRoutingConfig {
+    fn default() -> Self {
+        Self {
+            delegate_read: true,
+            delegate_edit: true,
+            delegate_execute: true,
+            target_peer_id: None,
+            target_model: None,
+        }
+    }
+}
+
+impl GameModeRoutingConfig {
+    pub fn any_scope_enabled(&self) -> bool {
+        self.delegate_read || self.delegate_edit || self.delegate_execute
+    }
+}
+
+/// Carga la configuración de enrutamiento remoto de Modo Juego.
+pub fn load_game_mode_routing() -> GameModeRoutingConfig {
+    std::fs::read(app_data_dir().join(GAME_MODE_ROUTING_FILE))
+        .ok()
+        .and_then(|b| serde_json::from_slice::<GameModeRoutingConfig>(&b).ok())
+        .unwrap_or_default()
+}
+
+/// Guarda la configuración de enrutamiento remoto de Modo Juego de forma atómica.
+pub fn save_game_mode_routing(cfg: &GameModeRoutingConfig) -> Result<(), String> {
+    let bytes = serde_json::to_vec_pretty(cfg).map_err(|e| e.to_string())?;
+    atomic_write_bytes(&app_data_dir().join(GAME_MODE_ROUTING_FILE), &bytes)
+}
 
 /// Indica si **Modo Juego** (derivar prompts y tareas pesadas a un equipo remoto emparejado)
 /// está activo.

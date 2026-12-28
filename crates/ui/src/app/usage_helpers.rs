@@ -416,163 +416,144 @@ impl AgentCockpitApp {
         let is_dark = cx.theme().is_dark();
         let pal = floating_palette(is_dark);
         let fg = cx.theme().foreground;
-        let selected = self.model_value_task;
+        let lang = self.ui_language;
+        let task = self.model_value_task.unwrap_or(TaskClass::CodingMedium);
         let muted = cx.theme().muted_foreground;
-        let surface = modal_surface_bg(is_dark);
         let tile_bg = modal_tile_bg(is_dark);
-        let row_hover = pal.row_hover;
+
+        let budgets = router::compute_engine_budgets(
+            &self.account_telemetry,
+            self.current_engine_cooldowns(),
+        );
+        let ranks = router::rank_model_values(
+            task,
+            &self.routing_candidates(),
+            &budgets,
+            &self.benchmarks,
+        );
 
         v_flex()
-            .p_3p5()
+            .w_full()
+            .p_3()
             .gap_2p5()
             .rounded(crate::theme::radius::surface())
             .when(!cfg!(target_os = "windows"), |d| d.rounded_smoothing_ios())
-            .border_1()
-            .border_color(pal.hairline)
-            .bg(surface)
+            .map(|g| settings_section(g, tile_bg, pal.hairline))
+            .child(modal_section_label(
+                crate::i18n::tr(lang, "AUTO ROUTER RANKING", "RANKING MODO AUTO"),
+                muted,
+            ))
             .child(
-                h_flex()
-                    .justify_between()
-                    .items_center()
-                    .gap_2()
-                    .child(
-                        v_flex()
-                            .gap_0p5()
-                            .child(modal_section_label("RANKING MODO AUTO", muted))
-                            .child(
-                                div()
-                                    .text_sm()
-                                    .font_weight(gpui::FontWeight::SEMIBOLD)
-                                    .text_color(fg)
-                                    .child(crate::i18n::t("Cost and benefit by task", "Costo-beneficio por tarea")),
-                            ),
-                    )
-                    .child(
-                        Button::new("toggle-model-value-ranking")
-                            .xsmall()
-                            .outline()
-                            .label(if selected.is_some() { "Ocultar modelos" } else { "Ver todos los modelos" })
-                            .on_click(cx.listener(|this, _, _, cx| {
-                                this.model_value_task = if this.model_value_task.is_some() {
-                                    None
-                                } else {
-                                    Some(TaskClass::CodingMedium)
-                                };
-                                cx.notify();
-                            })),
+                h_flex().w_full().flex_wrap().child(
+                    settings_segmented_shell(is_dark).flex_wrap().children(
+                        [
+                            (TaskClass::Simple, crate::i18n::tr(lang, "Read & summary", "Lectura y resumen")),
+                            (TaskClass::CodingMedium, crate::i18n::tr(lang, "Code & tests", "Código y pruebas")),
+                            (TaskClass::DeepArchitecture, crate::i18n::tr(lang, "Architecture", "Arquitectura")),
+                            (TaskClass::VisionOrMegaContext, crate::i18n::tr(lang, "Vision & long ctx", "Visión y contexto")),
+                        ]
+                        .into_iter()
+                        .enumerate()
+                        .map(|(index, (choice, label))| {
+                            let active = task == choice;
+                            settings_segment(("model-value-task", index), active, label, is_dark, fg, muted)
+                                .child(label)
+                                .on_click(cx.listener(move |this, _, _, cx| {
+                                    this.model_value_task = Some(choice);
+                                    cx.notify();
+                                }))
+                        }),
                     ),
+                ),
             )
-            .when_some(selected, |panel, task| {
-                let budgets = router::compute_engine_budgets(
-                    &self.account_telemetry,
-                    self.current_engine_cooldowns(),
-                );
-                let ranks = router::rank_model_values(
-                    task,
-                    &self.routing_candidates(),
-                    &budgets,
-                    &self.benchmarks,
-                );
-                panel
-                    .child(
+            .child(
+                div().text_size(ui_px(11.)).text_color(muted).child(format!(
+                    "{} {}",
+                    ranks.len(),
+                    crate::i18n::tr(
+                        lang,
+                        "models · Auto router priority by live quota, cost & speed",
+                        "modelos · Orden del Modo Auto por cuota, costo y velocidad",
+                    )
+                )),
+            )
+            .child(
+                v_flex()
+                    .id("model-value-rows")
+                    .w_full()
+                    .max_h(ui_px(360.))
+                    .overflow_y_scroll()
+                    .children(ranks.into_iter().enumerate().map(|(ix, row)| {
+                        let identity = format!("{} · {}", kind_short(row.kind), row.model_id);
+                        let evidence = if row.measured_runs == 0 {
+                            crate::i18n::tr(lang, "No local runs", "Sin corridas locales").to_owned()
+                        } else {
+                            format!(
+                                "{}/{} {}",
+                                row.pass_runs,
+                                row.measured_runs,
+                                crate::i18n::tr(lang, "passed", "exitosas")
+                            )
+                        };
+                        let tier = row.score.map_or_else(
+                            || row.tier.tag().to_owned(),
+                            |score| format!("{} · {score:.0}", row.tier.tag()),
+                        );
+                        let (t_fg, t_bg) = tier_badge_colors(row.tier.tag(), is_dark);
                         h_flex()
-                            .p(ui_px(2.))
-                            .gap(ui_px(2.))
-                            .flex_wrap()
-                            .rounded(crate::theme::radius::control())
-                            .bg(pal.pill_bg)
-                            .border_1()
-                            .border_color(pal.hairline)
-                            .children(
-                                [
-                                    (TaskClass::Simple, "Lectura y resumen"),
-                                    (TaskClass::CodingMedium, "Código y pruebas"),
-                                    (TaskClass::DeepArchitecture, "Arquitectura"),
-                                    (TaskClass::VisionOrMegaContext, "Visión y contexto"),
-                                ]
-                                .into_iter()
-                                .enumerate()
-                                .map(|(index, (choice, label))| {
-                                    let active = task == choice;
-                                    div()
-                                        .id(("model-value-task", index))
-                                        .px_2p5()
-                                        .py(ui_px(3.5))
-                                        .rounded(crate::theme::radius::compact())
-                                        .cursor_pointer()
-                                        .text_size(ui_px(11.))
-                                        .when(active, |d| {
-                                            d.bg(pal.pill_active_bg)
-                                                .text_color(fg)
-                                                .font_weight(gpui::FontWeight::SEMIBOLD)
-                                        })
-                                        .when(!active, |d| {
-                                            d.text_color(muted)
-                                                .hover(move |s| s.bg(row_hover).text_color(fg))
-                                        })
-                                        .on_click(cx.listener(move |this, _, _, cx| {
-                                            this.model_value_task = Some(choice);
-                                            cx.notify();
-                                        }))
-                                        .child(label)
-                                }),
-                            ),
-                    )
-                    .child(
-                        div().text_size(ui_px(11.)).text_color(muted).child(format!(
-                            "{} modelos · Orden del Modo Auto · Las rutas sin puntuación requieren verificación o disponibilidad.",
-                            ranks.len()
-                        )),
-                    )
-                    .child(
-                        v_flex().id("model-value-rows").max_h(ui_px(320.)).overflow_y_scroll().gap_1p5()
-                            .children(ranks.into_iter().map(|row| {
-                                let identity = format!("{} · {}", kind_short(row.kind), row.model_id);
-                                let evidence = if row.measured_runs == 0 {
-                                    "Sin corridas locales".to_owned()
-                                } else {
-                                    format!("{} de {} corridas exitosas", row.pass_runs, row.measured_runs)
-                                };
-                                let tier = row.score.map_or_else(
-                                    || row.tier.tag().to_owned(),
-                                    |score| format!("{} · {score:.0} pts", row.tier.tag()),
-                                );
+                            .flex_shrink_0()
+                            .w_full()
+                            .py(ui_px(8.))
+                            .when(ix > 0, |r| r.border_t_1().border_color(pal.hairline))
+                            .gap_3()
+                            .items_center()
+                            .justify_between()
+                            .child(
+                                v_flex()
+                                    .flex_1()
+                                    .min_w_0()
+                                    .gap(px(2.))
+                                    .child(
+                                        div()
+                                            .text_size(ui_px(12.5))
+                                            .font_weight(gpui::FontWeight::MEDIUM)
+                                            .text_color(fg)
+                                            .truncate()
+                                            .child(row.label),
+                                    )
+                                    .child(
+                                        div()
+                                            .text_size(ui_px(11.))
+                                            .text_color(muted)
+                                            .truncate()
+                                            .child(format!("{identity} · {evidence}")),
+                                    ),
+                            )
+                            .child(
                                 h_flex()
                                     .flex_shrink_0()
-                                    .px_2p5()
-                                    .py_1p5()
-                                    .gap_2()
                                     .items_center()
-                                    .justify_between()
-                                    .rounded(crate::theme::radius::control())
-                                    .bg(tile_bg)
-                                    .border_1()
-                                    .border_color(pal.hairline)
+                                    .gap_2()
                                     .child(
-                                        v_flex().flex_1().min_w_0()
-                                            .child(div().text_xs().font_weight(gpui::FontWeight::MEDIUM).text_color(fg).child(row.label))
-                                            .child(div().text_size(ui_px(10.)).text_color(muted).child(identity))
-                                            .child(div().text_size(ui_px(10.)).text_color(muted).child(format!("{evidence} · {}", row.note))),
+                                        div()
+                                            .text_size(ui_px(10.5))
+                                            .text_color(muted)
+                                            .child(row.cost_tier.tag()),
                                     )
                                     .child(
-                                        v_flex().flex_shrink_0().items_end().gap_0p5()
-                                            .child({
-                                                let (t_fg, t_bg) = tier_badge_colors(row.tier.tag(), is_dark);
-                                                div()
-                                                    .px_2()
-                                                    .py(ui_px(1.5))
-                                                    .rounded_full()
-                                                    .bg(t_bg)
-                                                    .text_size(ui_px(10.))
-                                                    .font_weight(gpui::FontWeight::SEMIBOLD)
-                                                    .text_color(t_fg)
-                                                    .child(tier)
-                                            })
-                                            .child(div().text_size(ui_px(10.)).text_color(muted).child(row.cost_tier.tag())),
-                                    )
-                            })),
-                    )
-            })
+                                        div()
+                                            .px_2()
+                                            .py(px(2.))
+                                            .rounded_full()
+                                            .bg(t_bg)
+                                            .text_size(ui_px(10.5))
+                                            .font_weight(gpui::FontWeight::SEMIBOLD)
+                                            .text_color(t_fg)
+                                            .child(tier),
+                                    ),
+                            )
+                    })),
+            )
     }
 
 }

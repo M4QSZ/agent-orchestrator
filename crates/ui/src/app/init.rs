@@ -886,6 +886,7 @@ impl AgentCockpitApp {
         #[cfg(target_os = "windows")]
         crate::windows_shell::set_gpu_blur_enabled(theme_gpu_blur);
         let initial_game_mode = orchestrator_runtime::offload::is_game_mode();
+        let initial_game_mode_routing = orchestrator_runtime::offload::load_game_mode_routing();
         let initial_eff_glass = theme_glass && !initial_game_mode && !theme_high_contrast;
         crate::theme::apply_theme_preset_full(
             theme_preset,
@@ -1265,6 +1266,7 @@ impl AgentCockpitApp {
             compact_busy: false,
             last_stream_save: std::time::Instant::now(),
             game_mode: initial_game_mode,
+            game_mode_routing: initial_game_mode_routing,
             diff_loading: false,
             diff_files: Vec::new(),
             diff_selected_lines: Vec::new(),

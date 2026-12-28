@@ -13,7 +13,6 @@ impl AgentCockpitApp {
         let theme_pal = crate::theme::current_palette();
         let fg = cx.theme().foreground;
         let muted = cx.theme().muted_foreground;
-        let surface = modal_surface_bg(is_dark);
         let tile_bg = modal_tile_bg(is_dark);
         let lang = self.ui_language;
 
@@ -25,122 +24,98 @@ impl AgentCockpitApp {
 
         v_flex()
             .w_full()
-            .p_3p5()
-            .gap_2p5()
+            .p_3()
+            .gap_2()
             .rounded(crate::theme::radius::surface())
             .when(!cfg!(target_os = "windows"), |d| d.rounded_smoothing_ios())
-            .map(|group| settings_section(group, surface, pal.hairline))
+            .map(|group| settings_section(group, tile_bg, pal.hairline))
+            .child(modal_section_label(
+                crate::i18n::tr(lang, "SUBAGENT ROUTING BY ROLE", "SUBAGENTES POR ROL"),
+                muted,
+            ))
             .child(
-                v_flex()
-                    .w_full()
-                    .gap_0p5()
-                    .child(modal_section_label(
-                        crate::i18n::tr(
-                            lang,
-                            "RECOMMENDED SUBAGENTS BY TASK",
-                            "SUBAGENTES RECOMENDADOS POR TAREA",
-                        ),
-                        muted,
-                    ))
-                    .child(
-                        div()
-                            .text_size(ui_px(11.))
-                            .text_color(muted)
-                            .child(crate::i18n::tr(
-                                lang,
-                                "Automatic per-role selection combining live quotas, cost tier and measured performance.",
-                                "Selección automática por rol combinando cuotas en vivo, costo y rendimiento medido.",
-                            )),
-                    ),
+                div()
+                    .text_xs()
+                    .text_color(muted)
+                    .whitespace_normal()
+                    .child(crate::i18n::tr(
+                        lang,
+                        "Automatic per-role selection combining live quotas, cost tier, and measured speed.",
+                        "Selección automática por rol combinando cuotas en vivo, costo y rendimiento medido.",
+                    )),
             )
             .child(
-                v_flex()
-                    .w_full()
-                    .gap_1p5()
-                    .children(sub_matrix.into_iter().enumerate().map(|(ix, rec)| {
-                        let rec_kind = match rec.engine {
-                            "claude" => AgentKind::ClaudeCode,
-                            "codex" => AgentKind::CodexCli,
-                            "agy" => AgentKind::Antigravity,
-                            _ => AgentKind::OpenCode,
-                        };
-                        let rec_hint = format!("{} {}", rec.model, rec.label);
-                        let rec_brand = if theme_pal.monochrome {
-                            theme_pal.primary
-                        } else {
-                            crate::usage_ring::brand_accent_for_model(
-                                rec_kind,
-                                &rec_hint,
-                                is_dark,
-                            )
-                        };
-                        h_flex()
-                            .id(("sub-rec", ix))
-                            .w_full()
-                            .px_2p5()
-                            .py_2()
-                            .rounded(crate::theme::radius::control())
-                            .bg(tile_bg)
-                            .border_1()
-                            .border_color(pal.hairline)
-                            .justify_between()
-                            .items_center()
-                            .gap_2()
-                            .child(
-                                v_flex()
-                                    .flex_1()
-                                    .min_w_0()
-                                    .gap_0p5()
-                                    .child(
-                                        div()
-                                            .text_xs()
-                                            .font_weight(gpui::FontWeight::SEMIBOLD)
-                                            .text_color(fg)
-                                            .child(rec.role),
-                                    )
-                                    .child(
-                                        div()
-                                            .text_size(ui_px(10.5))
-                                            .text_color(muted)
-                                            .child(rec.why),
-                                    ),
-                            )
-                            .child(
-                                h_flex()
-                                    .flex_shrink_0()
-                                    .px_2p5()
-                                    .py(ui_px(3.))
-                                    .gap_1p5()
-                                    .items_center()
-                                    .rounded_full()
-                                    .bg(pal.pill_active_bg)
-                                    .border_1()
-                                    .border_color(pal.hairline)
-                                    .child(crate::usage_ring::provider_mark_for_model(
-                                        rec_kind,
-                                        &rec_hint,
-                                        rec_brand,
-                                        12.5,
-                                    ))
-                                    .child(
-                                        div()
-                                            .text_size(ui_px(10.5))
-                                            .font_weight(gpui::FontWeight::MEDIUM)
-                                            .text_color(fg)
-                                            .child(format!(
-                                                "{} · {}",
-                                                rec.engine.to_uppercase(),
-                                                rec.label
-                                            )),
-                                    )
-                                    .child(
-                                        div()
-                                            .text_size(ui_px(10.))
-                                            .text_color(muted)
-                                            .child(router::quota_label(rec.engine_remaining_pct)),
-                                    ),
-                            )
-                    })),
+                v_flex().w_full().children(sub_matrix.into_iter().enumerate().map(|(ix, rec)| {
+                    let rec_kind = match rec.engine {
+                        "claude" => AgentKind::ClaudeCode,
+                        "codex" => AgentKind::CodexCli,
+                        "agy" => AgentKind::Antigravity,
+                        _ => AgentKind::OpenCode,
+                    };
+                    let rec_hint = format!("{} {}", rec.model, rec.label);
+                    let rec_brand = if theme_pal.monochrome {
+                        theme_pal.primary
+                    } else {
+                        crate::usage_ring::brand_accent_for_model(rec_kind, &rec_hint, is_dark)
+                    };
+                    h_flex()
+                        .id(("sub-rec", ix))
+                        .w_full()
+                        .py(ui_px(9.))
+                        .when(ix > 0, |r| r.border_t_1().border_color(pal.hairline))
+                        .justify_between()
+                        .items_center()
+                        .gap_3()
+                        .child(
+                            v_flex()
+                                .flex_1()
+                                .min_w_0()
+                                .gap(px(2.))
+                                .child(
+                                    div()
+                                        .text_size(ui_px(13.))
+                                        .font_weight(gpui::FontWeight::MEDIUM)
+                                        .text_color(fg)
+                                        .child(rec.role),
+                                )
+                                .child(
+                                    div()
+                                        .text_size(ui_px(11.5))
+                                        .text_color(muted)
+                                        .truncate()
+                                        .child(rec.why),
+                                ),
+                        )
+                        .child(
+                            h_flex()
+                                .flex_shrink_0()
+                                .items_center()
+                                .gap_1p5()
+                                .px_2p5()
+                                .py(ui_px(4.))
+                                .rounded_full()
+                                .bg(pal.pill_bg)
+                                .child(crate::usage_ring::provider_mark_for_model(
+                                    rec_kind,
+                                    &rec_hint,
+                                    rec_brand,
+                                    13.,
+                                ))
+                                .child(
+                                    div()
+                                        .text_size(ui_px(11.5))
+                                        .font_weight(gpui::FontWeight::MEDIUM)
+                                        .text_color(fg)
+                                        .child(rec.label),
+                                )
+                                .child(
+                                    div()
+                                        .text_size(ui_px(10.5))
+                                        .text_color(muted)
+                                        .child(router::quota_label(rec.engine_remaining_pct)),
+                                ),
+                        )
+                })),
             )
     }
 
@@ -153,7 +128,6 @@ impl AgentCockpitApp {
         let theme_pal = crate::theme::current_palette();
         let fg = cx.theme().foreground;
         let muted = cx.theme().muted_foreground;
-        let surface = modal_surface_bg(is_dark);
         let tile_bg = modal_tile_bg(is_dark);
         let lang = self.ui_language;
 
@@ -173,313 +147,219 @@ impl AgentCockpitApp {
                         .unwrap_or(std::cmp::Ordering::Equal)
                 })
                 .then_with(|| {
-                    let la = if a.avg_latency_ms == 0 {
-                        u64::MAX
-                    } else {
-                        a.avg_latency_ms
-                    };
-                    let lb = if b.avg_latency_ms == 0 {
-                        u64::MAX
-                    } else {
-                        b.avg_latency_ms
-                    };
+                    let la = if a.avg_latency_ms == 0 { u64::MAX } else { a.avg_latency_ms };
+                    let lb = if b.avg_latency_ms == 0 { u64::MAX } else { b.avg_latency_ms };
                     la.cmp(&lb)
                 })
         });
         let bench_notice = self.bench_notice.clone().unwrap_or_else(|| {
             crate::i18n::tr(
                 lang,
-                "Real results update automatically with each chat and when running the live comparison.",
-                "Los resultados reales se actualizan automáticamente en cada chat y al ejecutar la comparativa en vivo.",
+                "Measured automatically during chats or on demand.",
+                "Se mide automáticamente en tus chats o al ejecutar la prueba.",
             )
             .into()
         });
 
         v_flex()
             .w_full()
-            .gap_3()
-            // 1-click Blind A/B comparison card
-            .child(
-                h_flex()
-                    .w_full()
-                    .px_3p5()
-                    .py_3()
-                    .rounded(crate::theme::radius::surface())
-                    .when(!cfg!(target_os = "windows"), |d| d.rounded_smoothing_ios())
-                    .map(|group| settings_section(group, surface, pal.hairline))
-                    .items_center()
-                    .justify_between()
-                    .flex_wrap()
-                    .gap_2()
-                    .child(
-                        v_flex()
-                            .flex_1()
-                            .min_w(ui_px(200.))
-                            .gap_0p5()
-                            .child(modal_section_label(
-                                crate::i18n::tr(lang, "BLIND A/B TEST", "PRUEBA A/B CIEGA"),
-                                muted,
-                            ))
-                            .child(
-                                div()
-                                    .text_xs()
-                                    .text_color(muted)
-                                    .child(crate::i18n::tr(
-                                        lang,
-                                        "Compare two models side by side without revealing their names until you vote.",
-                                        "Compara dos modelos cara a cara sin revelar sus nombres hasta que votes.",
-                                    )),
-                            ),
-                    )
-                    .child(
-                        Button::new("bench-modal-open-ab")
-                            .xsmall()
-                            .primary()
-                            .icon(LucideIconName::Sparkles)
-                            .label(crate::i18n::tr(
-                                lang,
-                                "Blind A/B comparison",
-                                "Comparativa A/B ciega",
-                            ))
-                            .on_click(cx.listener(|this, _, _, cx| {
-                                this.active_modal = Some(ActiveModal::BlindCompare);
-                                cx.notify();
-                            })),
-                    ),
-            )
-            // Live benchmark suite & empirical history
+            .gap_3p5()
+            // Blind A/B + Live Suite actions in one clean card
             .child(
                 v_flex()
                     .w_full()
-                    .p_3p5()
-                    .gap_2p5()
+                    .p_3()
+                    .gap_1()
                     .rounded(crate::theme::radius::surface())
                     .when(!cfg!(target_os = "windows"), |d| d.rounded_smoothing_ios())
-                    .map(|group| settings_section(group, surface, pal.hairline))
-                    .child(
-                        h_flex()
-                            .w_full()
-                            .justify_between()
-                            .items_center()
-                            .flex_wrap()
-                            .gap_2()
-                            .child(
-                                v_flex()
-                                    .flex_1()
-                                    .min_w_0()
-                                    .gap_0p5()
-                                    .child(modal_section_label(
-                                        crate::i18n::tr(
-                                            lang,
-                                            "LIVE BENCHMARKS",
-                                            "BENCHMARKS EN VIVO",
-                                        ),
-                                        muted,
-                                    ))
-                                    .child(
-                                        h_flex()
-                                            .items_center()
-                                            .gap_1p5()
-                                            .child(
-                                                Icon::new(LucideIconName::Sparkles)
-                                                    .size(ui_px(13.))
-                                                    .text_color(muted),
-                                            )
-                                            .child(
-                                                div()
-                                                    .text_sm()
-                                                    .font_weight(gpui::FontWeight::SEMIBOLD)
-                                                    .text_color(fg)
-                                                    .child(crate::i18n::tr(
-                                                        lang,
-                                                        "Real Comparison & History",
-                                                        "Comparativa Real e Historial",
-                                                    )),
-                                            ),
-                                    )
-                                    .child(
-                                        div()
-                                            .text_size(ui_px(11.))
-                                            .text_color(muted)
-                                            .child(bench_notice),
-                                    ),
+                    .map(|group| settings_section(group, tile_bg, pal.hairline))
+                    .child(modal_section_label(
+                        crate::i18n::tr(lang, "BENCHMARK TOOLS", "HERRAMIENTAS DE COMPARATIVA"),
+                        muted,
+                    ))
+                    .child(settings_row(
+                        crate::i18n::tr(lang, "Blind A/B comparison", "Comparativa A/B ciega"),
+                        Some(
+                            crate::i18n::tr(
+                                lang,
+                                "Compare two models side by side without revealing their names until you vote.",
+                                "Compara dos modelos cara a cara sin revelar sus nombres hasta que votes.",
                             )
-                            .child(
+                            .into(),
+                        ),
+                        settings_soft_button(
+                            "bench-modal-open-ab",
+                            crate::i18n::tr(lang, "Open A/B", "Abrir A/B"),
+                            is_dark,
+                            fg,
+                        )
+                        .on_click(cx.listener(|this, _, _, cx| {
+                            this.active_modal = Some(ActiveModal::BlindCompare);
+                            cx.notify();
+                        }))
+                        .into_any_element(),
+                        fg,
+                        muted,
+                    ))
+                    .child(
+                        div()
+                            .w_full()
+                            .border_t_1()
+                            .border_color(pal.hairline)
+                            .child(settings_row(
+                                crate::i18n::tr(lang, "Live benchmark suite", "Comparativa real en vivo"),
+                                Some(bench_notice.into()),
                                 Button::new("run-live-bench-btn")
-                                    .xsmall()
+                                    .small()
                                     .primary()
-                                    .icon(LucideIconName::Zap)
+                                    .rounded_full()
+                                    .loading(self.bench_running)
+                                    .disabled(self.bench_running)
                                     .label(if self.bench_running {
-                                        crate::i18n::tr(
-                                            lang,
-                                            "Testing models…",
-                                            "Probando modelos…",
-                                        )
+                                        crate::i18n::tr(lang, "Testing…", "Probando…")
                                     } else {
-                                        crate::i18n::tr(
-                                            lang,
-                                            "Run live comparison",
-                                            "Ejecutar comparativa real",
-                                        )
+                                        crate::i18n::tr(lang, "Run suite", "Ejecutar")
                                     })
                                     .on_click(cx.listener(|this, _, _, cx| {
                                         this.run_benchmark_async(cx);
-                                    })),
-                            ),
-                    )
-                    .when(!self.bench_outcomes.is_empty(), |col| {
-                        col.child(
-                            v_flex()
+                                    }))
+                                    .into_any_element(),
+                                fg,
+                                muted,
+                            )),
+                    ),
+            )
+            // Latest live run results
+            .when(!self.bench_outcomes.is_empty(), |col| {
+                col.child(
+                    v_flex()
+                        .w_full()
+                        .p_3()
+                        .gap_1()
+                        .rounded(crate::theme::radius::surface())
+                        .when(!cfg!(target_os = "windows"), |d| d.rounded_smoothing_ios())
+                        .map(|group| settings_section(group, tile_bg, pal.hairline))
+                        .child(modal_section_label(
+                            crate::i18n::tr(lang, "LATEST RUN", "ÚLTIMA EJECUCIÓN"),
+                            muted,
+                        ))
+                        .children(self.bench_outcomes.iter().enumerate().map(|(ix, o)| {
+                            h_flex()
+                                .id(("bench-last", ix))
                                 .w_full()
-                                .gap_1()
-                                .child(modal_section_label(
-                                    crate::i18n::tr(
-                                        lang,
-                                        "LATEST LIVE COMPARISON",
-                                        "ÚLTIMA COMPARATIVA EN VIVO",
-                                    ),
-                                    muted,
-                                ))
-                                .children(self.bench_outcomes.iter().enumerate().map(|(ix, o)| {
+                                .py(ui_px(7.))
+                                .when(ix > 0, |r| r.border_t_1().border_color(pal.hairline))
+                                .justify_between()
+                                .items_center()
+                                .gap_2()
+                                .child(
                                     h_flex()
-                                        .id(("bench-last", ix))
-                                        .w_full()
-                                        .px_2p5()
-                                        .py_1p5()
-                                        .rounded(crate::theme::radius::control())
-                                        .bg(tile_bg)
-                                        .border_1()
-                                        .border_color(pal.hairline)
-                                        .justify_between()
+                                        .flex_1()
+                                        .min_w_0()
                                         .items_center()
                                         .gap_2()
-                                        .child(
-                                            h_flex()
-                                                .flex_1()
-                                                .min_w_0()
-                                                .items_center()
-                                                .gap_1p5()
-                                                .child(status_dot(if o.passed {
-                                                    theme_pal.ok
-                                                } else {
-                                                    theme_pal.err
-                                                }))
-                                                .child(
-                                                    div()
-                                                        .flex_1()
-                                                        .min_w_0()
-                                                        .truncate()
-                                                        .text_xs()
-                                                        .text_color(fg)
-                                                        .child(format!(
-                                                            "{} · {} ({})",
-                                                            o.engine,
-                                                            o.label,
-                                                            if o.passed { "PASS" } else { "FAIL" }
-                                                        )),
-                                                ),
-                                        )
+                                        .child(status_dot(if o.passed { theme_pal.ok } else { theme_pal.err }))
                                         .child(
                                             div()
-                                                .text_size(ui_px(10.5))
-                                                .text_color(if o.passed {
-                                                    theme_pal.ok
-                                                } else {
-                                                    theme_pal.err
-                                                })
-                                                .child(format!(
-                                                    "{}ms · {} tok · {:.0}%",
-                                                    o.latency_ms, o.total_tokens, o.score_pct
-                                                )),
-                                        )
-                                })),
-                        )
-                    })
-                    .when(!bench_rows.is_empty(), |col| {
-                        col.child(
-                            v_flex()
-                                .w_full()
-                                .gap_1()
-                                .child(modal_section_label(
-                                    crate::i18n::tr(
-                                        lang,
-                                        "EMPIRICAL HISTORY BY MODEL",
-                                        "HISTORIAL EMPÍRICO POR MODELO",
-                                    ),
-                                    muted,
-                                ))
-                                .children(bench_rows.into_iter().take(12).enumerate().map(
-                                    |(ix, b)| {
-                                        h_flex()
-                                            .id(("bench-hist", ix))
-                                            .w_full()
-                                            .px_2p5()
-                                            .py_1p5()
-                                            .rounded(crate::theme::radius::control())
-                                            .bg(tile_bg)
-                                            .border_1()
-                                            .border_color(pal.hairline)
-                                            .justify_between()
-                                            .items_center()
-                                            .gap_2()
-                                            .child(
-                                                div()
-                                                    .flex_1()
-                                                    .min_w_0()
-                                                    .text_xs()
-                                                    .text_color(fg)
-                                                    .truncate()
-                                                    .child(format!(
-                                                        "{} · {} [{}]",
-                                                        kind_short(b.kind),
-                                                        b.label,
-                                                        b.cost_tier.tag()
-                                                    )),
-                                            )
-                                            .child(
-                                                div()
-                                                    .flex_shrink_0()
-                                                    .text_size(ui_px(10.5))
-                                                    .text_color(muted)
-                                                    .child(format!(
-                                                        "{}/{} ok · {} ms · {} tok",
-                                                        b.pass_runs,
-                                                        b.measured_runs,
-                                                        b.avg_latency_ms,
-                                                        b.avg_tokens
-                                                    )),
-                                            )
-                                    },
+                                                .flex_1()
+                                                .min_w_0()
+                                                .truncate()
+                                                .text_size(ui_px(12.5))
+                                                .text_color(fg)
+                                                .child(format!("{} · {}", o.engine, o.label)),
+                                        ),
+                                )
+                                .child(
+                                    div()
+                                        .flex_shrink_0()
+                                        .font_family(crate::theme::MONO_FONT)
+                                        .text_size(ui_px(11.))
+                                        .text_color(if o.passed {
+                                            gpui::rgb_to_hsla(theme_pal.ok)
+                                        } else {
+                                            gpui::rgb_to_hsla(theme_pal.err)
+                                        })
+                                        .child(format!(
+                                            "{}ms · {} tok · {:.0}%",
+                                            o.latency_ms, o.total_tokens, o.score_pct
+                                        )),
+                                )
+                        })),
+                )
+            })
+            // Empirical history table
+            .child(
+                v_flex()
+                    .w_full()
+                    .p_3()
+                    .gap_1()
+                    .rounded(crate::theme::radius::surface())
+                    .when(!cfg!(target_os = "windows"), |d| d.rounded_smoothing_ios())
+                    .map(|group| settings_section(group, tile_bg, pal.hairline))
+                    .child(modal_section_label(
+                        crate::i18n::tr(lang, "EMPIRICAL HISTORY", "HISTORIAL EMPÍRICO"),
+                        muted,
+                    ))
+                    .when(bench_rows.is_empty(), |sec| {
+                        sec.child(
+                            div()
+                                .py_4()
+                                .text_xs()
+                                .text_color(muted)
+                                .child(crate::i18n::tr(
+                                    lang,
+                                    "No empirical runs yet. Use Cockpit normally or click Run suite above.",
+                                    "Sin mediciones empíricas todavía. Usa Cockpit normalmente o pulsa Ejecutar arriba.",
                                 )),
                         )
                     })
-                    .when(
-                        self.bench_outcomes.is_empty()
-                            && self
-                                .benchmarks
-                                .entries
-                                .values()
-                                .all(|e| e.measured_runs == 0),
-                        |col| {
-                            col.child(
+                    .children(bench_rows.into_iter().take(12).enumerate().map(|(ix, b)| {
+                        h_flex()
+                            .id(("bench-hist", ix))
+                            .w_full()
+                            .py(ui_px(7.))
+                            .when(ix > 0, |r| r.border_t_1().border_color(pal.hairline))
+                            .justify_between()
+                            .items_center()
+                            .gap_2()
+                            .child(
                                 div()
-                                    .w_full()
-                                    .px_2p5()
-                                    .py_3()
-                                    .rounded(crate::theme::radius::control())
-                                    .bg(tile_bg)
-                                    .border_1()
-                                    .border_color(pal.hairline)
-                                    .text_size(ui_px(11.))
-                                    .text_color(muted)
-                                    .child(crate::i18n::tr(
-                                        lang,
-                                        "No empirical runs recorded yet. Click \"Run live comparison\" to benchmark your connected models.",
-                                        "Sin ejecuciones empíricas todavía. Pulsa «Ejecutar comparativa real» para medir tus modelos conectados.",
-                                    )),
+                                    .flex_1()
+                                    .min_w_0()
+                                    .truncate()
+                                    .text_size(ui_px(12.5))
+                                    .text_color(fg)
+                                    .child(format!("{} · {}", kind_short(b.kind), b.label)),
                             )
-                        },
-                    ),
+                            .child(
+                                h_flex()
+                                    .flex_shrink_0()
+                                    .items_center()
+                                    .gap_2()
+                                    .child(
+                                        div()
+                                            .font_family(crate::theme::MONO_FONT)
+                                            .text_size(ui_px(11.))
+                                            .text_color(muted)
+                                            .child(format!(
+                                                "{:.0}% · {}ms · {}x",
+                                                b.pass_rate_pct(),
+                                                b.avg_latency_ms,
+                                                b.measured_runs
+                                            )),
+                                    )
+                                    .child(
+                                        div()
+                                            .px_2()
+                                            .py(px(2.))
+                                            .rounded_full()
+                                            .bg(pal.pill_bg)
+                                            .text_size(ui_px(10.))
+                                            .text_color(muted)
+                                            .child(b.cost_tier.tag()),
+                                    ),
+                            )
+                    })),
             )
     }
 }

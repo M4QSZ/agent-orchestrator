@@ -349,6 +349,7 @@ pub struct AgentCockpitApp {
     pub(in crate::app) compact_busy: bool,
     pub(in crate::app) last_stream_save: std::time::Instant,
     pub(in crate::app) game_mode: bool,
+    pub(in crate::app) game_mode_routing: orchestrator_runtime::offload::GameModeRoutingConfig,
     pub(in crate::app) diff_loading: bool,
     pub(in crate::app) diff_files: Vec<DiffFileEntry>,
     pub(in crate::app) diff_selected_lines: Vec<ParsedDiffLine>,

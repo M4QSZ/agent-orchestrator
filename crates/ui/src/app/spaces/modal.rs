@@ -112,7 +112,12 @@ impl AgentCockpitApp {
                     .cursor_pointer()
                     .tooltip(move |window, cx| make_wrapped_tooltip(tip.into(), window, cx))
                     .hover(move |s| s.border_color(primary).text_color(primary))
-                    .child(Icon::empty().data(def.svg).size(ui_px(16.)))
+                    .child(
+                        Icon::empty()
+                            .data(def.svg)
+                            .size(ui_px(16.))
+                            .text_color(if picked { primary } else { muted }),
+                    )
                     .on_click(cx.listener(move |this, _, w, cx| {
                         let value = format!(":{key}");
                         field.update(cx, |inp, cx| inp.set_value(value.clone(), w, cx));
@@ -147,7 +152,11 @@ impl AgentCockpitApp {
                     .text_color(if picked { primary } else { muted })
                     .cursor_pointer()
                     .hover(move |s| s.border_color(primary).text_color(primary))
-                    .child(Icon::new(glyph.clone()).size(ui_px(15.)))
+                    .child(
+                        Icon::new(glyph.clone())
+                            .size(ui_px(15.))
+                            .text_color(if picked { primary } else { muted }),
+                    )
                     .on_click(cx.listener(move |this, _, _, cx| {
                         if this
                             .spaces

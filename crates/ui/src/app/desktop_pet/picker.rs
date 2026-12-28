@@ -152,38 +152,33 @@ pub(crate) fn picker<V: 'static>(
         (PetStyle::Glass, ("Dark Glass + Neon", "Cristal + Neón")),
         (PetStyle::Flat, ("Flat Glyphs", "Glifos Planos")),
     ];
-    let style_row = section(label(("Style", "Estilo"))).child(choices().gap_1p5().children(
-        style_tabs.into_iter().enumerate().map(|(i, (tab_style, names))| {
-            let on = style == tab_style;
-            let text = label(names);
-            let next = ActiveDesign::switch_style(tab_style, base.color());
-            let next_id = next.id();
-            let next_color = next.color();
-            div()
-                .id(("pet-style", i))
-                .role(Role::Button)
-                .aria_label(text)
-                .aria_toggled(if on { Toggled::True } else { Toggled::False })
-                .focusable().tab_stop(true)
-                .px_2p5()
-                .py_1()
-                .rounded(ui_px(9.))
-                .border_1()
-                .border_color(if on { fg } else { muted.opacity(0.22) })
-                .bg(if on { muted.opacity(0.20) } else { muted.opacity(0.07) })
-                .text_xs()
-                .font_weight(if on { FontWeight::SEMIBOLD } else { FontWeight::MEDIUM })
-                .text_color(if on { fg } else { muted })
-                .cursor_pointer()
-                .hover(move |s| s.bg(muted.opacity(0.18)).text_color(fg))
-                .focus_visible(move |s| s.border_color(fg).bg(muted.opacity(0.22)))
-                .on_click(cx.listener(move |view, _, _, cx| {
-                    apply(view, Some(next_id.clone()), next_color, cx);
-                    cx.notify();
-                }))
-                .child(text)
-        }),
-    ));
+    let is_dark = cx.theme().is_dark();
+    let style_row = section(label(("Style", "Estilo"))).child(
+        h_flex().w_full().flex_wrap().child(
+            crate::app::settings_primitives::settings_segmented_shell(is_dark).children(
+                style_tabs.into_iter().enumerate().map(|(i, (tab_style, names))| {
+                    let on = style == tab_style;
+                    let text = label(names);
+                    let next = ActiveDesign::switch_style(tab_style, base.color());
+                    let next_id = next.id();
+                    let next_color = next.color();
+                    crate::app::settings_primitives::settings_segment(
+                        ("pet-style", i),
+                        on,
+                        text,
+                        is_dark,
+                        fg,
+                        muted,
+                    )
+                    .child(text)
+                    .on_click(cx.listener(move |view, _, _, cx| {
+                        apply(view, Some(next_id.clone()), next_color, cx);
+                        cx.notify();
+                    }))
+                }),
+            ),
+        ),
+    );
 
     let colors = [
         ("Pearl", "Perla"), ("Pink", "Rosa"), ("Orchid", "Orquídea"), ("Violet", "Violeta"),

@@ -177,6 +177,14 @@ impl AgentCockpitApp {
                 LucideIconName::Close,
                 crate::i18n::tr(lang, "Trash", "Papelera").into(),
             ),
+            ActiveModal::GameMode => (
+                LucideIconName::Monitor,
+                crate::i18n::tr(lang, "Game Mode · Remote AI", "Modo Juego · IA remota").into(),
+            ),
+            ActiveModal::HelpShortcuts => (
+                LucideIconName::Wrench,
+                crate::i18n::tr(lang, "Help & shortcuts", "Ayuda y atajos").into(),
+            ),
         }
     }
 }
