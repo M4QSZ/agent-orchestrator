@@ -743,6 +743,14 @@ fn adaptive_calibration_style_profile_and_context_markov() {
         typed_usage.session_consecutive_rejects,
         typed_usage.tier_calibration_entry(SuggestionTier::DomainWord),
     ));
+    // Even lexicon-level DomainWord (raw 255) with >=3-char suffix must never starve under max penalty.
+    assert!(passes_interaction_cost_gate(
+        SuggestionTier::DomainWord,
+        255 + typed_usage.tier_score_adjustment(SuggestionTier::DomainWord),
+        5,
+        typed_usage.session_consecutive_rejects,
+        typed_usage.tier_calibration_entry(SuggestionTier::DomainWord),
+    ));
 
     // 3. Context-boosted interpolated Markov prefers active-turn domain word on tied habits.
     let mut m_usage = AutocompleteUsage::default();

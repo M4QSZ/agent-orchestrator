@@ -119,7 +119,11 @@ pub(super) const VOCAB_ES: &[&str] = &[
     "turno", "turnos", "unir", "usar", "usando", "usuario", "usuarios", "utilizar", "validación",
     "validar", "validando", "valor", "velocidad", "ventana", "ventanas", "verdad", "verificación",
     "verificar", "verificando", "verifiques", "versión", "versiones", "video", "visualización",
-    "volver", "worktree",
+    "volver", "worktree", "commit", "commits", "merge", "branch", "shader", "shaders", "deploy",
+    "frontend", "backend", "endpoint", "endpoints", "webhook", "payload", "schema", "sidebar",
+    "tooltip", "popover", "modal", "canvas", "layout", "viewport", "blender", "roblox", "luau",
+    "docker", "supabase", "postgres", "sqlite", "github", "claude", "codex", "gemini", "opencode",
+    "antigravity", "diccionario", "vocabulario", "compositor", "autocorrección", "bilingüe",
 ];
 
 pub(super) const VOCAB_EN: &[&str] = &[
@@ -179,5 +183,8 @@ pub(super) const VOCAB_EN: &[&str] = &[
     "updating", "upgrade", "upload", "usage", "user", "users", "usually", "validation", "variable",
     "variables", "verification", "verify", "verifying", "version", "viewport", "visibility",
     "warning", "warnings", "whether", "window", "windows", "without", "words", "workflow",
-    "working", "workspace", "worktree",
+    "working", "workspace", "worktree", "worktrees", "autocorrect", "bilingual", "blender",
+    "canvas", "claude", "codex", "copilot", "crate", "crates", "deploy", "deploying", "diff",
+    "diffs", "gemini", "luau", "merge", "merging", "opencode", "openrouter", "postgres", "rebase",
+    "roblox", "shader", "shaders", "sqlite", "supabase", "typescript", "vocabulary", "webhook",
 ];

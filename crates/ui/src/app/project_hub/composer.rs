@@ -97,7 +97,29 @@ impl AgentCockpitApp {
                         })),
                 )
             })
-            .child(Input::new(&self.project_hub_prompt_input).appearance(false))
+            .child(
+                div()
+                    .relative()
+                    .w_full()
+                    .min_w_0()
+                    .child(Input::new(&self.project_hub_prompt_input).appearance(false))
+                    .when_some(
+                        (!self.project_hub_prompt_input.read(cx).value().trim().is_empty())
+                            .then(|| self.inline_ghost_suggestion.clone())
+                            .flatten(),
+                        |box_div, ghost| {
+                            let input_entity = self.project_hub_prompt_input.clone();
+                            box_div.child(composer_ghost::render_inline_ghost_overlay(
+                                ghost,
+                                is_dark,
+                                hp.muted,
+                                move |window, cx| {
+                                    composer_ghost::input_ghost_geometry(&input_entity, window, cx)
+                                },
+                            ))
+                        },
+                    ),
+            )
             .child(
                 h_flex()
                     .w_full()

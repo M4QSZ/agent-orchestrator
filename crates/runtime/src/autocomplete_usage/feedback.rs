@@ -160,6 +160,16 @@ impl AutocompleteUsage {
         *count = count.saturating_add(1).min(6);
     }
 
+    /// Recupera la fatiga de sesión al cerrar palabra (`-2`) o nueva cláusula/oración (`0`).
+    pub fn recover_fatigue_on_boundary(&mut self, is_clause_boundary: bool) {
+        if is_clause_boundary {
+            self.session_consecutive_rejects = 0;
+        } else {
+            self.session_consecutive_rejects =
+                self.session_consecutive_rejects.saturating_sub(2);
+        }
+    }
+
     pub fn tier_calibration_entry(
         &self,
         tier: crate::predictive::SuggestionTier,

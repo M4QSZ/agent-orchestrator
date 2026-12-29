@@ -376,6 +376,8 @@ pub struct AgentCockpitApp {
     pub(in crate::app) autocomplete: Option<AutocompleteKind>,
     pub(in crate::app) inline_ghost_suggestion: Option<String>,
     pub(in crate::app) last_ghost_text: String,
+    pub(in crate::app) last_ghost_cursor: usize,
+    pub(in crate::app) ghost_reject_recorded_for_word: bool,
     pub(in crate::app) inline_ghost_from_curated: bool,
     pub(in crate::app) inline_ghost_tier: Option<orchestrator_runtime::predictive::SuggestionTier>,
     pub(in crate::app) dismissed_ghost_prefix: Option<String>,

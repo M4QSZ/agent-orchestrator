@@ -1032,12 +1032,23 @@ impl AgentCockpitApp {
         let (next_ghost, next_tier) = if self.autocomplete.is_some() {
             (self.inline_ghost_suggestion.clone(), None)
         } else if !is_empty && !suppressed_by_esc && text_snap.len() <= 2_048 {
-            let added_whitespace = text_snap
-                .strip_prefix(&self.last_ghost_text)
+            let added_tail = text_snap.strip_prefix(&self.last_ghost_text);
+            let added_whitespace = added_tail
                 .is_some_and(|added| !added.is_empty() && added.chars().any(char::is_whitespace));
-            if added_whitespace {
-                self.autocomplete_usage.session_consecutive_rejects =
-                    self.autocomplete_usage.session_consecutive_rejects.saturating_sub(1);
+            let added_clause_boundary = added_tail.is_some_and(|added| {
+                added
+                    .chars()
+                    .any(|c| matches!(c, '\n' | '.' | ',' | ';' | '!' | '?'))
+            });
+            if added_whitespace
+                || added_clause_boundary
+                || text_snap.len() < self.last_ghost_text.len()
+            {
+                self.ghost_reject_recorded_for_word = false;
+            }
+            if added_whitespace || added_clause_boundary {
+                self.autocomplete_usage
+                    .recover_fatigue_on_boundary(added_clause_boundary);
             }
             let should_recompute_upgrade = added_whitespace || self.inline_ghost_from_curated;
             if !should_recompute_upgrade
@@ -1055,34 +1066,41 @@ impl AgentCockpitApp {
                     (Some(trimmed_rest), self.inline_ghost_tier)
                 }
             } else {
-                // Track implicit typed-through rejection when the user diverges >=2 chars past a
-                // previously shown ghost suggestion without accepting it.
-                if let Some(prev_ghost) = self.inline_ghost_suggestion.as_deref()
+                // Record at most 1 implicit reject per word (accent/case-insensitive) so normal
+                // typing of an unpredicted word never starves non-curated tiers.
+                if !self.ghost_reject_recorded_for_word
+                    && let Some(prev_ghost) = self.inline_ghost_suggestion.as_deref()
                     && !self.last_ghost_text.is_empty()
-                    && text_snap.len() >= self.last_ghost_text.len() + 1
-                    && text_snap.starts_with(&self.last_ghost_text)
-                    && let Some(added) = text_snap.strip_prefix(&self.last_ghost_text)
-                    && !prev_ghost.starts_with(added)
+                    && let Some(added) = added_tail
                     && added.chars().any(|c| !c.is_whitespace())
                 {
-                    let prev_line = self
-                        .last_ghost_text
-                        .rsplit('\n')
-                        .next()
-                        .unwrap_or(&self.last_ghost_text)
-                        .trim_start();
-                    self.autocomplete_usage.record_implicit_reject_with_tier(
-                        prev_line,
-                        prev_ghost,
-                        self.inline_ghost_tier,
-                    );
+                    let added_fold =
+                        orchestrator_runtime::autocomplete_usage::fold_spanish(added);
+                    let ghost_fold =
+                        orchestrator_runtime::autocomplete_usage::fold_spanish(prev_ghost);
+                    if !added_fold.is_empty() && !ghost_fold.starts_with(&added_fold) {
+                        let prev_line = self
+                            .last_ghost_text
+                            .rsplit('\n')
+                            .next()
+                            .unwrap_or(&self.last_ghost_text)
+                            .trim_start();
+                        self.autocomplete_usage.record_implicit_reject_with_tier(
+                            prev_line,
+                            prev_ghost,
+                            self.inline_ghost_tier,
+                        );
+                        self.ghost_reject_recorded_for_word = true;
+                    }
                 }
                 self.compute_inline_ghost_suggestion_detailed(&text_snap, cursor_snap)
             }
         } else {
+            self.ghost_reject_recorded_for_word = false;
             (None, None)
         };
         self.last_ghost_text = text_snap.clone();
+        self.last_ghost_cursor = cursor_snap;
         self.inline_ghost_tier = next_tier;
         self.inline_ghost_from_curated =
             next_tier.is_some_and(orchestrator_runtime::predictive::SuggestionTier::is_curated);

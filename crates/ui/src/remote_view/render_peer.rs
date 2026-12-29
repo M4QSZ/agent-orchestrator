@@ -479,11 +479,32 @@ impl AgentCockpitApp {
             })
             .child(
                 div()
+                    .relative()
                     .p_1()
                     .rounded(crate::theme::radius::control())
                     .border_1()
                     .border_color(cx.theme().border)
-                    .child(Textarea::new(&self.peers.prompt_input).appearance(false)),
+                    .child(Textarea::new(&self.peers.prompt_input).appearance(false))
+                    .when_some(
+                        (!self.peers.prompt_input.read(cx).value().trim().is_empty())
+                            .then(|| self.inline_ghost_suggestion.clone())
+                            .flatten(),
+                        |box_div, ghost| {
+                            let input_entity = self.peers.prompt_input.clone();
+                            box_div.child(super::composer_ghost::render_inline_ghost_overlay(
+                                ghost,
+                                cx.theme().is_dark(),
+                                muted,
+                                move |window, cx| {
+                                    super::composer_ghost::textarea_ghost_geometry(
+                                        &input_entity,
+                                        window,
+                                        cx,
+                                    )
+                                },
+                            ))
+                        },
+                    ),
             )
             .child(
                 h_flex()

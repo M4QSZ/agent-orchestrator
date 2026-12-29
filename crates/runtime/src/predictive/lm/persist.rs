@@ -1,7 +1,12 @@
-//! Persistencia binaria atómica (`CKLM` v1) y migración desde `AutocompleteUsage`.
+//! Persistencia binaria atómica (`CKLM` v1 raw / v2 gzip) y migración desde `AutocompleteUsage`.
 
 use std::collections::HashMap;
+use std::io::{Read, Write};
 use std::path::{Path, PathBuf};
+
+use flate2::Compression;
+use flate2::read::GzDecoder;
+use flate2::write::GzEncoder;
 
 use super::ingest::ingest_user_text;
 use super::langid::Lang;
@@ -10,38 +15,62 @@ use crate::autocomplete_usage::AutocompleteUsage;
 use crate::workspace_state::atomic_write_bytes;
 
 const MAGIC: &[u8; 4] = b"CKLM";
-const VERSION: u8 = 1;
+const VERSION_V1: u8 = 1;
+const VERSION_V2_GZ: u8 = 2;
 
 pub fn store_path_in(base_dir: &Path, lang: Lang) -> PathBuf {
     base_dir.join(format!("predictive_lm_{}.bin", lang.code()))
 }
 
 pub fn save_store_in(store: &NgramStore, base_dir: &Path, lang: Lang) -> Result<(), String> {
-    let mut buf = Vec::with_capacity(4096);
-    buf.extend_from_slice(MAGIC);
-    buf.push(VERSION);
-    buf.push(u8::from(store.backfilled));
-    put_u64(&mut buf, store.total_tokens);
-    put_u64(&mut buf, store.total_unique_bigrams);
-    put_u32(&mut buf, store.vocab.len() as u32);
+    let mut payload = Vec::with_capacity(4096);
+    payload.push(u8::from(store.backfilled));
+    put_u64(&mut payload, store.total_tokens);
+    put_u64(&mut payload, store.total_unique_bigrams);
+    put_u32(&mut payload, store.vocab.len() as u32);
     for i in 0..store.vocab.len() {
-        put_str(&mut buf, &store.vocab[i]);
-        put_str(&mut buf, &store.display[i]);
-        put_u32(&mut buf, store.unigrams[i]);
-        put_u32(&mut buf, store.cont_left[i]);
+        put_str(&mut payload, &store.vocab[i]);
+        put_str(&mut payload, &store.display[i]);
+        put_u32(&mut payload, store.unigrams[i]);
+        put_u32(&mut payload, store.cont_left[i]);
     }
-    put_map_u32(&mut buf, &store.bigrams);
-    put_map_u64(&mut buf, &store.trigrams);
-    put_map_u64(&mut buf, &store.fourgrams);
-    atomic_write_bytes(&store_path_in(base_dir, lang), &buf).map_err(|e| e.to_string())
+    put_map_u32(&mut payload, &store.bigrams);
+    put_map_u64(&mut payload, &store.trigrams);
+    put_map_u64(&mut payload, &store.fourgrams);
+    let mut out = Vec::with_capacity(payload.len() / 2 + 16);
+    out.extend_from_slice(MAGIC);
+    out.push(VERSION_V2_GZ);
+    let mut enc = GzEncoder::new(out, Compression::fast());
+    enc.write_all(&payload).map_err(|e| e.to_string())?;
+    let compressed = enc.finish().map_err(|e| e.to_string())?;
+    atomic_write_bytes(&store_path_in(base_dir, lang), &compressed).map_err(|e| e.to_string())
 }
 
 pub fn load_store_in(base_dir: &Path, lang: Lang) -> Option<NgramStore> {
     let bytes = std::fs::read(store_path_in(base_dir, lang)).ok()?;
-    if bytes.len() < 26 || &bytes[..4] != MAGIC || bytes[4] != VERSION {
+    if bytes.len() < 16 || &bytes[..4] != MAGIC {
         return None;
     }
-    let mut cur = &bytes[5..];
+    let decoded_buf: Vec<u8>;
+    let mut cur: &[u8] = match bytes[4] {
+        VERSION_V1 => {
+            if bytes.len() < 26 {
+                return None;
+            }
+            &bytes[5..]
+        }
+        VERSION_V2_GZ => {
+            let mut dec = GzDecoder::new(&bytes[5..]);
+            let mut buf = Vec::new();
+            dec.read_to_end(&mut buf).ok()?;
+            if buf.len() < 21 {
+                return None;
+            }
+            decoded_buf = buf;
+            &decoded_buf
+        }
+        _ => return None,
+    };
     let backfilled = take_u8(&mut cur)? != 0;
     let total_tokens = take_u64(&mut cur)?;
     let total_unique_bigrams = take_u64(&mut cur)?;

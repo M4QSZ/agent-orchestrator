@@ -902,6 +902,9 @@ impl AgentCockpitApp {
             "colab" => {
                 self.execute_colab_slash(args, cx);
             }
+            "vocab" => {
+                self.execute_vocab_slash(args, cx);
+            }
             "plan" | "review" | "init" => {
                 let instruction = match command {
                     "plan" => PLAN,

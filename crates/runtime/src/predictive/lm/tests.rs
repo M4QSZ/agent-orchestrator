@@ -166,6 +166,10 @@ fn temporal_split_es_en_ksr_and_latency_under_1ms() {
         lm.observe_user_prompt(s, false, now);
     }
 
+    // Warm up lazy compressed lexicon/ngram OnceLocks before measuring steady-state latency.
+    let _ = lm.predict("revisa el ", None, true);
+    let _ = lm.predict("check the ", None, false);
+
     let mut latencies_us = Vec::new();
     let mut hits = 0usize;
     for (draft, expected_start) in test_es {

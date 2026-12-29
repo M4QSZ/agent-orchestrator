@@ -12,6 +12,7 @@ mod context;
 #[cfg(test)]
 mod contextual_autocomplete_tests;
 mod gboard;
+mod ghost_targets;
 mod history;
 mod matching;
 mod pipeline;
@@ -20,6 +21,7 @@ mod slash_ghost;
 mod suggestions;
 mod todos;
 mod trash;
+mod vocab_slash;
 mod workspace_index;
 
 use autocomplete_ghost::inline_ghost_for_autocomplete;
@@ -33,6 +35,7 @@ use context::{
     first_unfinished_plan_step,
 };
 pub(in crate::app) use gboard::LastAutocorrect;
+pub(in crate::app) use ghost_targets::GhostTarget;
 pub(in crate::app) use matching::{
     fuzzy_match_score,
     strip_prefix_case_insensitive,

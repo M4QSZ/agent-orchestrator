@@ -19,13 +19,14 @@ impl AgentCockpitApp {
         self.ui_language != crate::i18n::UiLanguage::En
     }
 
-    fn collect_gboard_extra_vocab(&self) -> Vec<&str> {
-        let mut out: Vec<&str> = Vec::with_capacity(64);
+    fn collect_gboard_extra_vocab(&self, prefer_es: bool) -> Vec<String> {
+        let mut out: Vec<String> = Vec::with_capacity(180);
         for e in self.workspace_entity_index.entities.iter().take(48) {
             if !e.label.is_empty() {
-                out.push(e.label.as_str());
+                out.push(e.label.clone());
             }
         }
+        out.extend(self.autocomplete_usage.top_personal_lm_words(prefer_es, 120));
         out
     }
 
@@ -66,7 +67,8 @@ impl AgentCockpitApp {
             return None;
         }
         let prefer_es = self.gboard_prefer_spanish();
-        let extra = self.collect_gboard_extra_vocab();
+        let extra_owned = self.collect_gboard_extra_vocab(prefer_es);
+        let extra: Vec<&str> = extra_owned.iter().map(String::as_str).collect();
         let matched = autocorrect_committed_word(
             new_text,
             cursor,

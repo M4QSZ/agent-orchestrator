@@ -15,7 +15,8 @@ const EN_VOCAB_GZ: &[u8] = include_bytes!("data/en_vocab.txt.gz");
 const EN_NGRAMS_GZ: &[u8] = include_bytes!("data/en_ngrams.txt.gz");
 
 /// Máximo de palabras frecuentes consideradas como candidatas de autocorrección por distancia 1.
-const AUTOCORRECT_TOP_LIMIT: usize = 12_000;
+const AUTOCORRECT_TOP_LIMIT: usize = 25_000;
+const MAX_EXTENDED_NGRAM_CANDS: usize = 8;
 
 pub struct EnVocabIndex {
     /// Palabras en orden de frecuencia decreciente (`rank = índice`).
@@ -27,8 +28,8 @@ pub struct EnVocabIndex {
 }
 
 pub struct EnNgramBank {
-    trigrams: HashMap<String, HashMap<String, String>>,
-    bigrams: HashMap<String, String>,
+    trigrams: HashMap<String, HashMap<String, Vec<String>>>,
+    bigrams: HashMap<String, Vec<String>>,
 }
 
 fn gunzip_to_string(bytes: &[u8]) -> String {
@@ -70,8 +71,9 @@ pub fn en_ngrams() -> &'static EnNgramBank {
     static NGRAMS: OnceLock<EnNgramBank> = OnceLock::new();
     NGRAMS.get_or_init(|| {
         let text = gunzip_to_string(EN_NGRAMS_GZ);
-        let mut trigrams: HashMap<String, HashMap<String, String>> = HashMap::with_capacity(512);
-        let mut bigrams = HashMap::with_capacity(768);
+        let mut trigrams: HashMap<String, HashMap<String, Vec<String>>> =
+            HashMap::with_capacity(1024);
+        let mut bigrams: HashMap<String, Vec<String>> = HashMap::with_capacity(1024);
         for line in text.lines() {
             let mut parts = line.split('\t');
             match parts.next() {
@@ -79,18 +81,26 @@ pub fn en_ngrams() -> &'static EnNgramBank {
                     if let (Some(p2), Some(p1), Some(cont)) =
                         (parts.next(), parts.next(), parts.next())
                     {
-                        trigrams
+                        let list = trigrams
                             .entry(p2.to_string())
                             .or_default()
                             .entry(p1.to_string())
-                            .or_insert_with(|| cont.to_string());
+                            .or_default();
+                        if list.len() < MAX_EXTENDED_NGRAM_CANDS
+                            && !list.iter().any(|c| c == cont)
+                        {
+                            list.push(cont.to_string());
+                        }
                     }
                 }
                 Some("2") => {
                     if let (Some(p1), Some(cont)) = (parts.next(), parts.next()) {
-                        bigrams
-                            .entry(p1.to_string())
-                            .or_insert_with(|| cont.to_string());
+                        let list = bigrams.entry(p1.to_string()).or_default();
+                        if list.len() < MAX_EXTENDED_NGRAM_CANDS
+                            && !list.iter().any(|c| c == cont)
+                        {
+                            list.push(cont.to_string());
+                        }
                     }
                 }
                 _ => {}
@@ -98,6 +108,22 @@ pub fn en_ngrams() -> &'static EnNgramBank {
         }
         EnNgramBank { trigrams, bigrams }
     })
+}
+
+pub fn vocab_count() -> usize {
+    en_vocab().words.len()
+}
+
+pub fn ngram_count() -> (usize, usize) {
+    let bank = en_ngrams();
+    let bi: usize = bank.bigrams.values().map(Vec::len).sum();
+    let tri: usize = bank
+        .trigrams
+        .values()
+        .flat_map(HashMap::values)
+        .map(Vec::len)
+        .sum();
+    (bi, tri)
 }
 
 /// Comprueba en `O(1)` si `lower` pertenece al diccionario inglés ampliado (~38k palabras).
@@ -146,17 +172,38 @@ pub fn prefix_matches(lower_prefix: &str, max_scan: usize) -> Vec<(&'static str,
 /// Busca continuación inglesa extendida por trigrama `(p2_low, p1_low)` en `O(1)` sin allocs.
 #[inline]
 pub fn lookup_extended_trigram(p2_low: &str, p1_low: &str) -> Option<&'static str> {
+    lookup_extended_trigram_candidates(p2_low, p1_low)
+        .first()
+        .map(String::as_str)
+}
+
+/// Devuelve hasta `MAX_EXTENDED_NGRAM_CANDS` continuaciones ordenadas para `(p2_low, p1_low)`.
+#[inline]
+pub fn lookup_extended_trigram_candidates(p2_low: &str, p1_low: &str) -> &'static [String] {
     en_ngrams()
         .trigrams
         .get(p2_low)
         .and_then(|m| m.get(p1_low))
-        .map(String::as_str)
+        .map(Vec::as_slice)
+        .unwrap_or(&[])
 }
 
 /// Busca continuación inglesa extendida por bigrama `p1_low` en `O(1)`.
 #[inline]
 pub fn lookup_extended_bigram(p1_low: &str) -> Option<&'static str> {
-    en_ngrams().bigrams.get(p1_low).map(String::as_str)
+    lookup_extended_bigram_candidates(p1_low)
+        .first()
+        .map(String::as_str)
+}
+
+/// Devuelve hasta `MAX_EXTENDED_NGRAM_CANDS` continuaciones ordenadas para `p1_low`.
+#[inline]
+pub fn lookup_extended_bigram_candidates(p1_low: &str) -> &'static [String] {
+    en_ngrams()
+        .bigrams
+        .get(p1_low)
+        .map(Vec::as_slice)
+        .unwrap_or(&[])
 }
 
 #[cfg(test)]
@@ -229,6 +276,16 @@ mod tests {
         assert_eq!(
             complete_word_in_context("please deb", "", false, false).as_deref(),
             Some("ug")
+        );
+        assert!(is_known_english_word("worktree"));
+        assert!(is_known_english_word("autosave"));
+        assert_eq!(
+            crate::predictive::predict_base_ngram("i want to im", false).as_deref(),
+            Some("prove this")
+        );
+        assert_eq!(
+            crate::predictive::predict_base_ngram("i want to ad", false).as_deref(),
+            Some("d more words")
         );
     }
 }

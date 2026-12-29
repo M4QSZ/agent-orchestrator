@@ -125,10 +125,18 @@ impl AgentCockpitApp {
         let _project_hub_prompt_sub = cx.subscribe_in(
             &project_hub_prompt_input,
             window,
-            |this, _, event: &InputEvent, window, cx| {
-                if matches!(event, InputEvent::PressEnter { .. }) {
+            |this, _, event: &InputEvent, window, cx| match event {
+                InputEvent::PressEnter { .. } => {
+                    this.inline_ghost_suggestion = None;
                     this.submit_project_hub_prompt(window, cx);
                 }
+                InputEvent::Change => {
+                    this.on_secondary_composer_changed(
+                        crate::app::thread_manage::GhostTarget::ProjectHub,
+                        cx,
+                    );
+                }
+                _ => {}
             },
         );
         let settings_search_input = cx.new(|cx| {
@@ -254,6 +262,19 @@ impl AgentCockpitApp {
             remote_address.update(cx, |input, cx| input.set_value(address, window, cx));
         }
         let peers = remote_view::PeerHub::new(window, cx);
+        cx.subscribe_in(
+            &peers.prompt_input,
+            window,
+            |this, _, event: &InputEvent, _window, cx| {
+                if matches!(event, InputEvent::Change) {
+                    this.on_secondary_composer_changed(
+                        crate::app::thread_manage::GhostTarget::Peer,
+                        cx,
+                    );
+                }
+            },
+        )
+        .detach();
         let new_model_id = cx.new(|cx| {
             InputState::new(window, cx).placeholder(crate::i18n::t(
                 "Exact model ID (e.g. meta/muse-spark-1.3)",
@@ -581,15 +602,20 @@ impl AgentCockpitApp {
         // and recovered prompts still need to update the same draft as typed input,
         // without forcing a full root re-render on every normal keystroke.
         cx.observe(&prompt_input, |this, field, cx| {
-            let value = field.read(cx).value();
-            if this.composers.reload.is_none() && this.composers.text(&this.threads) != &*value {
+            let (value, cursor) = {
+                let st = field.read(cx);
+                (st.value().to_string(), st.cursor())
+            };
+            if this.composers.reload.is_none() && this.composers.text(&this.threads) != value.as_str() {
                 let was_empty = this.draft_was_empty;
                 let now_empty = value.trim().is_empty();
                 this.draft_was_empty = now_empty;
-                this.update_draft_text(value.to_string(), cx);
+                this.update_draft_text(value, cx);
                 if was_empty != now_empty {
                     cx.notify();
                 }
+            } else if cursor != this.last_ghost_cursor {
+                this.refresh_ghost_on_cursor_move(cx);
             }
         }).detach();
 
@@ -738,27 +764,54 @@ impl AgentCockpitApp {
             }
             let mut consumed = false;
             let _ = weak_for_keys.update(cx, |this, cx| {
-                let (prompt_focused, ghost_cursor_eligible) = {
-                    let st = this.prompt_input.read(cx);
-                    let focused = this.active_modal.is_none()
-                        && this.renaming_thread.is_none()
-                        && st.focus_handle(cx).is_focused(window);
-                    let val = st.value();
-                    let mut cur = st.cursor().min(val.len());
+                use crate::app::thread_manage::GhostTarget;
+                let check_eligible = |val: &str, cur_raw: usize, sel_empty: bool| -> bool {
+                    let mut cur = cur_raw.min(val.len());
                     while cur > 0 && !val.is_char_boundary(cur) {
                         cur -= 1;
                     }
                     let tail = &val[cur..];
                     let at_line_end = tail.is_empty() || tail.starts_with('\n');
-                    let eligible = st.selected_range().is_empty()
-                        && at_line_end
-                        && !val.trim().is_empty();
-                    (focused, eligible)
+                    sel_empty && at_line_end && !val.trim().is_empty()
                 };
-                if !prompt_focused {
+                let (active_target, ghost_cursor_eligible) = if this.active_modal.is_none()
+                    && this.renaming_thread.is_none()
+                {
+                    let main_st = this.prompt_input.read(cx);
+                    if main_st.focus_handle(cx).is_focused(window) {
+                        let val = main_st.value();
+                        let elig = check_eligible(&val, main_st.cursor(), main_st.selected_range().is_empty());
+                        (Some(GhostTarget::Main), elig)
+                    } else if this.project_hub_dir.is_some() {
+                        let hub_st = this.project_hub_prompt_input.read(cx);
+                        if hub_st.focus_handle(cx).is_focused(window) {
+                            let val = hub_st.value();
+                            let elig = check_eligible(&val, hub_st.cursor(), hub_st.selected_range().is_empty());
+                            (Some(GhostTarget::ProjectHub), elig)
+                        } else {
+                            (None, false)
+                        }
+                    } else {
+                        (None, false)
+                    }
+                } else if this.active_modal == Some(ActiveModal::RemotePairing)
+                    && matches!(this.peers.tab, remote_view::EquiposTab::Peer(_))
+                {
+                    let peer_st = this.peers.prompt_input.read(cx);
+                    if peer_st.focus_handle(cx).is_focused(window) {
+                        let val = peer_st.value();
+                        let elig = check_eligible(&val, peer_st.cursor(), peer_st.selected_range().is_empty());
+                        (Some(GhostTarget::Peer), elig)
+                    } else {
+                        (None, false)
+                    }
+                } else {
+                    (None, false)
+                };
+                let Some(target) = active_target else {
                     return;
-                }
-                if this.autocomplete.is_some() {
+                };
+                if target == GhostTarget::Main && this.autocomplete.is_some() {
                     let has_items = match this.autocomplete.as_ref() {
                         Some(AutocompleteKind::AtFiles { items, .. }) => !items.is_empty(),
                         Some(AutocompleteKind::SlashSkills { items, .. }) => !items.is_empty(),
@@ -783,13 +836,16 @@ impl AgentCockpitApp {
                     && ghost_cursor_eligible
                     && this.inline_ghost_suggestion.is_some()
                 {
-                    consumed = this.accept_inline_ghost_suggestion(window, cx);
+                    consumed = this.accept_inline_ghost_for(target, window, cx);
                 } else if is_word_accept
                     && ghost_cursor_eligible
                     && this.inline_ghost_suggestion.is_some()
                 {
-                    consumed = this.accept_inline_ghost_word(window, cx);
-                } else if is_plain_backspace && this.last_autocorrect.is_some() {
+                    consumed = this.accept_inline_ghost_word_for(target, window, cx);
+                } else if target == GhostTarget::Main
+                    && is_plain_backspace
+                    && this.last_autocorrect.is_some()
+                {
                     consumed = this.revert_last_autocorrect(true, window, cx);
                 } else if key_low == "escape"
                     && ghost_cursor_eligible
@@ -797,7 +853,10 @@ impl AgentCockpitApp {
                 {
                     this.dismiss_inline_ghost_suggestion(cx);
                     consumed = true;
-                } else if key_low == "escape" && this.editing_queue_item().is_some() {
+                } else if target == GhostTarget::Main
+                    && key_low == "escape"
+                    && this.editing_queue_item().is_some()
+                {
                     this.finish_queue_edit(true, window, cx);
                     consumed = true;
                 }
@@ -1304,6 +1363,8 @@ impl AgentCockpitApp {
             last_autocorrect: None,
             ignored_autocorrects: HashSet::new(),
             last_ghost_text: String::new(),
+            last_ghost_cursor: 0,
+            ghost_reject_recorded_for_word: false,
             prediction_index_cache: std::sync::Mutex::new(None),
             prompt_input,
             chat_list_state: {

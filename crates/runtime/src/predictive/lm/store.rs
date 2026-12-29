@@ -2,12 +2,12 @@
 
 use std::collections::HashMap;
 
-pub const MAX_BIGRAM_CTXS: usize = 8_192;
-pub const MAX_TRIGRAM_CTXS: usize = 12_288;
-pub const MAX_FOURGRAM_CTXS: usize = 8_192;
-pub const MAX_NEXT_BI: usize = 16;
-pub const MAX_NEXT_TRI: usize = 12;
-pub const MAX_NEXT_FOUR: usize = 8;
+pub const MAX_BIGRAM_CTXS: usize = 24_576;
+pub const MAX_TRIGRAM_CTXS: usize = 36_864;
+pub const MAX_FOURGRAM_CTXS: usize = 24_576;
+pub const MAX_NEXT_BI: usize = 24;
+pub const MAX_NEXT_TRI: usize = 16;
+pub const MAX_NEXT_FOUR: usize = 12;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct NextCount {
@@ -114,6 +114,41 @@ impl NgramStore {
 
     pub fn word_display(&self, id: u32) -> &str {
         self.display.get(id as usize).map(String::as_str).unwrap_or("")
+    }
+
+    pub fn is_known_word(&self, folded_key: &str) -> bool {
+        self.word_to_id
+            .get(folded_key)
+            .and_then(|&id| self.unigrams.get(id as usize))
+            .is_some_and(|&cnt| cnt >= 2)
+    }
+
+    /// Devuelve hasta `limit` palabras frecuentes del vocabulario personal (`count >= 3`)
+    /// para proteger términos propios en autocorrección y corregir typos hacia ellos.
+    pub fn top_personal_words(&self, limit: usize) -> Vec<String> {
+        if limit == 0 || self.vocab.is_empty() {
+            return Vec::new();
+        }
+        let mut ranked: Vec<(u32, usize)> = self
+            .unigrams
+            .iter()
+            .enumerate()
+            .filter_map(|(ix, &cnt)| {
+                if cnt >= 3 {
+                    let disp = self.display.get(ix)?;
+                    if disp.chars().count() >= 4 && disp.chars().all(char::is_alphabetic) {
+                        return Some((cnt, ix));
+                    }
+                }
+                None
+            })
+            .collect();
+        ranked.sort_unstable_by(|a, b| b.0.cmp(&a.0));
+        ranked.truncate(limit);
+        ranked
+            .into_iter()
+            .map(|(_, ix)| self.display[ix].clone())
+            .collect()
     }
 }
 

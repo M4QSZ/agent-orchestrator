@@ -9,6 +9,8 @@ impl AgentCockpitApp {
         self.dismissed_ghost_prefix = None;
         self.last_autocorrect = None;
         self.last_ghost_text.clear();
+        self.last_ghost_cursor = 0;
+        self.ghost_reject_recorded_for_word = false;
     }
 
     pub(in crate::app) fn dismiss_inline_ghost_suggestion(&mut self, cx: &mut Context<Self>) {
@@ -78,6 +80,8 @@ impl AgentCockpitApp {
         self.autocomplete_usage.save_async();
         let (next, next_cursor) = apply_inline_ghost_full(&current, cursor, &suffix);
         self.last_ghost_text = next.clone();
+        self.last_ghost_cursor = next_cursor;
+        self.ghost_reject_recorded_for_word = false;
         self.dismissed_ghost_prefix = None;
         self.set_composer_text_and_cursor(next.clone(), next_cursor, window, cx);
         let (next_g, next_tier) =
@@ -118,6 +122,8 @@ impl AgentCockpitApp {
             .record_accept_with_tier(cur_line, accepted_chunk, true, tier);
         self.autocomplete_usage.save_async();
         self.last_ghost_text = next.clone();
+        self.last_ghost_cursor = next_cursor;
+        self.ghost_reject_recorded_for_word = false;
         self.dismissed_ghost_prefix = None;
         self.set_composer_text_and_cursor(next.clone(), next_cursor, window, cx);
         if rest.is_empty() {

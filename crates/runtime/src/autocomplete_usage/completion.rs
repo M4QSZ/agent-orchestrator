@@ -142,15 +142,42 @@ pub fn complete_word_in_context(
         }
     }
 
-    // 2. Compressed bilingual dictionary (~38.5k ES / ~38.6k EN) + O(1) dev/chat boost.
+    // 1b. Vocabulario personal editable del usuario (`/vocab add` / `custom_vocab.txt`).
+    let custom_hits = crate::predictive::custom_vocab::prefix_matches(&folded_last, 32);
+    if !custom_hits.is_empty() {
+        let mut best_custom: Option<(i32, String)> = None;
+        for word in custom_hits {
+            let w_chars = word.chars().count();
+            if w_chars < last_chars + min_suffix_chars {
+                continue;
+            }
+            let g = if prev1.is_empty() {
+                0
+            } else {
+                crate::predictive::spanish_grammar_score(prev2, prev1, &word)
+            };
+            if g <= -90 {
+                continue;
+            }
+            let score = 200 + g * 4 - (w_chars as i32);
+            if best_custom.as_ref().is_none_or(|(b_sc, _)| score > *b_sc) {
+                best_custom = Some((score, word));
+            }
+        }
+        if let Some((_, word)) = best_custom {
+            let suffix: String = word.chars().skip(last_chars).collect();
+            if suffix.chars().count() >= min_suffix_chars {
+                return Some(suffix);
+            }
+        }
+    }
+
+    // 2. Compressed bilingual dictionary (~45k+ ES / ~45k+ EN) + O(1) dev/chat boost.
     if effective_es {
         let mut best: Option<(i32, &str)> = None;
         let es_idx = vocab_es_index();
         let mut eval_es = |word: &'static str, rank: u32, w_chars: usize, is_dev: bool| {
             if w_chars < last_chars + min_suffix_chars {
-                return;
-            }
-            if last_chars == 2 && rank >= 4_000 && !is_dev {
                 return;
             }
             let g = if prev1.is_empty() {
@@ -159,6 +186,9 @@ pub fn complete_word_in_context(
                 crate::predictive::spanish_grammar_score(prev2, prev1, word)
             };
             if g <= -90 {
+                return;
+            }
+            if last_chars == 2 && !is_dev && ((g <= 0 && rank >= 4_000) || rank >= 10_000) {
                 return;
             }
             let t = crate::predictive::sentence_tense_coherence(&prior_words, word);
@@ -201,15 +231,15 @@ pub fn complete_word_in_context(
         if w_chars < last_chars + min_suffix_chars {
             return;
         }
-        if last_chars == 2 && rank >= 4_000 && !is_dev {
-            return;
-        }
         let g = if prev1.is_empty() {
             0
         } else {
             crate::predictive::spanish_grammar_score(prev2, prev1, word)
         };
         if g <= -90 {
+            return;
+        }
+        if last_chars == 2 && !is_dev && ((g <= 0 && rank >= 4_000) || rank >= 10_000) {
             return;
         }
         let t = crate::predictive::english_sentence_tense_coherence(&prior_words, word);

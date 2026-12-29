@@ -168,6 +168,7 @@ fn preserve_case(original: &str, replacement: &str) -> String {
 
 fn is_valid_known_word(folded: &str, extra_vocab: &[&str]) -> bool {
     if lexicon::folded_known_set().contains(folded)
+        || crate::predictive::custom_vocab::is_known_custom_word(folded)
         || crate::predictive::es_lexicon::is_known_spanish_word(folded)
         || crate::predictive::en_lexicon::is_known_english_word(folded)
     {
@@ -294,6 +295,11 @@ fn rank_corrections(
     for &w in extra_vocab {
         if w.chars().count() >= 4 && w.chars().all(char::is_alphabetic) && !is_likely_typo(w, 1) {
             consider(&mut ranked, w, 0.05);
+        }
+    }
+    for w in crate::predictive::custom_vocab::all_words_for_autocorrect() {
+        if w.chars().count() >= 3 && w.chars().all(char::is_alphabetic) {
+            consider(&mut ranked, &w, 0.02);
         }
     }
     ranked.sort_by(|a, b| a.1.total_cmp(&b.1).then_with(|| a.0.len().cmp(&b.0.len())));

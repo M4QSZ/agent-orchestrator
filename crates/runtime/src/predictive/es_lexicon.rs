@@ -16,7 +16,8 @@ const ES_VOCAB_GZ: &[u8] = include_bytes!("data/es_vocab.txt.gz");
 const ES_NGRAMS_GZ: &[u8] = include_bytes!("data/es_ngrams.txt.gz");
 
 /// Máximo de palabras frecuentes consideradas como candidatas de autocorrección por distancia 1.
-const AUTOCORRECT_TOP_LIMIT: usize = 12_000;
+const AUTOCORRECT_TOP_LIMIT: usize = 25_000;
+const MAX_EXTENDED_NGRAM_CANDS: usize = 8;
 
 pub struct EsVocabIndex {
     /// Palabras en orden de frecuencia decreciente (`rank = índice`).
@@ -28,8 +29,8 @@ pub struct EsVocabIndex {
 }
 
 pub struct EsNgramBank {
-    trigrams: HashMap<String, HashMap<String, String>>,
-    bigrams: HashMap<String, String>,
+    trigrams: HashMap<String, HashMap<String, Vec<String>>>,
+    bigrams: HashMap<String, Vec<String>>,
 }
 
 fn gunzip_to_string(bytes: &[u8]) -> String {
@@ -71,8 +72,9 @@ pub fn es_ngrams() -> &'static EsNgramBank {
     static NGRAMS: OnceLock<EsNgramBank> = OnceLock::new();
     NGRAMS.get_or_init(|| {
         let text = gunzip_to_string(ES_NGRAMS_GZ);
-        let mut trigrams: HashMap<String, HashMap<String, String>> = HashMap::with_capacity(512);
-        let mut bigrams = HashMap::with_capacity(768);
+        let mut trigrams: HashMap<String, HashMap<String, Vec<String>>> =
+            HashMap::with_capacity(1024);
+        let mut bigrams: HashMap<String, Vec<String>> = HashMap::with_capacity(1024);
         for line in text.lines() {
             let mut parts = line.split('\t');
             match parts.next() {
@@ -80,18 +82,26 @@ pub fn es_ngrams() -> &'static EsNgramBank {
                     if let (Some(p2), Some(p1), Some(cont)) =
                         (parts.next(), parts.next(), parts.next())
                     {
-                        trigrams
+                        let list = trigrams
                             .entry(p2.to_string())
                             .or_default()
                             .entry(p1.to_string())
-                            .or_insert_with(|| cont.to_string());
+                            .or_default();
+                        if list.len() < MAX_EXTENDED_NGRAM_CANDS
+                            && !list.iter().any(|c| c == cont)
+                        {
+                            list.push(cont.to_string());
+                        }
                     }
                 }
                 Some("2") => {
                     if let (Some(p1), Some(cont)) = (parts.next(), parts.next()) {
-                        bigrams
-                            .entry(p1.to_string())
-                            .or_insert_with(|| cont.to_string());
+                        let list = bigrams.entry(p1.to_string()).or_default();
+                        if list.len() < MAX_EXTENDED_NGRAM_CANDS
+                            && !list.iter().any(|c| c == cont)
+                        {
+                            list.push(cont.to_string());
+                        }
                     }
                 }
                 _ => {}
@@ -99,6 +109,22 @@ pub fn es_ngrams() -> &'static EsNgramBank {
         }
         EsNgramBank { trigrams, bigrams }
     })
+}
+
+pub fn vocab_count() -> usize {
+    es_vocab().words.len()
+}
+
+pub fn ngram_count() -> (usize, usize) {
+    let bank = es_ngrams();
+    let bi: usize = bank.bigrams.values().map(Vec::len).sum();
+    let tri: usize = bank
+        .trigrams
+        .values()
+        .flat_map(HashMap::values)
+        .map(Vec::len)
+        .sum();
+    (bi, tri)
 }
 
 /// Comprueba en `O(1)` si `folded` pertenece al diccionario español ampliado (~38k palabras).
@@ -148,17 +174,38 @@ pub fn prefix_matches(folded_prefix: &str, max_scan: usize) -> Vec<(&'static str
 /// Busca continuación española extendida por trigrama `(p2_fold, p1_fold)` en `O(1)` sin allocs.
 #[inline]
 pub fn lookup_extended_trigram(p2_fold: &str, p1_fold: &str) -> Option<&'static str> {
+    lookup_extended_trigram_candidates(p2_fold, p1_fold)
+        .first()
+        .map(String::as_str)
+}
+
+/// Devuelve hasta `MAX_EXTENDED_NGRAM_CANDS` continuaciones ordenadas para `(p2_fold, p1_fold)`.
+#[inline]
+pub fn lookup_extended_trigram_candidates(p2_fold: &str, p1_fold: &str) -> &'static [String] {
     es_ngrams()
         .trigrams
         .get(p2_fold)
         .and_then(|m| m.get(p1_fold))
-        .map(String::as_str)
+        .map(Vec::as_slice)
+        .unwrap_or(&[])
 }
 
 /// Busca continuación española extendida por bigrama `p1_fold` en `O(1)`.
 #[inline]
 pub fn lookup_extended_bigram(p1_fold: &str) -> Option<&'static str> {
-    es_ngrams().bigrams.get(p1_fold).map(String::as_str)
+    lookup_extended_bigram_candidates(p1_fold)
+        .first()
+        .map(String::as_str)
+}
+
+/// Devuelve hasta `MAX_EXTENDED_NGRAM_CANDS` continuaciones ordenadas para `p1_fold`.
+#[inline]
+pub fn lookup_extended_bigram_candidates(p1_fold: &str) -> &'static [String] {
+    es_ngrams()
+        .bigrams
+        .get(p1_fold)
+        .map(Vec::as_slice)
+        .unwrap_or(&[])
 }
 
 #[cfg(test)]
@@ -204,6 +251,17 @@ mod tests {
         assert!(is_known_spanish_word("subagente"));
         assert!(is_known_spanish_word("worktree"));
         assert!(is_known_spanish_word("debuggear"));
+        assert!(is_known_spanish_word("commit"));
+        assert!(is_known_spanish_word("shader"));
+        assert!(es_vocab().words.len() >= 50_000);
         assert!(complete_word_in_context("revisa el pr", "", true, false).is_some());
+        assert_eq!(
+            crate::predictive::predict_base_ngram("voy a pr", true).as_deref(),
+            Some("obar esto ahora")
+        );
+        assert_eq!(
+            crate::predictive::predict_base_ngram("voy a ar", true).as_deref(),
+            Some("reglar este error")
+        );
     }
 }

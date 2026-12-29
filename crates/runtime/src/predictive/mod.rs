@@ -11,6 +11,7 @@
 pub mod autocorrect;
 pub mod base_ngrams;
 pub mod calibration;
+pub mod custom_vocab;
 pub mod en_lexicon;
 pub mod entities;
 pub mod es_lexicon;

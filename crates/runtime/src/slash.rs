@@ -52,6 +52,7 @@ pub const COMMANDS: &[(&str, &str)] = &[
     ("terminal", "Abrir/cerrar consola PTY ligera del worktree"),
     ("preview", "Abrir/cerrar navegador interno nativo (y Live Preview): /navegador [url]"),
     ("colab", "Google Colab GPU bajo demanda (LLM G4, 3D, Audio, auto-stop): /colab [help|status|start|run 3d|run audio|stop|idle <min>]"),
+    ("vocab", "Vocabulario predictivo personal ES/EN: /vocab [add <palabras> | rm <palabras> | list | stats]"),
 ];
 
 pub fn parse(text: &str) -> Option<(&str, &str)> {
@@ -97,6 +98,7 @@ pub fn parse(text: &str) -> Option<(&str, &str)> {
         "term" | "shell" | "consola" => "terminal",
         "vista" | "live-preview" | "navegador" | "browser" | "web" => "preview",
         "colab-gpu" | "gpu" => "colab",
+        "diccionario" | "dictionary" | "palabras" | "words" | "vocabulario" => "vocab",
         x => x,
     };
     COMMANDS
@@ -146,6 +148,7 @@ fn command_aliases(canonical: &str) -> Vec<String> {
         "terminal" => &["term", "shell", "consola"],
         "preview" => &["vista", "live-preview", "navegador", "browser", "web"],
         "colab" => &["colab-gpu", "gpu"],
+        "vocab" => &["diccionario", "dictionary", "palabras", "words", "vocabulario"],
         _ => &[],
     };
     raw.iter().map(|s| (*s).to_string()).collect()

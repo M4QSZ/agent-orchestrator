@@ -185,6 +185,10 @@ pub fn passes_interaction_cost_gate(
     if matches!(tier, SuggestionTier::BilingualLm) && suffix_chars >= 3 && raw_score >= 310 {
         return true;
     }
+    // Dictionary word completions saving >= 2 net keystrokes should not starve under legacy penalties.
+    if matches!(tier, SuggestionTier::DomainWord) && suffix_chars >= 3 && raw_score >= 255 {
+        return true;
+    }
     // Bajo fatiga (>=3 rechazos seguidos), silenciar fallbacks fríos de baja confianza
     // (Curated, BaseNgram 1-palabra o sufijos cortos de diccionario genérico).
     if consecutive_rejects >= 3

@@ -9,10 +9,12 @@
 
 use crate::autocomplete_usage::fold_spanish;
 use crate::predictive::en_lexicon::{
-    lookup_extended_bigram as lookup_en_extended_bigram,
-    lookup_extended_trigram as lookup_en_extended_trigram,
+    lookup_extended_bigram_candidates as lookup_en_extended_bigram_candidates,
+    lookup_extended_trigram_candidates as lookup_en_extended_trigram_candidates,
 };
-use crate::predictive::es_lexicon::{lookup_extended_bigram, lookup_extended_trigram};
+use crate::predictive::es_lexicon::{
+    lookup_extended_bigram_candidates, lookup_extended_trigram_candidates,
+};
 use crate::predictive::spanish_grammar::{
     bilingual_grammar_score, english_sentence_tense_coherence, sentence_tense_coherence,
 };
@@ -437,16 +439,15 @@ pub fn predict_base_ngram(draft: &str, prefer_spanish: bool) -> Option<String> {
                     }
                 }
             }
-            let ext_tri = if use_es {
-                lookup_extended_trigram(p2_k, &p1)
+            let ext_tris = if use_es {
+                lookup_extended_trigram_candidates(p2_k, &p1)
             } else {
-                lookup_en_extended_trigram(p2_k, &p1)
+                lookup_en_extended_trigram_candidates(p2_k, &p1)
             };
-            if let Some(cont) = ext_tri
-                && passes_grammar_guard(prev2_raw, prev1_raw, cont)
-                && passes_tense(cont)
-            {
-                return Some(cont.to_string());
+            for cont in ext_tris {
+                if passes_grammar_guard(prev2_raw, prev1_raw, cont) && passes_tense(cont) {
+                    return Some(cont.clone());
+                }
             }
         }
         for bank in bi_banks {
@@ -466,16 +467,15 @@ pub fn predict_base_ngram(draft: &str, prefer_spanish: bool) -> Option<String> {
                 }
             }
         }
-        let ext_bi = if use_es {
-            lookup_extended_bigram(&p1)
+        let ext_bis = if use_es {
+            lookup_extended_bigram_candidates(&p1)
         } else {
-            lookup_en_extended_bigram(&p1)
+            lookup_en_extended_bigram_candidates(&p1)
         };
-        if let Some(cont) = ext_bi
-            && passes_grammar_guard(prev2_raw, prev1_raw, cont)
-            && passes_tense(cont)
-        {
-            return Some(cont.to_string());
+        for cont in ext_bis {
+            if passes_grammar_guard(prev2_raw, prev1_raw, cont) && passes_tense(cont) {
+                return Some(cont.clone());
+            }
         }
         return None;
     }
@@ -545,12 +545,12 @@ pub fn predict_base_ngram(draft: &str, prefer_spanish: bool) -> Option<String> {
                 }
             }
         }
-        let ext_tri = if use_es {
-            lookup_extended_trigram(p2_k, &p1)
+        let ext_tris = if use_es {
+            lookup_extended_trigram_candidates(p2_k, &p1)
         } else {
-            lookup_en_extended_trigram(p2_k, &p1)
+            lookup_en_extended_trigram_candidates(p2_k, &p1)
         };
-        if let Some(cont) = ext_tri {
+        for cont in ext_tris {
             let cont_fold = fold_spanish(&cont.to_lowercase());
             if cont_fold.starts_with(&partial_fold)
                 && cont.chars().count() > partial_chars
@@ -588,12 +588,12 @@ pub fn predict_base_ngram(draft: &str, prefer_spanish: bool) -> Option<String> {
             }
         }
     }
-    let ext_bi = if use_es {
-        lookup_extended_bigram(&p1)
+    let ext_bis = if use_es {
+        lookup_extended_bigram_candidates(&p1)
     } else {
-        lookup_en_extended_bigram(&p1)
+        lookup_en_extended_bigram_candidates(&p1)
     };
-    if let Some(cont) = ext_bi {
+    for cont in ext_bis {
         let cont_fold = fold_spanish(&cont.to_lowercase());
         if cont_fold.starts_with(&partial_fold)
             && cont.chars().count() > partial_chars

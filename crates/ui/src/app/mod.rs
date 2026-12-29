@@ -90,6 +90,7 @@ mod computer_control_modal;
 mod modal_cockpit_suite;
 mod composer;
 mod composer_banners;
+mod composer_ghost;
 mod composer_popovers;
 mod chat_rules;
 mod continuity;

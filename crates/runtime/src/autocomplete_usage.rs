@@ -238,6 +238,27 @@ impl AutocompleteUsage {
             .unwrap_or(0)
     }
 
+    pub fn lm_stats(&self) -> (u64, usize, u64, usize) {
+        self.lm
+            .read()
+            .map(|g| {
+                (
+                    g.es.total_tokens,
+                    g.es.vocab.len(),
+                    g.en.total_tokens,
+                    g.en.vocab.len(),
+                )
+            })
+            .unwrap_or((0, 0, 0, 0))
+    }
+
+    pub fn top_personal_lm_words(&self, prefer_spanish: bool, limit: usize) -> Vec<String> {
+        self.lm
+            .read()
+            .map(|g| g.top_personal_words(prefer_spanish, limit))
+            .unwrap_or_default()
+    }
+
     pub fn predict_bilingual_lm(
         &self,
         current_line: &str,
@@ -343,6 +364,18 @@ impl AutocompleteUsage {
         self.persisted_rejected
             .retain(|_, e| e.count >= 1 && e.last_used_secs >= rejected_cutoff);
         prune_usage_map(&mut self.persisted_rejected, MAX_PERSISTED_REJECTED_ENTRIES, now);
+        // Heal legacy per-keystroke implicit_reject inflation on non-curated tiers so
+        // pre-existing autocomplete_usage.json files recover relative tier ordering cleanly.
+        for (tier_key, entry) in &mut self.tier_calibration {
+            if tier_key != "curated"
+                && entry.rejects > 40
+                && entry.rejects > entry.accepts.saturating_mul(6).saturating_add(16)
+            {
+                entry.rejects = (entry.rejects / 6)
+                    .max(entry.accepts.saturating_add(4))
+                    .min(32);
+            }
+        }
     }
 
     pub fn save(&self) {

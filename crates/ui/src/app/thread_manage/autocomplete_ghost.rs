@@ -52,7 +52,8 @@ pub(super) fn inline_ghost_for_autocomplete(
         return Some(sfx);
     }
 
-    // For `@` mentions, also complete basename or entity-after-colon prefixes (e.g. `@comp` -> `oser.rs`).
+    // For `@` mentions, also complete basename or entity-after-colon prefixes (e.g. `@comp` -> `oser.rs`),
+    // and for fuzzy non-prefix hits (`@cmpr` -> `@crates/ui/src/app/composer.rs`) show a compact right hint.
     if let Some(typed_body) = typed.strip_prefix('@')
         && !typed_body.is_empty()
         && !typed_body.contains('/')
@@ -65,6 +66,9 @@ pub(super) fn inline_ghost_for_autocomplete(
             .unwrap_or(cand_body);
         if let Some(sfx) = strip_prefix_case_insensitive_suffix(tail_seg, typed_body) {
             return Some(sfx);
+        }
+        if !tail_seg.is_empty() && !tail_seg.eq_ignore_ascii_case(typed_body) {
+            return Some(format!(" → {tail_seg}"));
         }
     }
 
@@ -147,11 +151,21 @@ mod tests {
             start: 0,
             end: 3,
             selected_ix: 1,
-            items,
+            items: items.clone(),
         };
         assert_eq!(
             inline_ghost_for_autocomplete(&ac_virt, "@di", 3).as_deref(),
             Some("ff")
+        );
+        let ac_fuzzy = AutocompleteKind::AtFiles {
+            start: 0,
+            end: 5,
+            selected_ix: 0,
+            items,
+        };
+        assert_eq!(
+            inline_ghost_for_autocomplete(&ac_fuzzy, "@cmpr", 5).as_deref(),
+            Some(" → composer.rs")
         );
     }
 }
