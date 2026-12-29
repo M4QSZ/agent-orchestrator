@@ -2,6 +2,10 @@
 
 All notable changes to **Cockpit (`agent-orchestrator`)** will be documented in this file.
 
+## 0.2.250 (2026-12-29)
+
+- **UI, Runtime & CI:** Rich changelog & What's New modal, selectable chat text, timeline UTF-8 fix, and macos-latest release concurrency.
+
 ## 0.2.249 (2026-12-29)
 
 - **Desktop Pet:** Keep pet animations, blinking, reactions, and cursor gaze active while held in place with right-click.
