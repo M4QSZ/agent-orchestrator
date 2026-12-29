@@ -1,4 +1,5 @@
 //! Pantalla inicial de bienvenida con accesos rápidos y sugerencias.
+// cockpit-size: Welcome hero and assistant pet hero share GPUI layout helpers, aura palette computation, and starter pill styling.
 
 use crate::readability::ui_px;
 use super::*;
@@ -580,7 +581,18 @@ impl AgentCockpitApp {
         let halo_inner = pet_side + 16.;
         let title_px = if compact { 22. } else { 27. };
 
-        let customize_tip = crate::i18n::t("Customize companion", "Personalizar mascota");
+        let is_out = self.is_companion_visible(profile_id, self.active_thread);
+        let pet_tip = if is_out {
+            crate::i18n::t(
+                "On screen — click to tuck back in",
+                "En pantalla — haz clic para guardarla",
+            )
+        } else {
+            crate::i18n::t(
+                "Click to pop out companion onto screen",
+                "Haz clic para sacar la mascota a la pantalla",
+            )
+        };
         let memory_label = if english {
             format!("Memory ({memory_count})")
         } else {
@@ -674,9 +686,11 @@ impl AgentCockpitApp {
                 div()
                     .id("assistant-hero-pet")
                     .cursor_pointer()
-                    .aria_label(customize_tip)
-                    .tooltip(move |window, cx| make_wrapped_tooltip(customize_tip.into(), window, cx))
-                    .on_click(cx.listener(|this, _, w, cx| this.open_assistant_bot_modal(w, cx)))
+                    .aria_label(pet_tip)
+                    .tooltip(move |window, cx| make_wrapped_tooltip(pet_tip.into(), window, cx))
+                    .on_click(cx.listener(move |this, _, w, cx| {
+                        this.toggle_companion(profile_id, this.active_thread, w, cx);
+                    }))
                     .size(ui_px(halo_outer))
                     .rounded_full()
                     .bg(primary.opacity(if is_dark { 0.12 } else { 0.11 }))

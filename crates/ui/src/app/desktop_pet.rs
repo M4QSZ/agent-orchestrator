@@ -120,6 +120,7 @@ fn mobile_gaze_matches_desktop_for_all_vector_shapes() {
     assert!(mobile_icon("missing", "gaze", 0).is_none());
 }
 
+#[allow(dead_code)]
 pub(super) fn avatar(
     id: Option<&str>,
     fallback: String,
@@ -224,6 +225,63 @@ impl AgentCockpitApp {
 
     pub(super) fn show_saved_pet(&mut self, profile: u64, window: &mut Window, cx: &mut Context<Self>) {
         self.open_companion(profile, None, window, cx);
+    }
+
+    pub(super) fn is_companion_visible(&self, profile: u64, thread_id: Option<ThreadId>) -> bool {
+        #[cfg(target_os = "linux")]
+        if self.embedded_profiles.contains(&profile) {
+            return true;
+        }
+        let _ = profile;
+        if let Some(tid) = thread_id {
+            return self
+                .desktop_pets
+                .get(&tid)
+                .is_some_and(|b| b.view.upgrade().is_some());
+        }
+        self.desktop_pets.iter().any(|(tid, b)| {
+            b.view.upgrade().is_some()
+                && self
+                    .bot_for_thread(*tid)
+                    .is_some_and(|bot| bot.profile_id == profile)
+        })
+    }
+
+    pub(super) fn toggle_companion(
+        &mut self,
+        profile: u64,
+        thread_id: Option<ThreadId>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        #[cfg(target_os = "linux")]
+        if self.embedded_profiles.contains(&profile) {
+            self.hide_embedded_pet(profile, cx);
+            return;
+        }
+        self.desktop_pets
+            .retain(|_, binding| binding.view.upgrade().is_some());
+        let existing_tid = thread_id.filter(|tid| self.desktop_pets.contains_key(tid)).or_else(|| {
+            self.desktop_pets.keys().copied().find(|tid| {
+                self.bot_for_thread(*tid)
+                    .is_some_and(|bot| bot.profile_id == profile)
+            })
+        });
+        if let Some(tid) = existing_tid
+            && let Some(binding) = self.desktop_pets.remove(&tid)
+        {
+            let handle = binding.handle;
+            let data = orchestrator_runtime::skills::app_data_dir();
+            if let Err(error) = placement::Preference::new(Some(&data), "cockpit", profile).forget() {
+                self.bot_notice = Some(error.to_string());
+            }
+            window.defer(cx, move |_, cx| {
+                let _ = cx.update_window(handle, |_, window, _| window.remove_window());
+            });
+            cx.notify();
+            return;
+        }
+        self.open_companion(profile, thread_id, window, cx);
     }
 
     /// Syncs the 3 independent toggleable pet presets into `active_preset_instructions`

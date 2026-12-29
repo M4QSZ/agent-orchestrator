@@ -265,18 +265,17 @@ impl AgentCockpitApp {
         anim_seq: u64,
         cx: &mut Context<Self>,
     ) -> gpui::AnyElement {
-        use crate::theme::controls::HEADER_CTRL_SIZE;
         let bot = self.active_bot();
         let profile_id = bot.profile_id;
+        let thread_id = thread.id;
         let pet_id = desktop_pet::effective_pet_id(bot);
         let name = bot.display_name().to_owned();
-        let memory_count = bot.memory_notes.len();
         let english = self.ui_language.code() == "en";
         let is_dark = cx.theme().is_dark();
         let pal = crate::theme::current_palette();
         let fg = cx.theme().foreground;
         let muted = cx.theme().muted_foreground;
-        let (primary, _, _) = Self::assistant_aura_colors(
+        let (primary, secondary, _) = Self::assistant_aura_colors(
             bot.accent_rgb_u32(),
             is_dark,
             pal.monochrome,
@@ -290,6 +289,7 @@ impl AgentCockpitApp {
         } else {
             Some(live_state)
         };
+        let is_out = self.is_companion_visible(profile_id, Some(thread_id));
 
         let status_dot = match live_state {
             "thinking" => primary,
@@ -303,15 +303,23 @@ impl AgentCockpitApp {
             "permission" => Some(crate::i18n::t("Review needed", "Revisión")),
             "error" => Some(crate::i18n::t("Error", "Error")),
             _ if !bot.enabled => Some(crate::i18n::t("Paused", "En pausa")),
+            _ if is_out => Some(crate::i18n::t("On screen", "En pantalla")),
             _ => None,
         };
 
-        let side = if compact { 22. } else { 26. };
-        let customize = crate::i18n::t("Customize companion", "Personalizar mascota");
-        let memory_tip = if english {
-            format!("Memory ({memory_count})")
+        let side = if compact { 48. } else { 64. };
+        let halo_outer = side + 18.;
+        let halo_inner = side + 8.;
+        let pet_tip = if is_out {
+            crate::i18n::t(
+                "On screen — click to tuck back in",
+                "En pantalla — haz clic para guardarla",
+            )
         } else {
-            format!("Memoria ({memory_count})")
+            crate::i18n::t(
+                "Click to pop out companion onto screen",
+                "Haz clic para sacar la mascota a la pantalla",
+            )
         };
         let active_presets: Vec<&'static str> = desktop_pet::presets::PetPreset::ALL
             .into_iter()
@@ -319,34 +327,45 @@ impl AgentCockpitApp {
             .map(|p| p.short_label(english))
             .collect();
 
-        let banner = h_flex()
+        let banner = v_flex()
             .w_full()
             .max_w(ui_px(780.))
             .min_w_0()
             .items_center()
-            .justify_between()
-            .gap_2()
-            .px_2()
-            .py_1()
+            .justify_center()
+            .gap_1p5()
+            .pb_2()
             .border_b_1()
             .border_color(pal.hairline)
-            // Compact single-row pet identity: small avatar + status dot + name + active tags.
             .child(
-                h_flex()
-                    .min_w_0()
+                div()
+                    .id("chat-pet-toggle-desktop")
+                    .cursor_pointer()
+                    .aria_label(pet_tip)
+                    .tooltip(move |window, cx| make_wrapped_tooltip(pet_tip.into(), window, cx))
+                    .on_click(cx.listener(move |this, _, w, cx| {
+                        this.toggle_companion(profile_id, Some(thread_id), w, cx);
+                    }))
+                    .size(ui_px(halo_outer))
+                    .flex_shrink_0()
+                    .rounded_full()
+                    .bg(primary.opacity(if is_out {
+                        if is_dark { 0.22 } else { 0.18 }
+                    } else if is_dark {
+                        0.12
+                    } else {
+                        0.10
+                    }))
+                    .border_1()
+                    .border_color(primary.opacity(if is_out { 0.55 } else { 0.22 }))
+                    .flex()
                     .items_center()
-                    .gap_2()
+                    .justify_center()
                     .child(
                         div()
-                            .id("chat-pet-edit")
-                            .cursor_pointer()
-                            .aria_label(customize)
-                            .tooltip(move |window, cx| make_wrapped_tooltip(customize.into(), window, cx))
-                            .on_click(cx.listener(|this, _, w, cx| this.open_assistant_bot_modal(w, cx)))
-                            .size(ui_px(side + 4.))
-                            .flex_shrink_0()
+                            .size(ui_px(halo_inner))
                             .rounded_full()
-                            .bg(primary.opacity(if is_dark { 0.14 } else { 0.12 }))
+                            .bg(secondary.opacity(if is_dark { 0.14 } else { 0.12 }))
                             .flex()
                             .items_center()
                             .justify_center()
@@ -356,7 +375,15 @@ impl AgentCockpitApp {
                                 pal.monochrome,
                                 side,
                             )),
-                    )
+                    ),
+            )
+            .child(
+                h_flex()
+                    .max_w_full()
+                    .min_w_0()
+                    .items_center()
+                    .justify_center()
+                    .gap_1p5()
                     .child(
                         div()
                             .size(ui_px(6.5))
@@ -366,18 +393,12 @@ impl AgentCockpitApp {
                     )
                     .child(
                         div()
-                            .id("chat-pet-name")
                             .min_w_0()
-                            .max_w(ui_px(if compact { 120. } else { 200. }))
+                            .max_w(ui_px(if compact { 160. } else { 240. }))
                             .truncate()
                             .font_weight(gpui::FontWeight::SEMIBOLD)
                             .text_size(ui_px(13.))
                             .text_color(fg)
-                            .cursor_pointer()
-                            .aria_label(format!("{customize} · {name}"))
-                            .on_click(cx.listener(|this, _, w, cx| {
-                                this.open_assistant_bot_modal(w, cx)
-                            }))
                             .child(name),
                     )
                     .when_some(status_text, |row, tag| {
@@ -403,46 +424,6 @@ impl AgentCockpitApp {
                                 .child(format!("· {}", active_presets.join(" · "))),
                         )
                     }),
-            )
-            // Quiet right actions: Memory + Customize only.
-            .child(
-                h_flex()
-                    .flex_shrink_0()
-                    .items_center()
-                    .gap_1()
-                    .child(
-                        Button::new("chat-pet-memory")
-                            .xsmall()
-                            .ghost()
-                            .rounded_full()
-                            .size(ui_px(HEADER_CTRL_SIZE - 2.))
-                            .px_0()
-                            .child(
-                                Icon::empty()
-                                    .data(desktop_pet::controls_memory_svg())
-                                    .size(ui_px(13.5))
-                                    .text_color(muted),
-                            )
-                            .accessibility_label(memory_tip.clone())
-                            .tooltip(memory_tip)
-                            .on_click(cx.listener(move |this, _, w, cx| {
-                                this.open_bot_memory_modal(profile_id, w, cx);
-                            })),
-                    )
-                    .child(
-                        Button::new("chat-pet-pencil")
-                            .xsmall()
-                            .ghost()
-                            .rounded_full()
-                            .size(ui_px(HEADER_CTRL_SIZE - 2.))
-                            .px_0()
-                            .icon(LucideIconName::Pencil)
-                            .accessibility_label(customize)
-                            .tooltip(customize)
-                            .on_click(cx.listener(|this, _, w, cx| {
-                                this.open_assistant_bot_modal(w, cx)
-                            })),
-                    ),
             );
 
         let wrapped = v_flex()

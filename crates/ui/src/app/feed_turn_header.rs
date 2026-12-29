@@ -31,7 +31,6 @@ impl AgentCockpitApp {
     ) -> impl IntoElement {
         let _ = (has_thought, show_thinking, fg);
         let disp = self.space_display();
-        let personal = self.active_thread_ref().is_some_and(|t| t.id == thread_id && t.is_assistant_bot);
                                     // Calm minimalist turn header: brand mark + model name + quiet summary triggers
                                     h_flex()
                                         .w_full()
@@ -47,15 +46,7 @@ impl AgentCockpitApp {
                                                 .min_w_0()
                                                 .items_center()
                                                 .gap_1p5()
-                                                .when(personal, |row| row
-                                                    .child(desktop_pet::avatar(self.active_bot().pet_id.as_deref(),
-                                                        self.active_bot().display_emoji().to_owned(),
-                                                        if is_active { "thinking" } else { "idle" },
-                                                        self.theme_monochrome_accent, 32.))
-                                                    .child(div().max_w(ui_px(145.)).truncate().text_sm()
-                                                        .font_weight(gpui::FontWeight::SEMIBOLD)
-                                                        .child(self.active_bot().display_name().to_owned())))
-                                                .when(!personal, |row| row.child(crate::usage_ring::provider_mark_for_model(
+                                                .child(crate::usage_ring::provider_mark_for_model(
                                                     turn.kind,
                                                     &turn.model_label,
                                                     crate::usage_ring::brand_accent_for_model(
@@ -64,7 +55,7 @@ impl AgentCockpitApp {
                                                         is_dark,
                                                     ),
                                                     13.5,
-                                                )))
+                                                ))
                                                 .child(
                                                     div()
                                                         .min_w_0()
