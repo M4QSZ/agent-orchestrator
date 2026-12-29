@@ -255,7 +255,7 @@ impl DesktopPet {
                             return Duration::from_millis(200);
                         };
                         let delta = delta / screen.scale;
-                        if !reduced && !s.paused && !s.dizzy
+                        if !reduced && !s.dizzy
                             && s.shake.sample(last, delta.x.as_f32(), delta.y.as_f32()) {
                             s.dizzy = true;
                             super::super::play_sound_for_pet(&this.owner, this.thread, &this.pet, orchestrator_runtime::ui_sounds::SoundCue::PetDizzy, cx);
@@ -434,7 +434,7 @@ impl DesktopPet {
                         previous = None;
                         blocked_steps = 0;
                     }
-                    if !moving && !s.paused && !reduced && !greeting
+                    if !moving && !reduced && !greeting
                         && !s.awaiting_permission && s.reaction.is_none()
                     {
                         let (x, y) = native::cursor(w);
@@ -462,10 +462,7 @@ impl DesktopPet {
                     if changed {
                         cx.notify()
                     }
-                    // Stationary reactions still tick Playback. Only physical
-                    // movement, smooth card expansion, or a pointer gesture needs the fast timer.
-                    // Park (>=2s) when paused or reduce_motion is active with no interaction;
-                    // otherwise back off to 250ms when resting/stationary to cut idle CPU wakeups.
+                    // Stationary/held pets still tick Playback & gaze; only reduce_motion parks at 2s.
                     let animating_card = expanding || s.is_expanding();
                     let base_ms = s.tick_delay(moving || animating_card, greeting, reduced);
                     let fully_stationary = !moving
@@ -475,17 +472,13 @@ impl DesktopPet {
                         && s.pressed.is_none()
                         && s.reaction.is_none()
                         && matches!(s.play.motion, Motion::Rest);
-                    let hint_ms = if fully_stationary
-                        && (s.paused || reduced)
-                        && !s.desktop.crossing()
-                        && !s.desktop.settling()
-                    {
-                        base_ms.max(2000)
-                    } else if fully_stationary && base_ms < 250 {
-                        250
-                    } else {
-                        base_ms
-                    };
+                    let hint_ms = Stage::stationary_hint(
+                        base_ms,
+                        fully_stationary,
+                        reduced,
+                        s.desktop.crossing() || s.desktop.settling(),
+                        s.clock.frame_delay(),
+                    );
                     cadence(hint_ms, || w.refresh_interval(cx))
                 }) else {
                     break;

@@ -258,9 +258,7 @@ impl DesktopPet {
                 cx.listener(|this, _, w, cx| {
                     if this.stage.pressed.take().is_some() && !this.stage.is_returning() {
                         super::super::status::acknowledge(cx, this.thread);
-                        if !this.stage.paused {
-                            this.stage.react("pet");
-                        }
+                        this.stage.react("pet");
                         this.layout(!this.stage.open, this.stage.large, w, cx);
                     }
                 }),
@@ -401,7 +399,7 @@ impl DesktopPet {
         } else if action == "thinking" {
             Some(t("Thinking…", "Pensando…"))
         } else if s.paused {
-            Some(t("Paused", "En pausa"))
+            Some(t("Still", "Quieta"))
         } else if pose == "eat" {
             Some(t("Yum!", "¡Ñam!"))
         } else if pose == "pet" {
@@ -499,9 +497,9 @@ impl DesktopPet {
                 "pause",
                 if s.paused { I::Play } else { I::Pause },
                 if s.paused {
-                    t("Resume", "Continuar")
+                    t("Let roam", "Dejar moverse")
                 } else {
-                    t("Pause", "Pausar")
+                    t("Stay in place", "Quedarse quieta")
                 },
             ),
         ];

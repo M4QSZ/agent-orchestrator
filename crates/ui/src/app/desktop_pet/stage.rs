@@ -464,9 +464,6 @@ impl Stage {
 
     fn react(&mut self, action: &'static str) {
         self.hello.clear();
-        if action != "drag" {
-            self.paused = false;
-        }
         match action {
             "eat" => self.energy = (self.energy + 15).min(100),
             "pet" => self.joy = (self.joy + 8).min(100),
@@ -479,7 +476,7 @@ impl Stage {
         self.reaction = None;
         if std::mem::take(&mut self.dizzy) {
             self.shake = Shake::default();
-            if !reduced && !self.paused && !self.awaiting_permission {
+            if !reduced && !self.awaiting_permission {
                 self.reaction = Some(("dizzy", now + Duration::from_millis(2050)));
                 self.energy = self.energy.saturating_sub(3);
             }
@@ -501,16 +498,15 @@ impl Stage {
         if self.awaiting_permission || action == "permission" {
             return "permission";
         }
-        if self.paused {
-            return "paused";
-        }
         if self.dragging {
             return if self.dizzy { "dizzy" } else { "drag" };
         }
         if let Some((pose, _)) = self.reaction {
             return pose;
         }
-        if let Some(p) = self.hello.pose().or_else(|| self.play.pose()) {
+        if !self.paused
+            && let Some(p) = self.hello.pose().or_else(|| self.play.pose())
+        {
             return p;
         }
         if action == "idle" {
@@ -544,6 +540,25 @@ impl Stage {
             32
         } else {
             60
+        }
+    }
+    // Park only for OS reduce_motion. A movement-held pet keeps animating and tracking gaze.
+    fn stationary_hint(
+        base_ms: u64,
+        fully_stationary: bool,
+        reduced: bool,
+        transitioning: bool,
+        frame_delay: Option<Duration>,
+    ) -> u64 {
+        if fully_stationary && reduced && !transitioning {
+            base_ms.max(2000)
+        } else if fully_stationary {
+            let cap = base_ms.max(160);
+            frame_delay
+                .map(|d| (d.as_millis() as u64).saturating_add(1).clamp(32, cap))
+                .unwrap_or(cap)
+        } else {
+            base_ms
         }
     }
     fn sociable(&self) -> bool {

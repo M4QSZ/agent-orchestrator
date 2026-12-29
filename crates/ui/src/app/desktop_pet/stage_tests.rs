@@ -116,7 +116,43 @@ fn reactions_preserve_real_permission_requests() {
     stage.react("drag");
     assert!(stage.paused);
     assert_eq!(stage.pose("permission"), "permission");
-    assert_eq!(stage.pose("idle"), "paused");
+    assert_eq!(stage.pose("idle"), "drag");
+}
+
+#[test]
+fn right_click_hold_stops_movement_but_keeps_animations_and_gaze() {
+    let mut stage = Stage::new();
+    stage.paused = true;
+    stage.play.motion = super::Motion::Walk(120.);
+    assert!(!stage.free());
+    // Gaze tracking, presets, live statuses, reactions, and drag/dizzy all animate while held.
+    stage.gaze = 4;
+    assert_eq!(stage.pose("idle"), "idle");
+    assert_eq!(stage.pose_with_preset("idle", Some("coding")), "coding");
+    stage.gaze = 5;
+    assert_eq!(stage.pose_with_preset("idle", Some("coding")), "look-5");
+    assert_eq!(stage.pose("thinking"), "thinking");
+    assert_eq!(stage.pose("done"), "done");
+    stage.react("pet");
+    assert!(stage.paused);
+    assert_eq!(stage.pose("idle"), "pet");
+    stage.dragging = true;
+    stage.dizzy = true;
+    assert_eq!(stage.pose("idle"), "dizzy");
+    stage.release_drag(std::time::Instant::now(), false);
+    assert!(stage.paused && !stage.dragging);
+    assert_eq!(stage.pose("idle"), "dizzy");
+}
+
+#[test]
+fn stationary_hint_animates_held_pet_and_only_parks_reduced_motion() {
+    use std::time::Duration;
+    assert_eq!(Stage::stationary_hint(60, true, false, false, Some(Duration::from_millis(95))), 96);
+    assert_eq!(Stage::stationary_hint(60, true, false, false, Some(Duration::from_millis(1750))), 160);
+    assert_eq!(Stage::stationary_hint(60, true, false, false, Some(Duration::ZERO)), 32);
+    assert_eq!(Stage::stationary_hint(60, true, false, false, None), 160);
+    assert_eq!(Stage::stationary_hint(120, true, true, false, Some(Duration::from_millis(95))), 2000);
+    assert_eq!(Stage::stationary_hint(16, false, false, false, Some(Duration::from_millis(95))), 16);
 }
 #[test]
 fn chat_preserves_anchor_at_screen_edges() {
