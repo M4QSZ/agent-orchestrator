@@ -1,14 +1,17 @@
 //! Lectura de sesiones JSONL, reconstrucción de hilos huérfanos, rotación de respaldos y papelera.
 
-use std::path::{Path, PathBuf};
+use std::path::Path;
 
 use chrono::Utc;
 use orchestrator_core::AgentKind;
 
+pub(super) use super::index_backups::{
+    IndexBackupCache, ensure_index_backup_exists, prune_old_index_backups,
+    rotate_index_backups_cached,
+};
 use super::io::{
     atomic_write_bytes_inner, backups_dir_in, session_jsonl_bak_path_in, session_jsonl_path_in,
     session_jsonl_restore_path_in, sessions_trash_dir_in, truncate_chars_in_place,
-    workspace_index_bak_path_in,
 };
 use super::types::{SavedThread, SavedTurn, SavedUsageTotals};
 
@@ -63,29 +66,45 @@ fn count_jsonl_turn_lines_in_file(path: &Path) -> usize {
     count_jsonl_turn_lines(&raw)
 }
 
+/// Resultado de la rotación/verificación anti-borrado de `sessions/<id>.jsonl`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) enum SessionBackupAction {
+    /// El contenido cambió respecto al disco; escribir el nuevo archivo atómicamente.
+    Write,
+    /// El archivo en disco ya es idéntico byte a byte; omitir reescritura y `fsync` redundantes.
+    Unchanged,
+    /// Se vetó una sobreescritura destructiva (`new_turns_len == 0` sobre un hilo con turnos).
+    VetoedEmptyWipe,
+}
+
 /// Respalda el `sessions/<id>.jsonl` previo válido en `sessions/<id>.jsonl.bak` antes de
 /// reescribir y veta sobreescrituras destructivas (`new_turns_len == 0` sobre un hilo con turnos).
-/// Devuelve `true` si se permite escribir el nuevo contenido; `false` si se vetó un borrado vacío.
+/// Si el archivo en disco ya coincide byte a byte con `new_bytes`, garantiza `.jsonl.bak` y
+/// devuelve `SessionBackupAction::Unchanged` para evitar reescrituras + `fsync` tras reiniciar.
 pub(super) fn rotate_session_jsonl_backup(
     base_dir: &Path,
     thread_id: &str,
     new_bytes: &[u8],
     new_turns_len: usize,
     durable: bool,
-) -> bool {
+) -> SessionBackupAction {
     let spath = session_jsonl_path_in(base_dir, thread_id);
     let bak_path = session_jsonl_bak_path_in(base_dir, thread_id);
     let Ok(prev_bytes) = std::fs::read(&spath) else {
         if new_turns_len == 0 && bak_path.is_file() && count_jsonl_turn_lines_in_file(&bak_path) > 0 {
-            return false;
+            return SessionBackupAction::VetoedEmptyWipe;
         }
-        return true;
+        return SessionBackupAction::Write;
     };
     if prev_bytes.is_empty() {
         if new_turns_len == 0 && bak_path.is_file() && count_jsonl_turn_lines_in_file(&bak_path) > 0 {
-            return false;
+            return SessionBackupAction::VetoedEmptyWipe;
         }
-        return true;
+        return if new_bytes.is_empty() {
+            SessionBackupAction::Unchanged
+        } else {
+            SessionBackupAction::Write
+        };
     }
     let prev_turns_len = std::str::from_utf8(&prev_bytes)
         .map(count_jsonl_turn_lines)
@@ -95,16 +114,23 @@ pub(super) fn rotate_session_jsonl_backup(
         // sin pisar un `.jsonl.bak` bueno.
         quarantine_corrupt_session(base_dir, thread_id, &spath);
         if new_turns_len == 0 && bak_path.is_file() && count_jsonl_turn_lines_in_file(&bak_path) > 0 {
-            return false;
+            return SessionBackupAction::VetoedEmptyWipe;
         }
-        return true;
+        return SessionBackupAction::Write;
     }
     // Guardia anti-borrado: nunca pisar una transcripción válida con 0 turnos.
     if new_turns_len == 0 {
         if !bak_path.is_file() || count_jsonl_turn_lines_in_file(&bak_path) < prev_turns_len {
             let _ = atomic_write_bytes_inner(&bak_path, &prev_bytes, true);
         }
-        return false;
+        return SessionBackupAction::VetoedEmptyWipe;
+    }
+    // Fast-path anti-churn tras arranque en frío: si ya es idéntico byte a byte, no reescribir ni fsyncar.
+    if prev_bytes == new_bytes {
+        if !bak_path.is_file() {
+            let _ = atomic_write_bytes_inner(&bak_path, &prev_bytes, true);
+        }
+        return SessionBackupAction::Unchanged;
     }
     // Si el tamaño cayó drásticamente, guardar copia fechada en `backups/sessions-shrink/`.
     if prev_turns_len >= 4 && new_turns_len < prev_turns_len / 2 {
@@ -122,23 +148,26 @@ pub(super) fn rotate_session_jsonl_backup(
             );
         }
     }
-    if prev_bytes != new_bytes {
-        let same_bak = std::fs::metadata(&bak_path)
-            .map(|m| m.len() == prev_bytes.len() as u64)
-            .unwrap_or(false)
-            && std::fs::read(&bak_path).is_ok_and(|existing| existing == prev_bytes);
-        if !same_bak {
-            let _ = atomic_write_bytes_inner(&bak_path, &prev_bytes, durable);
-        }
+    let same_bak = std::fs::metadata(&bak_path)
+        .map(|m| m.len() == prev_bytes.len() as u64)
+        .unwrap_or(false)
+        && std::fs::read(&bak_path).is_ok_and(|existing| existing == prev_bytes);
+    if !same_bak {
+        let _ = atomic_write_bytes_inner(&bak_path, &prev_bytes, durable);
     }
-    true
+    SessionBackupAction::Write
 }
 
-/// Garantiza que exista `sessions/<id>.jsonl.bak` antes de un append-only si aún no existe.
-pub(super) fn ensure_session_jsonl_backup_exists(base_dir: &Path, thread_id: &str) {
+/// Garantiza que exista `sessions/<id>.jsonl.bak` antes de un append-only si aún no existe,
+/// o lo refresca periódicamente si `force_refresh` es true para evitar deriva larga de `.bak`.
+pub(super) fn ensure_session_jsonl_backup_exists(
+    base_dir: &Path,
+    thread_id: &str,
+    force_refresh: bool,
+) {
     let spath = session_jsonl_path_in(base_dir, thread_id);
     let bak_path = session_jsonl_bak_path_in(base_dir, thread_id);
-    if bak_path.is_file() {
+    if !force_refresh && bak_path.is_file() {
         return;
     }
     if let Ok(bytes) = std::fs::read(&spath)
@@ -309,146 +338,6 @@ pub(super) fn reconstruct_thread_from_turns(
         epoch_base_sha: None,
         attention_dismissed_turns: None,
         turns,
-    }
-}
-
-/// Caché en memoria del último `workspace_index.json` persistido para evitar releer y
-/// deserializar el índice completo en cada rotación de respaldos.
-#[derive(Default)]
-pub(super) struct IndexBackupCache {
-    pub last_bytes: Option<Vec<u8>>,
-    pub last_thread_count: Option<usize>,
-    pub last_periodic_at: Option<std::time::Instant>,
-}
-
-#[derive(serde::Deserialize)]
-struct IndexThreadCountOnly {
-    #[serde(default)]
-    threads: Vec<serde::de::IgnoredAny>,
-}
-
-#[allow(dead_code)]
-pub(super) fn rotate_index_backups(
-    base_dir: &Path,
-    new_bytes: &[u8],
-    new_thread_count: usize,
-    durable: bool,
-) {
-    rotate_index_backups_cached(base_dir, new_bytes, new_thread_count, durable, None);
-}
-
-pub(super) fn rotate_index_backups_cached(
-    base_dir: &Path,
-    new_bytes: &[u8],
-    new_thread_count: usize,
-    durable: bool,
-    mut cache: Option<&mut IndexBackupCache>,
-) {
-    let owned_prev: Vec<u8>;
-    let (prev_bytes, prev_thread_count): (&[u8], usize) =
-        if let Some(c) = cache.as_deref()
-            && let (Some(bytes), Some(count)) = (c.last_bytes.as_deref(), c.last_thread_count)
-        {
-            if bytes.is_empty() || bytes == new_bytes {
-                return;
-            }
-            (bytes, count)
-        } else {
-            let index_path = base_dir.join("workspace_index.json");
-            let Ok(bytes) = std::fs::read(&index_path) else {
-                return;
-            };
-            if bytes.is_empty() || bytes == new_bytes {
-                return;
-            }
-            let Ok(meta) = serde_json::from_slice::<IndexThreadCountOnly>(&bytes) else {
-                return;
-            };
-            let count = meta.threads.len();
-            owned_prev = bytes;
-            (&owned_prev, count)
-        };
-
-    // Mantener siempre el último índice válido conocido en `workspace_index.json.bak`.
-    let bak_path = workspace_index_bak_path_in(base_dir);
-    let _ = atomic_write_bytes_inner(&bak_path, prev_bytes, durable);
-
-    // Conservar hasta 15 instantáneas con marca de tiempo en `backups/`.
-    let bdir = backups_dir_in(base_dir);
-    let ts = Utc::now().timestamp();
-    let shrunk = prev_thread_count > new_thread_count;
-    let changed_count = prev_thread_count != new_thread_count;
-
-    let need_periodic = if shrunk || changed_count {
-        true
-    } else if let Some(at) = cache.as_deref().and_then(|c| c.last_periodic_at) {
-        at.elapsed() >= std::time::Duration::from_secs(600)
-    } else {
-        let latest_mtime = std::fs::read_dir(&bdir)
-            .ok()
-            .into_iter()
-            .flatten()
-            .flatten()
-            .filter(|e| {
-                let n = e.file_name().to_string_lossy().into_owned();
-                n.starts_with("workspace_index-") && (n.ends_with(".json") || n.ends_with(".json.gz"))
-            })
-            .filter_map(|e| e.metadata().ok()?.modified().ok())
-            .max();
-        match latest_mtime {
-            Some(m) => m
-                .elapsed()
-                .map(|d| d >= std::time::Duration::from_secs(600))
-                .unwrap_or(true),
-            None => true,
-        }
-    };
-
-    if need_periodic && std::fs::create_dir_all(&bdir).is_ok() {
-        let fname = if shrunk {
-            format!("workspace_index-shrink-{ts}.json.gz")
-        } else {
-            format!("workspace_index-{ts}.json.gz")
-        };
-        let mut gz_buf = Vec::with_capacity(prev_bytes.len() / 4 + 64);
-        let compressed = {
-            use std::io::Write as _;
-            let mut enc = flate2::write::GzEncoder::new(&mut gz_buf, flate2::Compression::fast());
-            enc.write_all(prev_bytes).is_ok() && enc.finish().is_ok()
-        };
-        if compressed {
-            let _ = atomic_write_bytes_inner(&bdir.join(fname), &gz_buf, durable);
-        } else {
-            let fallback_name = fname.trim_end_matches(".gz");
-            let _ = atomic_write_bytes_inner(&bdir.join(fallback_name), prev_bytes, durable);
-        }
-        if let Some(c) = cache.as_deref_mut() {
-            c.last_periodic_at = Some(std::time::Instant::now());
-        }
-        prune_old_index_backups(&bdir, 15);
-    }
-}
-
-pub(super) fn prune_old_index_backups(bdir: &Path, keep_newest: usize) {
-    let Ok(rd) = std::fs::read_dir(bdir) else {
-        return;
-    };
-    let mut snaps: Vec<(std::time::SystemTime, PathBuf)> = rd
-        .flatten()
-        .filter_map(|e| {
-            let name = e.file_name().to_string_lossy().into_owned();
-            if !name.starts_with("workspace_index-")
-                || (!name.ends_with(".json") && !name.ends_with(".json.gz"))
-            {
-                return None;
-            }
-            let mtime = e.metadata().ok()?.modified().ok()?;
-            Some((mtime, e.path()))
-        })
-        .collect();
-    snaps.sort_by(|a, b| b.0.cmp(&a.0));
-    for (_, path) in snaps.into_iter().skip(keep_newest) {
-        let _ = std::fs::remove_file(path);
     }
 }
 

@@ -1,4 +1,5 @@
 //! Mantenimiento y limpieza periódica de archivos temporales, adjuntos huérfanos y logs.
+// cockpit-size: Startup app-data retention policies, orphan attachment scanning, log capping, and cleanup tests share one directory sweep.
 
 use std::path::Path;
 
@@ -262,7 +263,9 @@ fn prune_old_corrupt_backups(bdir: &Path, max_age_secs: u64) -> usize {
     let mut removed = 0usize;
     for entry in std::fs::read_dir(bdir).into_iter().flatten().flatten() {
         let name = entry.file_name().to_string_lossy().into_owned();
-        if !name.starts_with("workspace_index.corrupt.") {
+        if !name.starts_with("workspace_index.corrupt.")
+            && !name.starts_with("workspace.db.corrupt.")
+        {
             continue;
         }
         if entry

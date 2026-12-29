@@ -3,7 +3,7 @@
 
 use std::cell::RefCell;
 use std::io::Write;
-use std::sync::{Arc, Mutex, OnceLock};
+use std::sync::Arc;
 
 use super::*;
 
@@ -13,7 +13,7 @@ const KEEP_FULL_RECENT_TURNS: usize = 4;
 const MAX_OLD_THINKING_CHARS: usize = 2_000;
 const MAX_OLD_SNIPPET_CHARS: usize = 600;
 const MAX_OLD_TOOLS: usize = 20;
-const MAX_SNAPSHOT_CACHE_THREADS: usize = 512;
+const MAX_SNAPSHOT_CACHE_THREADS: usize = 24;
 
 struct UiFnvHasher(u64);
 
@@ -303,18 +303,22 @@ fn convert_chat_turn(
 struct CachedTurnEntry {
     fp: u64,
     compacted: bool,
-    saved: Arc<SavedTurn>,
+    shared: Arc<workspace_state::SharedTurn>,
 }
 
 struct CachedThreadTurns {
     full_fp: u64,
     entries: Arc<Vec<CachedTurnEntry>>,
+    shared_turns: Arc<Vec<Arc<workspace_state::SharedTurn>>>,
+    last_touch: u64,
 }
 
 #[derive(Default)]
 struct SnapshotCacheState {
     threads: HashMap<ThreadId, CachedThreadTurns>,
     last_async_ws_fp: Option<u64>,
+    last_ack_epoch: u64,
+    touch_clock: u64,
 }
 
 thread_local! {
@@ -324,104 +328,100 @@ thread_local! {
 fn cached_thread_turns(
     thread: &ChatThread,
     thread_dir_str: &str,
+    full_fp: u64,
+    any_active: bool,
+    touch_seq: u64,
     cache: &mut HashMap<ThreadId, CachedThreadTurns>,
-) -> (u64, Arc<Vec<CachedTurnEntry>>) {
-    let (full_fp, any_active) = thread_turns_fingerprint(&thread.turns);
+) -> Arc<Vec<Arc<workspace_state::SharedTurn>>> {
     if !any_active
-        && let Some(hit) = cache.get(&thread.id)
+        && let Some(hit) = cache.get_mut(&thread.id)
         && hit.full_fp == full_fp
         && hit.entries.len() == thread.turns.len()
     {
-        return (full_fp, Arc::clone(&hit.entries));
+        hit.last_touch = touch_seq;
+        return Arc::clone(&hit.shared_turns);
     }
 
     let prev_entries = cache.get(&thread.id).map(|c| Arc::clone(&c.entries));
     let keep_from = thread.turns.len().saturating_sub(KEEP_FULL_RECENT_TURNS);
     let mut entries = Vec::with_capacity(thread.turns.len());
+    let mut shared_turns = Vec::with_capacity(thread.turns.len());
 
     for (idx, tu) in thread.turns.iter().enumerate() {
         let fp = turn_fingerprint(tu);
         let is_active = tu.status.is_active();
         let compact_old = idx < keep_from && !is_active;
-        if !is_active
+        let shared = if !is_active
             && let Some(prev) = prev_entries.as_deref().and_then(|v| v.get(idx))
             && prev.fp == fp
             && prev.compacted == compact_old
         {
-            entries.push(CachedTurnEntry {
-                fp,
-                compacted: compact_old,
-                saved: Arc::clone(&prev.saved),
-            });
-            continue;
-        }
+            Arc::clone(&prev.shared)
+        } else {
+            Arc::new(workspace_state::SharedTurn::new(Arc::new(
+                convert_chat_turn(tu, compact_old, &thread.working_dir, thread_dir_str),
+            )))
+        };
+        shared_turns.push(Arc::clone(&shared));
         entries.push(CachedTurnEntry {
             fp,
             compacted: compact_old,
-            saved: Arc::new(convert_chat_turn(
-                tu,
-                compact_old,
-                &thread.working_dir,
-                thread_dir_str,
-            )),
+            shared,
         });
     }
 
     let entries_arc = Arc::new(entries);
+    let shared_arc = Arc::new(shared_turns);
     cache.insert(
         thread.id,
         CachedThreadTurns {
             full_fp,
-            entries: Arc::clone(&entries_arc),
+            entries: entries_arc,
+            shared_turns: Arc::clone(&shared_arc),
+            last_touch: touch_seq,
         },
     );
-    (full_fp, entries_arc)
+    shared_arc
 }
 
 fn build_uncached_thread_turns(
     thread: &ChatThread,
     thread_dir_str: &str,
-) -> (u64, Arc<Vec<CachedTurnEntry>>) {
-    let (full_fp, _) = thread_turns_fingerprint(&thread.turns);
+) -> Arc<Vec<Arc<workspace_state::SharedTurn>>> {
     let keep_from = thread.turns.len().saturating_sub(KEEP_FULL_RECENT_TURNS);
-    let mut entries = Vec::with_capacity(thread.turns.len());
+    let mut shared_turns = Vec::with_capacity(thread.turns.len());
     for (idx, tu) in thread.turns.iter().enumerate() {
-        let fp = turn_fingerprint(tu);
         let is_active = tu.status.is_active();
         let compact_old = idx < keep_from && !is_active;
-        entries.push(CachedTurnEntry {
-            fp,
-            compacted: compact_old,
-            saved: Arc::new(convert_chat_turn(
-                tu,
-                compact_old,
-                &thread.working_dir,
-                thread_dir_str,
-            )),
-        });
+        shared_turns.push(Arc::new(workspace_state::SharedTurn::new(Arc::new(
+            convert_chat_turn(tu, compact_old, &thread.working_dir, thread_dir_str),
+        ))));
     }
-    (full_fp, Arc::new(entries))
+    Arc::new(shared_turns)
 }
 
-struct PendingWorkspaceSnapshot {
-    ws: SavedWorkspaceState,
-    thread_turns: Vec<Arc<Vec<CachedTurnEntry>>>,
-}
-
-fn materialize_pending_snapshot(mut pending: PendingWorkspaceSnapshot) -> SavedWorkspaceState {
-    for (thread, entries_arc) in pending.ws.threads.iter_mut().zip(pending.thread_turns) {
-        thread.turns = match Arc::try_unwrap(entries_arc) {
-            Ok(entries) => entries
-                .into_iter()
-                .map(|entry| Arc::try_unwrap(entry.saved).unwrap_or_else(|arc| (*arc).clone()))
-                .collect(),
-            Err(entries_arc) => entries_arc
-                .iter()
-                .map(|entry| (*entry.saved).clone())
-                .collect(),
-        };
+fn evict_lru_snapshot_cache(
+    cache: &mut HashMap<ThreadId, CachedThreadTurns>,
+    active_thread: Option<ThreadId>,
+    live_ids: &HashSet<ThreadId>,
+) {
+    cache.retain(|tid, _| live_ids.contains(tid));
+    if cache.len() <= MAX_SNAPSHOT_CACHE_THREADS {
+        return;
     }
-    pending.ws
+    let mut order: Vec<(ThreadId, u64)> = cache
+        .iter()
+        .filter(|(tid, _)| Some(**tid) != active_thread)
+        .map(|(tid, c)| (*tid, c.last_touch))
+        .collect();
+    order.sort_by_key(|(_, touch)| *touch);
+    let to_drop = cache.len().saturating_sub(MAX_SNAPSHOT_CACHE_THREADS);
+    for (tid, _) in order.into_iter().take(to_drop) {
+        cache.remove(&tid);
+    }
+    if cache.capacity() > MAX_SNAPSHOT_CACHE_THREADS * 4 {
+        cache.shrink_to(MAX_SNAPSHOT_CACHE_THREADS * 2);
+    }
 }
 
 fn fingerprint_pending_snapshot(ws_meta: &SavedWorkspaceState, thread_fps: &[u64]) -> u64 {
@@ -431,50 +431,6 @@ fn fingerprint_pending_snapshot(ws_meta: &SavedWorkspaceState, thread_fps: &[u64
         h.mix_u64(fp);
     }
     h.finish()
-}
-
-fn snapshot_send_gate() -> &'static Mutex<(u64, bool)> {
-    static GATE: OnceLock<Mutex<(u64, bool)>> = OnceLock::new();
-    GATE.get_or_init(|| Mutex::new((0, false)))
-}
-
-fn snapshot_packer_sender() -> &'static std::sync::mpsc::Sender<(u64, bool, PendingWorkspaceSnapshot)> {
-    static TX: OnceLock<std::sync::mpsc::Sender<(u64, bool, PendingWorkspaceSnapshot)>> =
-        OnceLock::new();
-    TX.get_or_init(|| {
-        let (tx, rx) = std::sync::mpsc::channel::<(u64, bool, PendingWorkspaceSnapshot)>();
-        let _ = std::thread::Builder::new()
-            .name("cockpit-snap-pack".into())
-            .spawn(move || {
-                while let Ok((mut seq, mut durable, mut pending)) = rx.recv() {
-                    while let Ok((next_seq, next_durable, next_pending)) = rx.try_recv() {
-                        seq = next_seq;
-                        durable |= next_durable;
-                        pending = next_pending;
-                    }
-                    let still_current = snapshot_send_gate()
-                        .lock()
-                        .map(|g| g.0 == seq)
-                        .unwrap_or(true);
-                    if !still_current {
-                        continue;
-                    }
-                    let ws = materialize_pending_snapshot(pending);
-                    if let Ok(mut gate) = snapshot_send_gate().lock()
-                        && gate.0 == seq
-                    {
-                        let do_durable = durable || gate.1;
-                        gate.1 = false;
-                        if do_durable {
-                            workspace_state::save_workspace_state_durable_async(ws);
-                        } else {
-                            workspace_state::save_workspace_state_async(ws);
-                        }
-                    }
-                }
-            });
-        tx
-    })
 }
 
 impl AgentCockpitApp {
@@ -514,11 +470,6 @@ impl AgentCockpitApp {
             }
         } else {
             snap.new_chat_draft = live_draft;
-        }
-        // Invalidate any stale async snapshot still being packed so close-flush always wins.
-        if let Ok(mut gate) = snapshot_send_gate().lock() {
-            gate.0 = gate.0.wrapping_add(1);
-            gate.1 = false;
         }
         snap
     }
@@ -612,11 +563,15 @@ impl AgentCockpitApp {
 
     pub(in crate::app) fn save_workspace_snapshot(&self) {
         self.sync_history_search();
-        let (pending, thread_fps) = self.build_pending_workspace_snapshot();
+        let (pending, thread_fps, ack_epoch) = self.build_shared_workspace_snapshot(false);
         let ws_fp = fingerprint_pending_snapshot(&pending.ws, &thread_fps);
         let changed = SNAPSHOT_CACHE.with(|c| {
             let mut state = c.borrow_mut();
-            if state.last_async_ws_fp == Some(ws_fp) {
+            let epoch_bumped = state.last_ack_epoch != ack_epoch;
+            if epoch_bumped {
+                state.last_ack_epoch = ack_epoch;
+            }
+            if !epoch_bumped && state.last_async_ws_fp == Some(ws_fp) {
                 false
             } else {
                 state.last_async_ws_fp = Some(ws_fp);
@@ -626,70 +581,34 @@ impl AgentCockpitApp {
         if !changed {
             return;
         }
-        let seq = match snapshot_send_gate().lock() {
-            Ok(mut gate) => {
-                gate.0 = gate.0.wrapping_add(1);
-                gate.0
-            }
-            Err(_) => {
-                workspace_state::save_workspace_state_async(materialize_pending_snapshot(pending));
-                return;
-            }
-        };
-        if let Err(std::sync::mpsc::SendError((_, _, pending))) =
-            snapshot_packer_sender().send((seq, false, pending))
-        {
-            workspace_state::save_workspace_state_async(materialize_pending_snapshot(pending));
-        }
+        workspace_state::save_shared_workspace_state_async(pending);
     }
 
-    /// Triggers an immediate non-blocking durable flush (`sync_all()` on the background persist
-    /// thread) via `cockpit-snap-pack`, keeping deep-cloning off the GPUI UI thread so completed
-    /// turns survive sudden power loss without waiting for the 45s timer or stalling frames.
+    /// Triggers an immediate non-blocking durable flush (`sync_all()` + SQLite `FULL` on
+    /// `cockpit-persist`) passing zero-copy `Arc<SharedTurn>` payloads so completed turns survive
+    /// sudden power loss without deep-cloning histories or stalling UI frames.
     pub(in crate::app) fn save_workspace_snapshot_durable(&self) {
         self.sync_history_search();
-        let (pending, thread_fps) = self.build_pending_workspace_snapshot();
+        let (pending, thread_fps, ack_epoch) = self.build_shared_workspace_snapshot(false);
         let ws_fp = fingerprint_pending_snapshot(&pending.ws, &thread_fps);
         SNAPSHOT_CACHE.with(|c| {
-            c.borrow_mut().last_async_ws_fp = Some(ws_fp);
+            let mut state = c.borrow_mut();
+            state.last_ack_epoch = ack_epoch;
+            state.last_async_ws_fp = Some(ws_fp);
         });
-        let seq = match snapshot_send_gate().lock() {
-            Ok(mut gate) => {
-                gate.0 = gate.0.wrapping_add(1);
-                gate.1 = true;
-                gate.0
-            }
-            Err(_) => {
-                workspace_state::save_workspace_state_durable_async(
-                    materialize_pending_snapshot(pending),
-                );
-                return;
-            }
-        };
-        if let Err(std::sync::mpsc::SendError((_, _, pending))) =
-            snapshot_packer_sender().send((seq, true, pending))
-        {
-            workspace_state::save_workspace_state_durable_async(materialize_pending_snapshot(
-                pending,
-            ));
-        }
+        workspace_state::save_shared_workspace_state_durable_async(pending);
     }
 
     pub(super) fn persist_history_edit(&self, id: ThreadId, cx: &mut Context<Self>) {
         self.sync_history_search();
+        workspace_state::invalidate_persisted_turn_ack(&id.to_string());
         SNAPSHOT_CACHE.with(|c| {
             let mut state = c.borrow_mut();
             state.threads.remove(&id);
             state.last_async_ws_fp = None;
         });
         let snap = self.build_workspace_snapshot();
-        let result = if let Ok(mut gate) = snapshot_send_gate().lock() {
-            gate.0 = gate.0.wrapping_add(1);
-            gate.1 = false;
-            workspace_state::save_history_edit_async(snap, id.to_string())
-        } else {
-            workspace_state::save_history_edit_async(snap, id.to_string())
-        };
+        let result = workspace_state::save_history_edit_async(snap, id.to_string());
         cx.spawn(async move |view, cx| {
             if !matches!(result.recv_async().await, Ok(Ok(()))) {
                 let _ = view.update(cx, |this, cx| {
@@ -806,7 +725,10 @@ impl AgentCockpitApp {
         }
     }
 
-    fn build_pending_workspace_snapshot(&self) -> (PendingWorkspaceSnapshot, Vec<u64>) {
+    fn build_shared_workspace_snapshot(
+        &self,
+        force_full: bool,
+    ) -> (workspace_state::SharedWorkspaceSnapshot, Vec<u64>, u64) {
         let mut projects: Vec<String> = self
             .open_projects
             .iter()
@@ -821,107 +743,129 @@ impl AgentCockpitApp {
         let mut saved_threads = Vec::with_capacity(self.threads.len());
         let mut thread_turns = Vec::with_capacity(self.threads.len());
         let mut thread_fps = Vec::with_capacity(self.threads.len());
+        let mut ack_epoch = 0u64;
 
         SNAPSHOT_CACHE.with(|cell| {
             let mut cache = cell.borrow_mut();
-            let mut cached_live_ids: HashSet<ThreadId> = HashSet::with_capacity(
-                self.threads.len().min(MAX_SNAPSHOT_CACHE_THREADS + 1),
-            );
-            let mut cached_live_count = 0usize;
+            let mut live_ids: HashSet<ThreadId> = HashSet::with_capacity(self.threads.len());
 
-            for t in &self.threads {
-                let working_dir_str = t.working_dir.display().to_string();
-                let is_active_thread = Some(t.id) == self.active_thread;
-                let cacheable = is_active_thread || cached_live_count < MAX_SNAPSHOT_CACHE_THREADS;
-                let (turns_fp, turns_arc) = if cacheable {
-                    cached_live_ids.insert(t.id);
-                    if !is_active_thread {
-                        cached_live_count += 1;
+            workspace_state::with_persisted_turn_acks(|epoch, acked| {
+                ack_epoch = epoch;
+                for t in &self.threads {
+                    live_ids.insert(t.id);
+                    let tid_str = t.id.to_string();
+                    let working_dir_str = t.working_dir.display().to_string();
+                    let (turns_fp, any_active) = thread_turns_fingerprint(&t.turns);
+                    thread_fps.push(turns_fp);
+
+                    let is_active_thread = Some(t.id) == self.active_thread;
+                    let can_omit_turns = !force_full
+                        && !any_active
+                        && !t.turns.is_empty()
+                        && acked.get(&tid_str) == Some(&turns_fp);
+
+                    if can_omit_turns {
+                        thread_turns.push(workspace_state::SharedThreadTurns::Unchanged {
+                            ui_fp: turns_fp,
+                            turn_count: t.turns.len(),
+                        });
+                    } else {
+                        cache.touch_clock = cache.touch_clock.wrapping_add(1);
+                        let touch_seq = cache.touch_clock;
+                        let should_cache = is_active_thread
+                            || any_active
+                            || cache.threads.contains_key(&t.id)
+                            || cache.threads.len() < MAX_SNAPSHOT_CACHE_THREADS;
+                        let turns_arc = if should_cache {
+                            cached_thread_turns(
+                                t,
+                                &working_dir_str,
+                                turns_fp,
+                                any_active,
+                                touch_seq,
+                                &mut cache.threads,
+                            )
+                        } else {
+                            build_uncached_thread_turns(t, &working_dir_str)
+                        };
+                        thread_turns.push(workspace_state::SharedThreadTurns::Provided {
+                            ui_fp: turns_fp,
+                            turns: turns_arc,
+                        });
                     }
-                    cached_thread_turns(t, &working_dir_str, &mut cache.threads)
-                } else {
-                    cache.threads.remove(&t.id);
-                    build_uncached_thread_turns(t, &working_dir_str)
-                };
-                thread_fps.push(turns_fp);
-                thread_turns.push(turns_arc);
 
-                saved_threads.push(SavedThread {
-                    id: t.id.to_string(),
-                    title: t.title.clone(),
-                    working_dir: working_dir_str,
-                    last_kind: t.last_kind,
-                    last_model_label: t.last_model_label.clone(),
-                    model_selection: t.model_selection.clone(),
-                    permission_profile: Some(t.permission_profile),
-                    cli_sessions: t.cli_sessions.clone(),
-                    cli_synced_turns: t.cli_synced_turns,
-                    cli_epoch_start: t.cli_epoch_start,
-                    cli_epoch_lean: t.cli_epoch_lean,
-                    compact_pending: t.compact_pending,
-                    draft_text: self
-                        .composers
-                        .edits
-                        .get(t.id)
-                        .map(|edit| &edit.original_text)
-                        .unwrap_or(&t.draft_text)
-                        .clone(),
-                    queue_paused: t.queue_paused,
-                    auto_resume_at: t.auto_resume_at,
-                    auto_resume_prompt: t.auto_resume_prompt.clone(),
-                    queued_prompts: t
-                        .queued_prompts
-                        .iter()
-                        .map(|q| SavedQueuedPrompt {
-                            text: q.text.clone(),
-                            attachments: q
-                                .attachments
-                                .iter()
-                                .map(SavedAttachment::from)
-                                .collect(),
-                            model_kind: q.model_kind,
-                            model_id: q.model_id.clone(),
-                            model_label: q.model_label.clone(),
-                            effort: q.effort.map(str::to_owned),
-                            routing_reason: q.routing_reason.clone(),
-                        })
-                        .collect(),
-                    usage: SavedUsageTotals {
-                        input: t.usage.input,
-                        output: t.usage.output,
-                        cache: t.usage.cache,
-                        thinking: t.usage.thinking,
-                        cost: t.usage.cost,
-                        has_cost: t.usage.has_cost,
-                        turns: t.usage.turns,
-                    },
-                    pinned: t.pinned,
-                    archived: t.archived,
-                    archived_at: t.archived_at,
-                    trashed_at: t.trashed_at,
-                    is_assistant_bot: t.is_assistant_bot,
-                    assistant_context: t.assistant_context.clone(),
-                    pinned_rules: t.pinned_rules.clone(),
-                    pinned_skills: t.pinned_skills.clone(),
-                    muted_skills: t.muted_skills.clone(),
-                    worktree: t.worktree.clone(),
-                    action_plan: t.action_plan.clone(),
-                    action_plan_collapsed: t.action_plan_collapsed,
-                    persistent_mode: t.persistent_mode,
-                    marathon: t.marathon.clone(),
-                    compaction_anchor: t.compaction_anchor.clone(),
-                    epoch_base_sha: t.epoch_base_sha.clone(),
-                    attention_dismissed_turns: t.attention_dismissed_turns,
-                    turns: Vec::new(),
-                });
-            }
-
-            if cache.threads.len() > cached_live_ids.len() {
-                cache.threads.retain(|tid, _| cached_live_ids.contains(tid));
-                if cache.threads.capacity() > MAX_SNAPSHOT_CACHE_THREADS * 2 {
-                    cache.threads.shrink_to(MAX_SNAPSHOT_CACHE_THREADS);
+                    saved_threads.push(SavedThread {
+                        id: tid_str,
+                        title: t.title.clone(),
+                        working_dir: working_dir_str,
+                        last_kind: t.last_kind,
+                        last_model_label: t.last_model_label.clone(),
+                        model_selection: t.model_selection.clone(),
+                        permission_profile: Some(t.permission_profile),
+                        cli_sessions: t.cli_sessions.clone(),
+                        cli_synced_turns: t.cli_synced_turns,
+                        cli_epoch_start: t.cli_epoch_start,
+                        cli_epoch_lean: t.cli_epoch_lean,
+                        compact_pending: t.compact_pending,
+                        draft_text: self
+                            .composers
+                            .edits
+                            .get(t.id)
+                            .map(|edit| &edit.original_text)
+                            .unwrap_or(&t.draft_text)
+                            .clone(),
+                        queue_paused: t.queue_paused,
+                        auto_resume_at: t.auto_resume_at,
+                        auto_resume_prompt: t.auto_resume_prompt.clone(),
+                        queued_prompts: t
+                            .queued_prompts
+                            .iter()
+                            .map(|q| SavedQueuedPrompt {
+                                text: q.text.clone(),
+                                attachments: q
+                                    .attachments
+                                    .iter()
+                                    .map(SavedAttachment::from)
+                                    .collect(),
+                                model_kind: q.model_kind,
+                                model_id: q.model_id.clone(),
+                                model_label: q.model_label.clone(),
+                                effort: q.effort.map(str::to_owned),
+                                routing_reason: q.routing_reason.clone(),
+                            })
+                            .collect(),
+                        usage: SavedUsageTotals {
+                            input: t.usage.input,
+                            output: t.usage.output,
+                            cache: t.usage.cache,
+                            thinking: t.usage.thinking,
+                            cost: t.usage.cost,
+                            has_cost: t.usage.has_cost,
+                            turns: t.usage.turns,
+                        },
+                        pinned: t.pinned,
+                        archived: t.archived,
+                        archived_at: t.archived_at,
+                        trashed_at: t.trashed_at,
+                        is_assistant_bot: t.is_assistant_bot,
+                        assistant_context: t.assistant_context.clone(),
+                        pinned_rules: t.pinned_rules.clone(),
+                        pinned_skills: t.pinned_skills.clone(),
+                        muted_skills: t.muted_skills.clone(),
+                        worktree: t.worktree.clone(),
+                        action_plan: t.action_plan.clone(),
+                        action_plan_collapsed: t.action_plan_collapsed,
+                        persistent_mode: t.persistent_mode,
+                        marathon: t.marathon.clone(),
+                        compaction_anchor: t.compaction_anchor.clone(),
+                        epoch_base_sha: t.epoch_base_sha.clone(),
+                        attention_dismissed_turns: t.attention_dismissed_turns,
+                        turns: Vec::new(),
+                    });
                 }
-            }
+            });
+
+            evict_lru_snapshot_cache(&mut cache.threads, self.active_thread, &live_ids);
         });
 
         let ws = SavedWorkspaceState {
@@ -980,12 +924,30 @@ impl AgentCockpitApp {
             threads: saved_threads,
         };
 
-        (PendingWorkspaceSnapshot { ws, thread_turns }, thread_fps)
+        (
+            workspace_state::SharedWorkspaceSnapshot { ws, thread_turns },
+            thread_fps,
+            ack_epoch,
+        )
     }
 
     pub(in crate::app) fn build_workspace_snapshot(&self) -> SavedWorkspaceState {
-        let (pending, _) = self.build_pending_workspace_snapshot();
-        materialize_pending_snapshot(pending)
+        let (mut snap, _, _) = self.build_shared_workspace_snapshot(true);
+        for (thread, turns) in snap.ws.threads.iter_mut().zip(snap.thread_turns) {
+            if let workspace_state::SharedThreadTurns::Provided { turns, .. } = turns {
+                thread.turns = match Arc::try_unwrap(turns) {
+                    Ok(vec) => vec
+                        .into_iter()
+                        .map(|st| match Arc::try_unwrap(st) {
+                            Ok(st) => Arc::try_unwrap(st.turn).unwrap_or_else(|a| (*a).clone()),
+                            Err(st) => (*st.turn).clone(),
+                        })
+                        .collect(),
+                    Err(arc_vec) => arc_vec.iter().map(|st| (*st.turn).clone()).collect(),
+                };
+            }
+        }
+        snap.ws
     }
 
     pub(in crate::app) fn on_prompt_draft_changed(&mut self, cx: &mut Context<Self>) {
@@ -1353,16 +1315,18 @@ mod persistence_snapshot_tests {
         thread.turns = (1..=6).map(|i| sample_chat_turn(i, false, i <= 2)).collect();
         let mut cache: HashMap<ThreadId, CachedThreadTurns> = HashMap::new();
 
-        let (fp1, entries1) = cached_thread_turns(&thread, "C:/repo", &mut cache);
-        let (fp2, entries2) = cached_thread_turns(&thread, "C:/repo", &mut cache);
+        let (fp1, active1) = thread_turns_fingerprint(&thread.turns);
+        let entries1 = cached_thread_turns(&thread, "C:/repo", fp1, active1, 1, &mut cache);
+        let (fp2, active2) = thread_turns_fingerprint(&thread.turns);
+        let entries2 = cached_thread_turns(&thread, "C:/repo", fp2, active2, 2, &mut cache);
         assert_eq!(fp1, fp2);
         assert!(
             Arc::ptr_eq(&entries1, &entries2),
-            "unchanged closed thread must reuse cached Arc<Vec<CachedTurnEntry>> without cloning"
+            "unchanged closed thread must reuse cached Arc<Vec<Arc<SharedTurn>>> without cloning"
         );
-        assert!(entries1[0].saved.thinking_text.chars().count() <= MAX_OLD_THINKING_CHARS + 1);
+        assert!(entries1[0].turn.thinking_text.chars().count() <= MAX_OLD_THINKING_CHARS + 1);
         assert!(
-            entries1[0].saved.modified_files[0]
+            entries1[0].turn.modified_files[0]
                 .snippet
                 .as_ref()
                 .unwrap()
@@ -1370,25 +1334,74 @@ mod persistence_snapshot_tests {
                 .count()
                 <= MAX_OLD_SNIPPET_CHARS + 1
         );
-        assert_eq!(entries1[0].saved.tools.len(), MAX_OLD_TOOLS);
+        assert_eq!(entries1[0].turn.tools.len(), MAX_OLD_TOOLS);
 
-        // Appending an active streaming turn reuses all unchanged closed prefix turns.
+        // Appending an active streaming turn reuses all unchanged closed prefix turns (and their cached hashes).
         thread.turns.push(sample_chat_turn(7, true, false));
-        let (fp3, entries3) = cached_thread_turns(&thread, "C:/repo", &mut cache);
+        let (fp3, active3) = thread_turns_fingerprint(&thread.turns);
+        let entries3 = cached_thread_turns(&thread, "C:/repo", fp3, active3, 3, &mut cache);
         assert_ne!(fp3, fp1);
         assert_eq!(entries3.len(), 7);
         assert!(
-            Arc::ptr_eq(&entries1[0].saved, &entries3[0].saved),
-            "unchanged old closed turn must reuse cached Arc<SavedTurn>"
+            Arc::ptr_eq(&entries1[0], &entries3[0]),
+            "unchanged old closed turn must reuse cached Arc<SharedTurn>"
         );
-        assert!(entries3[6].saved.was_active);
+        assert!(entries3[6].turn.was_active);
 
         // Starring a closed turn invalidates its fingerprint cleanly.
         thread.turns[6].status = AgentStatus::Completed;
-        let (fp4, _) = cached_thread_turns(&thread, "C:/repo", &mut cache);
+        let (fp4, active4) = thread_turns_fingerprint(&thread.turns);
+        let _ = cached_thread_turns(&thread, "C:/repo", fp4, active4, 4, &mut cache);
         thread.turns[1].starred = true;
-        let (fp5, entries5) = cached_thread_turns(&thread, "C:/repo", &mut cache);
+        let (fp5, active5) = thread_turns_fingerprint(&thread.turns);
+        let entries5 = cached_thread_turns(&thread, "C:/repo", fp5, active5, 5, &mut cache);
         assert_ne!(fp4, fp5);
-        assert!(entries5[1].saved.starred);
+        assert!(entries5[1].turn.starred);
+    }
+
+    #[test]
+    fn snapshot_cache_evicts_oldest_dormant_threads_and_keeps_active_thread() {
+        let mut cache: HashMap<ThreadId, CachedThreadTurns> = HashMap::new();
+        let mut live_ids = HashSet::new();
+        let active_id = ThreadId::new();
+        live_ids.insert(active_id);
+        let mut active_thread = ChatThread::blank(
+            active_id,
+            "Active".into(),
+            PathBuf::from("C:/repo"),
+            AgentKind::Antigravity,
+            "Gemini 4 Neon".into(),
+        );
+        active_thread.turns = vec![sample_chat_turn(1, false, false)];
+        let (afp, aact) = thread_turns_fingerprint(&active_thread.turns);
+        // Active thread has the OLDEST touch timestamp (1), yet must never be evicted.
+        let _ = cached_thread_turns(&active_thread, "C:/repo", afp, aact, 1, &mut cache);
+
+        let mut newest_id = active_id;
+        let mut oldest_dormant_id = active_id;
+        for i in 2..=(MAX_SNAPSHOT_CACHE_THREADS as u64 + 12) {
+            let tid = ThreadId::new();
+            if i == 2 {
+                oldest_dormant_id = tid;
+            }
+            newest_id = tid;
+            live_ids.insert(tid);
+            let mut th = ChatThread::blank(
+                tid,
+                format!("T{i}"),
+                PathBuf::from("C:/repo"),
+                AgentKind::Antigravity,
+                "Gemini 4 Neon".into(),
+            );
+            th.turns = vec![sample_chat_turn(1, false, false)];
+            let (fp, act) = thread_turns_fingerprint(&th.turns);
+            let _ = cached_thread_turns(&th, "C:/repo", fp, act, i, &mut cache);
+        }
+        assert!(cache.len() > MAX_SNAPSHOT_CACHE_THREADS);
+        evict_lru_snapshot_cache(&mut cache, Some(active_id), &live_ids);
+        assert_eq!(cache.len(), MAX_SNAPSHOT_CACHE_THREADS);
+        assert!(cache.contains_key(&active_id), "active thread must stay cached");
+        assert!(cache.contains_key(&newest_id), "most recently touched thread must stay cached");
+        assert!(!cache.contains_key(&oldest_dormant_id), "oldest dormant thread must be evicted");
     }
 }

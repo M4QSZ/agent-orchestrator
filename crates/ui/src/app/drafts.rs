@@ -1,10 +1,28 @@
 //! Unsent text belongs to a conversation, or to its project before the first send.
 //! The small local index can be flushed without cloning chat histories per keystroke.
+// cockpit-size: Per-chat and per-project draft index persistence, queue edit buffers, modal rendering, and unit tests share private draft state.
 use super::*;
 use std::{
     collections::BTreeMap,
     sync::{Arc, Mutex},
 };
+
+#[derive(Default)]
+struct DraftWriteState {
+    revision: u64,
+    last_hash: Option<u64>,
+    last_bak_at: Option<std::time::Instant>,
+}
+
+#[inline]
+fn fnv1a_draft_bytes(bytes: &[u8]) -> u64 {
+    let mut h: u64 = 0xcbf29ce484222325;
+    for &b in bytes {
+        h ^= u64::from(b);
+        h = h.wrapping_mul(0x100000001b3);
+    }
+    h
+}
 
 #[derive(Clone, PartialEq, Eq, Hash)]
 pub(super) enum Owner {
@@ -141,6 +159,27 @@ impl Index {
         workspace_state::composer_draft_path().with_file_name("chat_drafts.json")
     }
 
+    fn bak_path(path: &Path) -> PathBuf {
+        let mut os = path.as_os_str().to_os_string();
+        os.push(".bak");
+        PathBuf::from(os)
+    }
+
+    /// Carga `chat_drafts.json` con recuperación automática desde `chat_drafts.json.bak` si
+    /// el archivo principal quedó truncado o en ceros tras un apagón eléctrico.
+    fn load_from(path: &Path) -> Option<(Self, Option<u64>)> {
+        if let Ok(data) = std::fs::read(path)
+            && let Ok(index) = serde_json::from_slice::<Self>(&data)
+        {
+            return Some((index, Some(fnv1a_draft_bytes(&data))));
+        }
+        let bak = Self::bak_path(path);
+        let bak_data = std::fs::read(&bak).ok()?;
+        let index = serde_json::from_slice::<Self>(&bak_data).ok()?;
+        let _ = workspace_state::atomic_write_bytes_durable(path, &bak_data);
+        Some((index, Some(fnv1a_draft_bytes(&bak_data))))
+    }
+
     fn set(&mut self, owner: &Owner, text: String) {
         match owner {
             Owner::Chat(id) => {
@@ -210,13 +249,54 @@ impl Index {
         self.projects
     }
 
-    fn write(self, path: &Path, revision: u64, written: &Mutex<u64>) -> Result<(), String> {
+    fn write(
+        self,
+        path: &Path,
+        revision: u64,
+        written: &Mutex<DraftWriteState>,
+        durable_bak: bool,
+    ) -> Result<(), String> {
         let bytes = serde_json::to_vec(&self).map_err(|e| e.to_string())?;
-        let mut last = written.lock().unwrap_or_else(|poison| poison.into_inner());
-        if revision > *last {
-            workspace_state::atomic_write_bytes_durable(path, &bytes)?;
-            *last = revision;
+        let hash = fnv1a_draft_bytes(&bytes);
+        let mut state = written.lock().unwrap_or_else(|poison| poison.into_inner());
+        if revision <= state.revision {
+            return Ok(());
         }
+        let bak = Self::bak_path(path);
+        if state.last_hash == Some(hash) && path.is_file() {
+            state.revision = revision;
+            if durable_bak && !bak.is_file() {
+                let _ = workspace_state::atomic_write_bytes_durable(&bak, &bytes);
+                state.last_bak_at = Some(std::time::Instant::now());
+            }
+            return Ok(());
+        }
+        // Rotar copia previa válida a `.bak` antes de reemplazar (sin duplicar `fsync` al teclear).
+        let need_bak = durable_bak
+            || !bak.is_file()
+            || state
+                .last_bak_at
+                .is_none_or(|at| at.elapsed() >= Duration::from_secs(30));
+        if need_bak
+            && let Ok(prev) = std::fs::read(path)
+            && !prev.is_empty()
+            && prev != bytes
+            && serde_json::from_slice::<serde::de::IgnoredAny>(&prev).is_ok()
+        {
+            let _ = if durable_bak {
+                workspace_state::atomic_write_bytes_durable(&bak, &prev)
+            } else {
+                workspace_state::atomic_write_bytes(&bak, &prev)
+            };
+            state.last_bak_at = Some(std::time::Instant::now());
+        }
+        workspace_state::atomic_write_bytes_durable(path, &bytes)?;
+        if !bak.is_file() {
+            let _ = workspace_state::atomic_write_bytes(&bak, &bytes);
+            state.last_bak_at = Some(std::time::Instant::now());
+        }
+        state.revision = revision;
+        state.last_hash = Some(hash);
         Ok(())
     }
 }
@@ -248,7 +328,7 @@ pub(super) struct Composers {
     pub(super) edits: QueueEdits,
     // Only quote locations and fingerprints are durable.
     pub(super) quotes: QuoteDrafts,
-    written: Arc<Mutex<u64>>,
+    written: Arc<Mutex<DraftWriteState>>,
     revision: u64,
 }
 
@@ -275,10 +355,10 @@ impl Composers {
     ) -> Self {
         let owner = Owner::at(active, dir);
         let mut composers = Self::empty(owner.clone());
-        composers.projects = if let Some(mut index) = std::fs::read(Index::path())
-            .ok()
-            .and_then(|data| serde_json::from_slice::<Index>(&data).ok())
-        {
+        composers.projects = if let Some((mut index, initial_hash)) = Index::load_from(&Index::path()) {
+            if let Ok(mut w) = composers.written.lock() {
+                w.last_hash = initial_hash;
+            }
             composers.pending_rules = std::mem::take(&mut index.pending_rules);
             index.restore_materials(threads, &mut composers);
             index.restore(threads)
@@ -443,6 +523,7 @@ impl AgentCockpitApp {
             &Index::path(),
             self.composers.revision,
             &self.composers.written,
+            true,
         )?;
         if rules.is_empty() {
             self.composers.pending_rules.remove(dir);
@@ -461,6 +542,7 @@ impl AgentCockpitApp {
                 &Index::path(),
                 self.composers.revision + 1,
                 &self.composers.written,
+                true,
             )
             .is_ok()
         {
@@ -495,7 +577,7 @@ impl AgentCockpitApp {
         self.draft_save_task = Some(cx.spawn(async move |weak, cx| {
             if !immediate {
                 cx.background_executor()
-                    .timer(Duration::from_millis(320))
+                    .timer(Duration::from_millis(450))
                     .await;
             }
             let _ = weak.update(cx, |this, cx| {
@@ -507,7 +589,7 @@ impl AgentCockpitApp {
                 cx.spawn(async move |weak, cx| {
                     let result = cx
                         .background_executor()
-                        .spawn(async move { snapshot.write(&Index::path(), rev, &lock) })
+                        .spawn(async move { snapshot.write(&Index::path(), rev, &lock, false) })
                         .await;
                     if result.is_err() {
                         let _ = weak.update(cx, |this, cx| {
@@ -806,11 +888,27 @@ mod tests {
         }
         index.set(&Owner::New("B".into()), " \n ".into());
         let path = std::env::temp_dir().join(format!("drafts-{}.json", ThreadId::new()));
-        let written = Mutex::new(0);
-        index.write(&path, 2, &written).unwrap();
-        Index::default().write(&path, 1, &written).unwrap();
-        let saved: Index = serde_json::from_slice(&std::fs::read(&path).unwrap()).unwrap();
-        std::fs::remove_file(path).unwrap();
+        let bak_path = Index::bak_path(&path);
+        let written = Mutex::new(DraftWriteState::default());
+        index.write(&path, 2, &written, true).unwrap();
+        Index::default().write(&path, 1, &written, true).unwrap();
+        let (saved, _) = Index::load_from(&path).unwrap();
+        // Verify blackout fallback: zeroing primary `chat_drafts.json` recovers from `.bak`.
+        std::fs::write(&path, vec![0u8; 256]).unwrap();
+        let (recovered, _) = Index::load_from(&path).expect("must recover drafts from .bak");
+        assert_eq!(recovered.chats.get(&threads[0].id.to_string()).map(String::as_str), Some("  👋\ntexto  "));
+        // Dedupe test: rewriting identical index content does not touch disk again.
+        let mtime_before = std::fs::metadata(&path).unwrap().modified().unwrap();
+        std::thread::sleep(std::time::Duration::from_millis(25));
+        let mut index_dup = Index::default();
+        index_dup.set(&Owner::Chat(threads[0].id), "  👋\ntexto  ".into());
+        index_dup.set(&Owner::Chat(threads[1].id), String::new());
+        index_dup.set(&Owner::New("A".into()), "A".into());
+        index_dup.write(&path, 3, &written, true).unwrap();
+        let mtime_after = std::fs::metadata(&path).unwrap().modified().unwrap();
+        assert_eq!(mtime_before, mtime_after, "identical draft index write must skip redundant fsync");
+        let _ = std::fs::remove_file(&path);
+        let _ = std::fs::remove_file(&bak_path);
         let projects = saved.restore(&mut threads);
         assert_eq!(threads[0].draft_text, "  👋\ntexto  ");
         assert!(threads[1].draft_text.is_empty());

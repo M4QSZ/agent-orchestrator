@@ -8,6 +8,7 @@
 mod backups;
 mod bg_persist;
 mod cleanup;
+mod index_backups;
 mod io;
 mod mirrors;
 mod rate_limit;
@@ -15,6 +16,7 @@ mod recovery;
 mod recovery_agy;
 mod recovery_claude;
 mod recovery_codex;
+mod shared_snapshot;
 mod split_store;
 mod sqlite_store;
 mod types;
@@ -22,11 +24,19 @@ mod types;
 #[cfg(test)]
 mod tests;
 #[cfg(test)]
+mod tests_blackout;
+#[cfg(test)]
 mod tests_recovery;
 
 pub use bg_persist::{
     flush_workspace_state_durable, save_app_settings_async, save_composer_draft_async,
-    save_history_edit_async, save_workspace_state_async, save_workspace_state_durable_async,
+    save_history_edit_async, save_shared_workspace_state_async,
+    save_shared_workspace_state_durable_async, save_workspace_state_async,
+    save_workspace_state_durable_async,
+};
+pub use shared_snapshot::{
+    SharedThreadTurns, SharedTurn, SharedWorkspaceSnapshot, invalidate_persisted_turn_ack,
+    with_persisted_turn_acks,
 };
 pub use cleanup::cleanup_app_data;
 pub use io::{

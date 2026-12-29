@@ -196,12 +196,10 @@ pub fn load_custom_models() -> Vec<CustomModel> {
     models
 }
 
-/// Guarda la lista completa de modelos personalizados en `custom-models.json`.
+/// Guarda la lista completa de modelos personalizados en `custom-models.json` de forma atómica.
 pub fn save_custom_models(list: &[CustomModel]) -> Result<(), String> {
-    let dir = app_data_dir();
-    std::fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
-    let json = serde_json::to_string_pretty(list).map_err(|e| e.to_string())?;
-    std::fs::write(path(), json).map_err(|e| e.to_string())
+    let json = serde_json::to_vec_pretty(list).map_err(|e| e.to_string())?;
+    crate::workspace_state::atomic_write_bytes(&path(), &json)
 }
 
 /// Inserta o actualiza un modelo personalizado.
@@ -264,18 +262,10 @@ pub fn load_discovered_models() -> Vec<DiscoveredModel> {
     load_discovered_cache().models
 }
 
-/// Guarda de forma atómica el caché `discovered-models.json`.
+/// Guarda de forma atómica el caché `discovered-models.json` (sin ventana de pérdida ante apagón).
 pub fn save_discovered_cache(cache: &DiscoveredModelsCache) -> Result<(), String> {
-    let dir = app_data_dir();
-    std::fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
-    let p = discovered_path();
-    let tmp = p.with_extension("tmp");
     let json = serde_json::to_vec_pretty(cache).map_err(|e| e.to_string())?;
-    std::fs::write(&tmp, json).map_err(|e| e.to_string())?;
-    if p.exists() {
-        let _ = std::fs::remove_file(&p);
-    }
-    std::fs::rename(&tmp, &p).map_err(|e| e.to_string())
+    crate::workspace_state::atomic_write_bytes(&discovered_path(), &json)
 }
 
 pub(super) fn prettify_model_slug(raw: &str) -> String {

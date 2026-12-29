@@ -1,4 +1,5 @@
 //! Almacenamiento dividido (`workspace_index.json` + `sessions/<id>.jsonl`) y carga multinivel.
+// cockpit-size: Split JSONL + workspace_index atomic durability and 5-level blackout recovery share cache ordering invariants.
 
 use std::path::{Path, PathBuf};
 
@@ -7,9 +8,10 @@ use chrono::Utc;
 use crate::skills::app_data_dir;
 
 use super::backups::{
-    IndexBackupCache, ensure_session_jsonl_backup_exists, move_session_to_trash,
-    read_session_jsonl_safe, reconstruct_thread_from_turns, rotate_index_backups_cached,
-    rotate_session_jsonl_backup, serialize_turns_jsonl,
+    IndexBackupCache, SessionBackupAction, ensure_index_backup_exists,
+    ensure_session_jsonl_backup_exists, move_session_to_trash, read_session_jsonl_safe,
+    reconstruct_thread_from_turns, rotate_index_backups_cached, rotate_session_jsonl_backup,
+    serialize_turns_jsonl,
 };
 use super::io::{
     atomic_write_bytes_inner, backups_dir_in, compact_cow, hash_turns, load_workspace_state_from,
@@ -17,8 +19,20 @@ use super::io::{
     sessions_dir_in, workspace_index_bak_path_in,
 };
 use super::recovery_agy::{hydrate_turns_from_agy_conv_in, user_home_dir};
+use super::shared_snapshot::{
+    ThreadTurnsRef, fold_turn_hashes, hash_shared_turns_detailed, hash_turns_detailed,
+};
 use super::sqlite_store::PersistentWorkspaceDb;
 use super::types::{SavedThread, SavedWorkspaceState};
+
+/// Diagnóstico de operaciones de disco ejecutadas por `save_split_shared`.
+#[derive(Debug, Default, Clone, Copy)]
+pub(super) struct SplitSaveOutcome {
+    pub jsonl_rewrites: usize,
+    pub jsonl_appends: usize,
+    pub index_written: bool,
+    pub needs_full_resync: bool,
+}
 
 /// Guarda los metadatos en `workspace_index.json` y los turnos de cada hilo en
 /// `sessions/<id>.jsonl` (con ruta rápida append-only cuando solo hay turnos nuevos).
@@ -64,32 +78,89 @@ pub(super) fn save_split_precompacted(
     turn_hashes: &[u64],
     durable: bool,
     thread_cache: Option<&mut std::collections::HashMap<String, (usize, u64)>>,
+    persistent_db: Option<&mut PersistentWorkspaceDb>,
+    index_cache: Option<&mut IndexBackupCache>,
+    edited: Option<&str>,
+) -> Result<(), String> {
+    let turns_refs: Vec<ThreadTurnsRef<'_>> = state
+        .threads
+        .iter()
+        .map(|t| ThreadTurnsRef::Owned(&t.turns))
+        .collect();
+    let per_hashes: Vec<Option<&[u64]>> = vec![None; state.threads.len()];
+    let agg_hashes: Vec<Option<u64>> = state
+        .threads
+        .iter()
+        .enumerate()
+        .map(|(i, _)| turn_hashes.get(i).copied())
+        .collect();
+    save_split_shared(
+        base_dir,
+        state,
+        &turns_refs,
+        &per_hashes,
+        &agg_hashes,
+        durable,
+        thread_cache,
+        persistent_db,
+        index_cache,
+        edited,
+    )
+    .map(|_| ())
+}
+
+/// Persiste el estado dividido (`workspace_index.json` + `sessions/*.jsonl` + SQLite WAL)
+/// aceptando vistas cero-copia (`ThreadTurnsRef`) y omitiendo reescrituras+`fsync` de archivos
+/// idénticos tras arranques en frío sin debilitar ninguna guardia anti-apagón.
+#[allow(clippy::too_many_arguments)]
+pub(super) fn save_split_shared(
+    base_dir: &Path,
+    state: &SavedWorkspaceState,
+    turns: &[ThreadTurnsRef<'_>],
+    per_turn_hashes: &[Option<&[u64]>],
+    turn_hashes: &[Option<u64>],
+    durable: bool,
+    thread_cache: Option<&mut std::collections::HashMap<String, (usize, u64)>>,
     mut persistent_db: Option<&mut PersistentWorkspaceDb>,
     mut index_cache: Option<&mut IndexBackupCache>,
     edited: Option<&str>,
-) -> Result<(), String> {
+) -> Result<SplitSaveOutcome, String> {
     use std::io::Write as _;
     if let Some(id) = edited
         && state.threads.iter().filter(|t| t.id == id).count() != 1
     {
         return Err("Invalid history edit target".into());
     }
-    // En snapshots no durables (streaming cada 12s), escribir únicamente en SQLite WAL si ya existe índice.
-    if !durable && edited.is_none() && base_dir.join("workspace_index.json").is_file() {
-        let sqlite_ok = match persistent_db.as_deref_mut() {
-            Some(db) => db
-                .save_precompacted(base_dir, state, turn_hashes, edited)
-                .is_ok(),
-            None => super::sqlite_store::save_workspace_sqlite_precompacted_in(
+    let mut outcome = SplitSaveOutcome::default();
+    let index_path = base_dir.join("workspace_index.json");
+
+    // En snapshots no durables (streaming), escribir únicamente en SQLite WAL si ya existe índice.
+    if !durable && edited.is_none() && index_path.is_file() {
+        let sqlite_res = match persistent_db.as_deref_mut() {
+            Some(db) => db.save_shared(
                 base_dir,
                 state,
+                turns,
+                per_turn_hashes,
                 turn_hashes,
+                false,
+                false,
                 edited,
-            )
-            .is_ok(),
+            ),
+            None => super::sqlite_store::save_workspace_sqlite_shared_in(
+                base_dir,
+                state,
+                turns,
+                per_turn_hashes,
+                turn_hashes,
+                false,
+                false,
+                edited,
+            ),
         };
-        if sqlite_ok {
-            return Ok(());
+        if let Ok(sql_out) = sqlite_res {
+            outcome.needs_full_resync = sql_out.needs_full_resync;
+            return Ok(outcome);
         }
     }
 
@@ -99,38 +170,119 @@ pub(super) fn save_split_precompacted(
     let mut active_files = std::collections::HashSet::<PathBuf>::with_capacity(state.threads.len());
     let mut active_baks = std::collections::HashSet::<PathBuf>::with_capacity(state.threads.len());
     let mut cache_ref = thread_cache;
-    let mut append_buf: Vec<u8> = Vec::new();
+    let mut scratch_buf: Vec<u8> = Vec::with_capacity(4096);
 
     for (ord, thread) in state.threads.iter().enumerate() {
         let spath = session_jsonl_path_in(base_dir, &thread.id);
         let bak_path = session_jsonl_bak_path_in(base_dir, &thread.id);
         active_files.insert(spath.clone());
         active_baks.insert(bak_path.clone());
-        let full_hash = turn_hashes
+        let turns_ref = turns
             .get(ord)
             .copied()
-            .unwrap_or_else(|| hash_turns(&thread.turns));
-        let new_len = thread.turns.len();
+            .unwrap_or(ThreadTurnsRef::Owned(&thread.turns));
 
         if edited == Some(thread.id.as_str()) {
             // A pre-edit recovery file must never bring deleted turns back.
             // Serialize strictly: a malformed row must not drop a neighboring turn.
-            append_buf.clear();
-            for turn in &thread.turns {
-                serde_json::to_writer(&mut append_buf, turn).map_err(|e| e.to_string())?;
-                append_buf.push(b'\n');
-            }
-            atomic_write_bytes_inner(&bak_path, &append_buf, true)?;
+            turns_ref.serialize_jsonl_into(&mut scratch_buf)?;
+            atomic_write_bytes_inner(&bak_path, &scratch_buf, true)?;
             let pending = super::io::session_jsonl_restore_path_in(base_dir, &thread.id);
             if pending.is_file() {
                 std::fs::remove_file(&pending).map_err(|e| e.to_string())?;
             }
-            atomic_write_bytes_inner(&spath, &append_buf, true)?;
+            atomic_write_bytes_inner(&spath, &scratch_buf, true)?;
+            outcome.jsonl_rewrites += 1;
+            let new_len = turns_ref.len();
+            let full_hash = turn_hashes
+                .get(ord)
+                .and_then(|o| *o)
+                .unwrap_or_else(|| match turns_ref {
+                    ThreadTurnsRef::Owned(s) => hash_turns(s),
+                    ThreadTurnsRef::Shared(s) => hash_shared_turns_detailed(s).1,
+                    ThreadTurnsRef::Unchanged { .. } => 0,
+                });
             if let Some(m) = cache_ref.as_deref_mut() {
                 m.insert(thread.id.clone(), (new_len, full_hash));
             }
             continue;
         }
+
+        if let ThreadTurnsRef::Unchanged { turn_count } = turns_ref {
+            let synced_ok = cache_ref
+                .as_deref()
+                .and_then(|m| m.get(&thread.id).copied())
+                .is_some_and(|(pl, _)| pl == turn_count)
+                && spath.is_file();
+            if synced_ok {
+                continue;
+            }
+            // El hilo llegó sin cambios desde UI pero aún no se ha verificado/reconciliado su `.jsonl`
+            // (p.ej. tras arranque en frío o borrado externo): auto-reparar leyendo desde `workspace.db`.
+            let hydrated = match persistent_db.as_deref_mut() {
+                Some(db) => db.load_thread_turns(base_dir, &thread.id).ok(),
+                None => super::sqlite_store::load_thread_turns_page_sqlite_in(
+                    base_dir,
+                    &thread.id,
+                    0,
+                    turn_count.max(1).min(500),
+                )
+                .ok()
+                .filter(|(v, total)| v.len() == *total)
+                .map(|(v, _)| v),
+            };
+            if let Some(hydrated_turns) = hydrated
+                && hydrated_turns.len() == turn_count
+            {
+                let (_, full_h) = hash_turns_detailed(&hydrated_turns);
+                let href = ThreadTurnsRef::Owned(&hydrated_turns);
+                href.serialize_jsonl_into(&mut scratch_buf)?;
+                match rotate_session_jsonl_backup(
+                    base_dir,
+                    &thread.id,
+                    &scratch_buf,
+                    hydrated_turns.len(),
+                    durable,
+                ) {
+                    SessionBackupAction::Write => {
+                        atomic_write_bytes_inner(&spath, &scratch_buf, durable)?;
+                        outcome.jsonl_rewrites += 1;
+                        if let Some(m) = cache_ref.as_deref_mut() {
+                            m.insert(thread.id.clone(), (hydrated_turns.len(), full_h));
+                        }
+                    }
+                    SessionBackupAction::Unchanged => {
+                        if let Some(m) = cache_ref.as_deref_mut() {
+                            m.insert(thread.id.clone(), (hydrated_turns.len(), full_h));
+                        }
+                    }
+                    SessionBackupAction::VetoedEmptyWipe => {}
+                }
+            } else {
+                outcome.needs_full_resync = true;
+            }
+            continue;
+        }
+
+        let new_len = turns_ref.len();
+        let owned_per: Vec<u64>;
+        let (per_h, full_hash): (Option<&[u64]>, u64) = match (
+            per_turn_hashes.get(ord).and_then(|o| *o),
+            turn_hashes.get(ord).and_then(|o| *o),
+        ) {
+            (Some(ph), Some(agg)) if ph.len() == new_len => (Some(ph), agg),
+            (Some(ph), None) if ph.len() == new_len => (Some(ph), fold_turn_hashes(ph)),
+            (None, Some(agg)) => (None, agg),
+            _ => {
+                let (v, agg) = match turns_ref {
+                    ThreadTurnsRef::Owned(s) => hash_turns_detailed(s),
+                    ThreadTurnsRef::Shared(s) => hash_shared_turns_detailed(s),
+                    ThreadTurnsRef::Unchanged { .. } => unreachable!(),
+                };
+                owned_per = v;
+                (Some(&owned_per), agg)
+            }
+        };
 
         let prev = cache_ref
             .as_deref()
@@ -141,27 +293,30 @@ pub(super) fn save_split_precompacted(
                 continue;
             }
             // Ruta rápida append-only: el prefijo no cambió y solo se agregaron turnos nuevos.
-            if new_len > prev_len
+            let prefix_matches = new_len > prev_len
                 && spath.is_file()
-                && hash_turns(&thread.turns[..prev_len]) == prev_hash
-            {
-                ensure_session_jsonl_backup_exists(base_dir, &thread.id);
-                if let Ok(mut f) = std::fs::OpenOptions::new().append(true).open(&spath) {
-                    append_buf.clear();
-                    let mut ok = true;
-                    for turn in &thread.turns[prev_len..] {
-                        if serde_json::to_writer(&mut append_buf, turn).is_ok() {
-                            append_buf.push(b'\n');
-                        } else {
-                            ok = false;
-                            break;
+                && match per_h {
+                    Some(ph) => fold_turn_hashes(&ph[..prev_len]) == prev_hash,
+                    None => match turns_ref {
+                        ThreadTurnsRef::Owned(s) => hash_turns(&s[..prev_len]) == prev_hash,
+                        ThreadTurnsRef::Shared(s) => {
+                            hash_shared_turns_detailed(&s[..prev_len]).1 == prev_hash
                         }
-                    }
-                    if ok
-                        && f.write_all(&append_buf).is_ok()
+                        ThreadTurnsRef::Unchanged { .. } => false,
+                    },
+                };
+            if prefix_matches {
+                let refresh_bak = (new_len / 16) > (prev_len / 16);
+                ensure_session_jsonl_backup_exists(base_dir, &thread.id, refresh_bak);
+                if let Ok(mut f) = std::fs::OpenOptions::new().append(true).open(&spath) {
+                    if turns_ref
+                        .serialize_jsonl_range_into(prev_len, &mut scratch_buf)
+                        .is_ok()
+                        && f.write_all(&scratch_buf).is_ok()
                         && f.flush().is_ok()
                         && (!durable || f.sync_all().is_ok())
                     {
+                        outcome.jsonl_appends += 1;
                         if let Some(m) = cache_ref.as_deref_mut() {
                             m.insert(thread.id.clone(), (new_len, full_hash));
                         }
@@ -171,39 +326,74 @@ pub(super) fn save_split_precompacted(
             }
         }
 
-        // Reescritura completa con respaldo `.jsonl.bak` y guardia anti-borrado.
-        let buf = serialize_turns_jsonl(&thread.turns);
-        if rotate_session_jsonl_backup(base_dir, &thread.id, &buf, new_len, durable) {
-            atomic_write_bytes_inner(&spath, &buf, durable)?;
-            if let Some(m) = cache_ref.as_deref_mut() {
-                m.insert(thread.id.clone(), (new_len, full_hash));
+        // Reescritura completa con respaldo `.jsonl.bak`, guardia anti-borrado y omisión si es idéntico.
+        turns_ref.serialize_jsonl_into(&mut scratch_buf)?;
+        match rotate_session_jsonl_backup(base_dir, &thread.id, &scratch_buf, new_len, durable) {
+            SessionBackupAction::Write => {
+                atomic_write_bytes_inner(&spath, &scratch_buf, durable)?;
+                outcome.jsonl_rewrites += 1;
+                if let Some(m) = cache_ref.as_deref_mut() {
+                    m.insert(thread.id.clone(), (new_len, full_hash));
+                }
             }
+            SessionBackupAction::Unchanged => {
+                if let Some(m) = cache_ref.as_deref_mut() {
+                    m.insert(thread.id.clone(), (new_len, full_hash));
+                }
+            }
+            SessionBackupAction::VetoedEmptyWipe => {}
         }
     }
 
-    // Escribir el índice ligero `workspace_index.json` respetando el flag `durable`
-    // sin clonar `state` ni mutar `turns`.
+    // Escribir el índice ligero `workspace_index.json` solo si cambió respecto al disco o faltaba durabilidad.
     let index_bytes = serialize_workspace_index_bytes(state)?;
-    rotate_index_backups_cached(
-        base_dir,
-        &index_bytes,
-        state.threads.len(),
-        durable,
-        index_cache.as_deref_mut(),
-    );
-    atomic_write_bytes_inner(&base_dir.join("workspace_index.json"), &index_bytes, durable)?;
-    if let Some(c) = index_cache {
-        c.last_bytes = Some(index_bytes);
-        c.last_thread_count = Some(state.threads.len());
+    let cached_same = index_cache.as_deref().is_some_and(|c| {
+        c.last_bytes.as_deref() == Some(index_bytes.as_slice())
+            && (!durable || c.last_durable)
+            && index_path.is_file()
+    });
+    let cold_same = !cached_same
+        && index_cache
+            .as_deref()
+            .is_none_or(|c| c.last_bytes.is_none())
+        && std::fs::read(&index_path)
+            .ok()
+            .is_some_and(|disk| disk == index_bytes);
+
+    if cached_same {
+        outcome.index_written = false;
+    } else if cold_same {
+        ensure_index_backup_exists(base_dir, &index_bytes);
+        if let Some(c) = index_cache {
+            c.last_bytes = Some(index_bytes);
+            c.last_thread_count = Some(state.threads.len());
+            c.last_durable = true;
+        }
+        outcome.index_written = false;
+    } else {
+        rotate_index_backups_cached(
+            base_dir,
+            &index_bytes,
+            state.threads.len(),
+            durable,
+            index_cache.as_deref_mut(),
+        );
+        atomic_write_bytes_inner(&index_path, &index_bytes, durable)?;
+        if let Some(c) = index_cache {
+            c.last_bytes = Some(index_bytes);
+            c.last_thread_count = Some(state.threads.len());
+            c.last_durable = durable;
+        }
+        outcome.index_written = true;
     }
 
     // Mover sesiones no referenciadas a `sessions/trash/` para evitar pérdida permanente.
     if let Ok(rd) = std::fs::read_dir(&sdir) {
         for entry in rd.flatten() {
-            let p = entry.path();
-            if !p.is_file() {
+            if !entry.file_type().is_ok_and(|ft| ft.is_file()) {
                 continue;
             }
+            let p = entry.path();
             let ext = p.extension().and_then(|e| e.to_str());
             if ext == Some("jsonl") && !active_files.contains(&p) {
                 move_session_to_trash(base_dir, &p);
@@ -214,16 +404,33 @@ pub(super) fn save_split_precompacted(
     }
     // Persistir en SQLite WAL DESPUÉS de `workspace_index.json` para que `max(db_mtime, wal_mtime) >= idx_mtime`
     // habilite la carga rápida Level-0 en el arranque real sin enmascarar corrupciones posteriores en disco.
-    let _ = match persistent_db {
-        Some(db) => db.save_precompacted(base_dir, state, turn_hashes, edited),
-        None => super::sqlite_store::save_workspace_sqlite_precompacted_in(
+    // En flushes durables usa `PRAGMA synchronous = FULL` para garantizar durabilidad ante apagón físico.
+    let sql_res = match persistent_db {
+        Some(db) => db.save_shared(
             base_dir,
             state,
+            turns,
+            per_turn_hashes,
             turn_hashes,
+            durable,
+            outcome.index_written,
+            edited,
+        ),
+        None => super::sqlite_store::save_workspace_sqlite_shared_in(
+            base_dir,
+            state,
+            turns,
+            per_turn_hashes,
+            turn_hashes,
+            durable,
+            outcome.index_written,
             edited,
         ),
     };
-    Ok(())
+    if let Ok(sql_out) = sql_res {
+        outcome.needs_full_resync |= sql_out.needs_full_resync;
+    }
+    Ok(outcome)
 }
 
 /// Carga `workspace_index.json` + `sessions/<id>.jsonl` con recuperación en 5 niveles:
@@ -268,8 +475,7 @@ pub(super) fn sqlite_is_authoritative(base_dir: &Path) -> bool {
             return true;
         };
         for entry in rd.flatten() {
-            let p = entry.path();
-            if !p.is_file() {
+            if !entry.file_type().is_ok_and(|ft| ft.is_file()) {
                 continue;
             }
             let name = entry.file_name().to_string_lossy().to_string();
