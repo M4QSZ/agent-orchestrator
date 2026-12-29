@@ -1201,6 +1201,8 @@ impl AgentCockpitApp {
                 this.window_active = window.is_window_active();
                 if this.window_active {
                     this.refresh_bot_profiles();
+                } else {
+                    crate::chat_clipboard::end_text_selection(window, cx);
                 }
                 cx.notify();
             })),

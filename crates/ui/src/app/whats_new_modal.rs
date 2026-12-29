@@ -2,13 +2,66 @@
 
 use crate::readability::ui_px;
 use orchestrator_runtime::updater::{
-    CURRENT_VERSION, REPO_SLUG, current_release_notes, mark_current_version_seen,
-    recent_release_notes,
+    CURRENT_VERSION, REPO_SLUG, current_release_notes, live_current_release_highlights,
+    mark_current_version_seen, parse_remote_release_highlights, recent_release_notes,
 };
 
 use crate::i18n::tr;
 
 use super::*;
+
+fn render_highlight_row(
+    id: (&'static str, usize),
+    badge: &str,
+    title: String,
+    detail: String,
+    fg: gpui::Hsla,
+    muted: gpui::Hsla,
+    pal: &FloatingPalette,
+) -> impl IntoElement {
+    v_flex()
+        .id(id)
+        .w_full()
+        .py(ui_px(8.))
+        .border_t_1()
+        .border_color(pal.hairline)
+        .gap(px(3.))
+        .child(
+            h_flex()
+                .items_center()
+                .gap_2()
+                .child(
+                    div()
+                        .px_2()
+                        .py(px(1.5))
+                        .rounded_full()
+                        .bg(pal.pill_bg)
+                        .text_size(ui_px(10.))
+                        .font_weight(gpui::FontWeight::MEDIUM)
+                        .text_color(muted)
+                        .child(badge.to_owned()),
+                )
+                .child(
+                    div()
+                        .flex_1()
+                        .min_w_0()
+                        .text_size(ui_px(12.5))
+                        .font_weight(gpui::FontWeight::MEDIUM)
+                        .text_color(fg)
+                        .whitespace_normal()
+                        .child(title),
+                ),
+        )
+        .when(!detail.is_empty(), |col| {
+            col.child(
+                div()
+                    .text_size(ui_px(11.5))
+                    .text_color(muted)
+                    .whitespace_normal()
+                    .child(detail),
+            )
+        })
+}
 
 impl AgentCockpitApp {
     pub(in crate::app) fn dismiss_whats_new_modal(&mut self, cx: &mut Context<Self>) {
@@ -32,7 +85,8 @@ impl AgentCockpitApp {
         let lang = self.ui_language;
         let is_en = matches!(lang, crate::i18n::UiLanguage::En);
         let latest = current_release_notes();
-        let history = recent_release_notes(5);
+        let live_fallback = live_current_release_highlights();
+        let history = recent_release_notes(6);
         let releases_url = format!("https://github.com/{REPO_SLUG}/releases");
         let pending_update = self
             .available_update
@@ -86,7 +140,19 @@ impl AgentCockpitApp {
                     .as_ref()
                     .is_some_and(|s| s.version == update.latest_version);
                 let can_ota = update.install_asset_url.is_some();
-                let notes_clean = clean_prose(update.notes_preview.trim());
+                let remote_items = parse_remote_release_highlights(&update.notes_preview);
+                let fallback_note = if remote_items.is_empty() {
+                    update
+                        .notes_preview
+                        .lines()
+                        .map(str::trim)
+                        .filter(|l| !l.is_empty() && !l.to_ascii_lowercase().starts_with("**full changelog**") && !l.starts_with('#'))
+                        .map(clean_prose)
+                        .collect::<Vec<_>>()
+                        .join(" ")
+                } else {
+                    String::new()
+                };
                 col.child(
                     v_flex()
                         .w_full()
@@ -105,7 +171,7 @@ impl AgentCockpitApp {
                                 },
                                 update.latest_version,
                             ),
-                            (!notes_clean.is_empty()).then(|| notes_clean.into()),
+                            (!fallback_note.is_empty()).then(|| fallback_note.into()),
                             if can_ota {
                                 self.update_install_button(("whats-new-install", 2usize), is_staged, cx)
                                     .rounded_full()
@@ -117,7 +183,22 @@ impl AgentCockpitApp {
                             },
                             fg,
                             muted,
-                        )),
+                        ))
+                        .when(!remote_items.is_empty(), |card| {
+                            card.child(v_flex().w_full().children(remote_items.into_iter().enumerate().map(
+                                |(ix, item)| {
+                                    render_highlight_row(
+                                        ("whats-new-pending", ix),
+                                        if is_en { item.badge_en } else { item.badge_es },
+                                        clean_prose(&item.title),
+                                        clean_prose(&item.detail),
+                                        fg,
+                                        muted,
+                                        &pal,
+                                    )
+                                },
+                            )))
+                        }),
                 )
             })
             // 3. Current release highlights (flat list with subtle hairlines)
@@ -157,50 +238,36 @@ impl AgentCockpitApp {
                             .whitespace_normal()
                             .child(clean_prose(if is_en { latest.headline_en } else { latest.headline_es })),
                     )
-                    .child(
-                        v_flex().w_full().children(latest.items.iter().enumerate().map(|(ix, item)| {
-                            v_flex()
-                                .id(("whats-new-item", ix))
-                                .w_full()
-                                .py(ui_px(8.))
-                                .border_t_1()
-                                .border_color(pal.hairline)
-                                .gap(px(3.))
-                                .child(
-                                    h_flex()
-                                        .items_center()
-                                        .gap_2()
-                                        .child(
-                                            div()
-                                                .px_2()
-                                                .py(px(1.5))
-                                                .rounded_full()
-                                                .bg(pal.pill_bg)
-                                                .text_size(ui_px(10.))
-                                                .font_weight(gpui::FontWeight::MEDIUM)
-                                                .text_color(muted)
-                                                .child(if is_en { item.badge_en } else { item.badge_es }),
-                                        )
-                                        .child(
-                                            div()
-                                                .flex_1()
-                                                .min_w_0()
-                                                .text_size(ui_px(12.5))
-                                                .font_weight(gpui::FontWeight::MEDIUM)
-                                                .text_color(fg)
-                                                .whitespace_normal()
-                                                .child(clean_prose(if is_en { item.title_en } else { item.title_es })),
-                                        ),
+                    .when(!latest.items.is_empty(), |card| {
+                        card.child(v_flex().w_full().children(latest.items.iter().enumerate().map(
+                            |(ix, item)| {
+                                render_highlight_row(
+                                    ("whats-new-item", ix),
+                                    if is_en { item.badge_en } else { item.badge_es },
+                                    clean_prose(if is_en { item.title_en } else { item.title_es }),
+                                    clean_prose(if is_en { item.detail_en } else { item.detail_es }),
+                                    fg,
+                                    muted,
+                                    &pal,
                                 )
-                                .child(
-                                    div()
-                                        .text_size(ui_px(11.5))
-                                        .text_color(muted)
-                                        .whitespace_normal()
-                                        .child(clean_prose(if is_en { item.detail_en } else { item.detail_es })),
+                            },
+                        )))
+                    })
+                    .when(latest.items.is_empty() && !live_fallback.is_empty(), |card| {
+                        card.child(v_flex().w_full().children(live_fallback.iter().enumerate().map(
+                            |(ix, item)| {
+                                render_highlight_row(
+                                    ("whats-new-live", ix),
+                                    if is_en { item.badge_en } else { item.badge_es },
+                                    clean_prose(&item.title),
+                                    clean_prose(&item.detail),
+                                    fg,
+                                    muted,
+                                    &pal,
                                 )
-                        })),
-                    ),
+                            },
+                        )))
+                    }),
             )
             // 4. Recent history (compact timeline)
             .when(!history.is_empty(), |col| {
@@ -262,19 +329,22 @@ impl AgentCockpitApp {
                                                 .flex_shrink_0()
                                                 .text_size(ui_px(10.5))
                                                 .text_color(muted)
-                                                .child(rel.date),
+                                                .child(rel.local_date()),
                                         ),
                                 )
                                 .children(rel.items.iter().map(|item| {
+                                    let title = if is_en { item.title_en } else { item.title_es };
+                                    let detail = if is_en { item.detail_en } else { item.detail_es };
+                                    let text = if detail.trim().is_empty() {
+                                        format!("· {title}")
+                                    } else {
+                                        format!("· {title} — {detail}")
+                                    };
                                     div()
                                         .text_size(ui_px(11.))
                                         .text_color(muted)
                                         .whitespace_normal()
-                                        .child(clean_prose(&format!(
-                                            "· {} — {}",
-                                            if is_en { item.title_en } else { item.title_es },
-                                            if is_en { item.detail_en } else { item.detail_es }
-                                        )))
+                                        .child(clean_prose(&text))
                                 }))
                         })),
                 )

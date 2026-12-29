@@ -189,6 +189,7 @@ impl AgentCockpitApp {
 
 impl Render for AgentCockpitApp {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        crate::chat_clipboard::reset_frame_selection_order();
         crate::readability::apply(window);
         let has_pet = self.desktop_pets.values().any(|b| b.view.upgrade().is_some());
         #[cfg(target_os = "linux")]
@@ -1089,6 +1090,7 @@ impl Render for AgentCockpitApp {
                     .inset_0()
                     .cursor_col_resize()
                     .on_mouse_down(MouseButton::Left, cx.listener(|this, _, _, cx| {
+                        crate::chat_clipboard::suppress_text_selection(cx);
                         if let Some(p) = this.sidebar_drag_preview.take() {
                             this.sidebar_width = p.clamp(SIDEBAR_MIN_W, SIDEBAR_MAX_W);
                             this.save_workspace_snapshot();
@@ -1173,6 +1175,7 @@ impl Render for AgentCockpitApp {
                     .inset_0()
                     .cursor_col_resize()
                     .on_mouse_down(MouseButton::Left, cx.listener(move |this, _, _, cx| {
+                        crate::chat_clipboard::suppress_text_selection(cx);
                         if let Some(x) = this.right_panel_drag_preview.take() {
                             this.right_panel_width = (vp_w - x).clamp(min_right_panel_w, max_right_panel_w);
                             this.save_workspace_snapshot();
@@ -1255,9 +1258,35 @@ impl Render for AgentCockpitApp {
                     .when(win_outer_ios_smooth, |r| r.rounded_smoothing_ios())
                     .overflow_hidden()
             })
+            .on_mouse_move(|ev: &gpui::MouseMoveEvent, window, cx| {
+                // Guard against stuck drag-selection if MouseUp occurred outside the window,
+                // over an overlay/pet, or during a native titlebar move.
+                if ev.pressed_button != Some(MouseButton::Left) {
+                    crate::chat_clipboard::end_text_selection(window, cx);
+                }
+            })
+            .on_mouse_up(MouseButton::Left, |_, window, cx| {
+                crate::chat_clipboard::end_text_selection(window, cx);
+            })
+            .on_mouse_up_out(MouseButton::Left, |_, window, cx| {
+                crate::chat_clipboard::end_text_selection(window, cx);
+            })
             .capture_key_down(cx.listener(|this, ev: &gpui::KeyDownEvent, window, cx| {
                 if crate::readability::shortcut(ev, window, cx) { return; }
                 let mods = ev.keystroke.modifiers;
+                // Ctrl+C / Cmd+C copies any active chat/table/emoji selection before an empty
+                // focused composer Input can swallow the Copy action without propagating.
+                if ((cfg!(target_os = "macos") && mods.platform && !mods.control)
+                    || (!cfg!(target_os = "macos") && mods.control && !mods.platform))
+                    && !mods.alt
+                    && !mods.shift
+                    && ev.keystroke.key.eq_ignore_ascii_case("c")
+                    && crate::chat_clipboard::try_copy_window_selection(window, cx)
+                {
+                    window.prevent_default();
+                    cx.stop_propagation();
+                    return;
+                }
                 // An overlay gets first refusal before Escape can change a draft.
                 if ev.keystroke.key.eq_ignore_ascii_case("escape") && this.active_modal.is_some() {
                     if this.compact_modal_menu_open {
@@ -1383,6 +1412,13 @@ impl Render for AgentCockpitApp {
                     }
                     this.reset_timeline_selection();
                     cx.notify();
+                    cx.stop_propagation();
+                    return;
+                }
+                if ev.keystroke.key.eq_ignore_ascii_case("escape")
+                    && crate::chat_clipboard::has_window_selection(window, cx)
+                {
+                    crate::chat_clipboard::clear_text_selection(window, cx);
                     cx.stop_propagation();
                     return;
                 }

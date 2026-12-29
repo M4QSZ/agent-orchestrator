@@ -40,6 +40,9 @@ impl AgentCockpitApp {
                                         .justify_between()
                                         .gap_x_2()
                                         .gap_y_1()
+                                        .on_mouse_down(MouseButton::Left, |_, _, cx| {
+                                            crate::chat_clipboard::suppress_text_selection(cx);
+                                        })
                                         .child(
                                             h_flex()
                                                 .flex_1()

@@ -94,6 +94,7 @@ impl AgentCockpitApp {
                         .on_mouse_down(
                             MouseButton::Left,
                             cx.listener(|_, ev: &gpui::MouseDownEvent, window, cx| {
+                                crate::chat_clipboard::suppress_text_selection(cx);
                                 cx.stop_propagation();
                                 if ev.click_count >= 2 {
                                     window.zoom_window();

@@ -1,3 +1,4 @@
+// cockpit-size: User message bubble couples attachment previews, collapsible selectable text, steer controls, and copy actions.
 //! Renderizado de burbuja de mensaje del usuario con adjuntos, vista previa y acciones.
 
 use crate::readability::ui_px;
@@ -150,8 +151,14 @@ impl AgentCockpitApp {
                                                     let hidden_atts = total_atts.saturating_sub(max_inline);
                                                     let star_gold = crate::hex_hsla(0xf59e0b, 1.0);
                                                     let star_gold_border = crate::hex_hsla(0xf59e0b, 0.55);
-                                                    bubble.child(h_flex().flex_wrap().gap_2()
-                                                        .children(turn.attachments.iter().take(max_inline).enumerate().map(|(index, att)| {
+                                                    bubble.child(
+                                                        h_flex()
+                                                            .flex_wrap()
+                                                            .gap_2()
+                                                            .on_mouse_down(MouseButton::Left, |_, _, cx| {
+                                                                crate::chat_clipboard::suppress_text_selection(cx);
+                                                            })
+                                                            .children(turn.attachments.iter().take(max_inline).enumerate().map(|(index, att)| {
                                                             let attachment = att.clone();
                                                             let open_path = att.path.clone();
                                                             let panel_path = att.path.clone();
@@ -347,7 +354,8 @@ impl AgentCockpitApp {
                                                         let user_fg = cx.theme().foreground;
                                                         let body_el: gpui::AnyElement =
                                                             if crate::flat_emoji::contains_emoji(&wrapped) {
-                                                                crate::flat_emoji::render_text_with_flat_emojis_auto(
+                                                                crate::flat_emoji::render_selectable_text_with_flat_emojis(
+                                                                    ("user-msg-exp-emoji", turn_id),
                                                                     &wrapped,
                                                                     crate::readability::text(14.),
                                                                     user_fg,
@@ -357,7 +365,15 @@ impl AgentCockpitApp {
                                                                     .w_full()
                                                                     .min_w_0()
                                                                     .whitespace_normal()
-                                                                    .child(wrapped)
+                                                                    .child(
+                                                                        gpui_kit::base::SelectableText::new(
+                                                                            ("user-msg-exp-sel", turn_id),
+                                                                            wrapped,
+                                                                        )
+                                                                        .document_order(
+                                                                            crate::chat_clipboard::current_selection_order(),
+                                                                        ),
+                                                                    )
                                                                     .into_any_element()
                                                             };
                                                         bubble.child(
@@ -399,13 +415,15 @@ impl AgentCockpitApp {
                                                                         .overflow_x_hidden()
                                                                         .style(Self::markdown_view_style(is_dark))
                                                                         .selectable(true),
-                                                                ),
+                                                                )
+                                                                .child(crate::chat_clipboard::after_text_view_order_marker()),
                                                         )
                                                     } else {
                                                         let wrapped = soft_wrap_long_tokens(displayed_text);
                                                         if crate::flat_emoji::contains_emoji(&wrapped) {
                                                             bubble.child(
-                                                                crate::flat_emoji::render_text_with_flat_emojis_auto(
+                                                                crate::flat_emoji::render_selectable_text_with_flat_emojis(
+                                                                    ("user-msg-prev-emoji", turn_id),
                                                                     &wrapped,
                                                                     crate::readability::text(14.),
                                                                     cx.theme().foreground,
@@ -417,7 +435,15 @@ impl AgentCockpitApp {
                                                                     .w_full()
                                                                     .min_w_0()
                                                                     .whitespace_normal()
-                                                                    .child(wrapped),
+                                                                    .child(
+                                                                        gpui_kit::base::SelectableText::new(
+                                                                            ("user-msg-prev-sel", turn_id),
+                                                                            wrapped,
+                                                                        )
+                                                                        .document_order(
+                                                                            crate::chat_clipboard::current_selection_order(),
+                                                                        ),
+                                                                    ),
                                                             )
                                                         }
                                                     }
@@ -428,6 +454,9 @@ impl AgentCockpitApp {
                                                         .items_center()
                                                         .justify_start()
                                                         .gap_2()
+                                                        .on_mouse_down(MouseButton::Left, |_, _, cx| {
+                                                            crate::chat_clipboard::suppress_text_selection(cx);
+                                                        })
                                                         .child(
                                                             Button::new(("toggle-user-message", turn_id))
                                                                 .xsmall()
@@ -466,6 +495,9 @@ impl AgentCockpitApp {
                                                 h_flex()
                                                     .items_center()
                                                     .gap_1p5()
+                                                    .on_mouse_down(MouseButton::Left, |_, _, cx| {
+                                                        crate::chat_clipboard::suppress_text_selection(cx);
+                                                    })
                                                     .child(
                                                         h_flex()
                                                             .items_center()
@@ -627,14 +659,27 @@ impl AgentCockpitApp {
                                             }
                                         }),
                                 )
-                                .child(
+                                .child({
+                                    let user_copied = self.copied_turn.is_some_and(|(id, at)| {
+                                        id == uturn_id && at.elapsed() < std::time::Duration::from_secs(2)
+                                    });
+                                    let copy_payload = if shown_text.trim().is_empty() {
+                                        turn.user_text.trim().to_owned()
+                                    } else {
+                                        shown_text.trim().to_owned()
+                                    };
+                                    let copy_hover = pal.row_hover;
+                                    let copy_fg = cx.theme().foreground;
                                     h_flex()
                                         .w_full()
                                         .min_w_0()
                                         .justify_end()
                                         .items_center()
                                         .gap_1()
-                                        .opacity(if is_user_hovered { 0.85 } else { 0.0 })
+                                        .on_mouse_down(MouseButton::Left, |_, _, cx| {
+                                            crate::chat_clipboard::suppress_text_selection(cx);
+                                        })
+                                        .opacity(if is_user_hovered || user_copied { 0.95 } else { 0.42 })
                                         .hover(|s| s.opacity(1.0))
                                         .when(is_last_user_turn, |row| {
                                             row.child(
@@ -652,12 +697,49 @@ impl AgentCockpitApp {
                                             )
                                         })
                                         .child(
-                                            Clipboard::new(("user-turn-copy", turn.id))
-                                                .xsmall()
-                                                .tooltip(crate::i18n::t("Copy prompt", "Copiar prompt"))
-                                                .value(shown_text.clone()),
-                                        ),
-                                )
+                                            h_flex()
+                                                .id(gpui::SharedString::from(format!(
+                                                    "user-turn-copy-{thread_id:?}-{uturn_id}"
+                                                )))
+                                                .px_1p5()
+                                                .py(ui_px(2.))
+                                                .rounded(crate::theme::radius::compact())
+                                                .items_center()
+                                                .gap_1()
+                                                .cursor_pointer()
+                                                .text_size(ui_px(11.))
+                                                .text_color(if user_copied { copy_fg } else { muted })
+                                                .hover(move |s| s.bg(copy_hover).text_color(copy_fg))
+                                                .on_mouse_down(MouseButton::Left, |_, window, cx| {
+                                                    window.prevent_default();
+                                                    crate::chat_clipboard::suppress_text_selection(cx);
+                                                })
+                                                .on_click(cx.listener(move |this, _, _, cx| {
+                                                    cx.stop_propagation();
+                                                    if !copy_payload.is_empty() {
+                                                        crate::chat_clipboard::copy_text_reliable(&copy_payload, cx);
+                                                        orchestrator_runtime::ui_sounds::play(
+                                                            orchestrator_runtime::ui_sounds::SoundCue::CopyTick,
+                                                        );
+                                                        this.copied_turn = Some((uturn_id, std::time::Instant::now()));
+                                                        cx.notify();
+                                                    }
+                                                }))
+                                                .child(
+                                                    Icon::new(if user_copied {
+                                                        LucideIconName::Check
+                                                    } else {
+                                                        LucideIconName::Copy
+                                                    })
+                                                    .size(ui_px(11.5)),
+                                                )
+                                                .child(if user_copied {
+                                                    crate::i18n::t("Copied", "Copiado")
+                                                } else {
+                                                    crate::i18n::t("Copy", "Copiar")
+                                                }),
+                                        )
+                                })
                                 .into_any_element()
     }
 }

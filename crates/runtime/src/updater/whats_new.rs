@@ -1,3 +1,4 @@
+// cockpit-size: immutable bilingual historical release notes for v0.2.5-v0.2.110; changelog parsing and merging live in changelog.rs
 //! Registro estructurado de novedades por versión y control `last_seen_version.txt`
 //! para mostrar el popup "Qué hay de nuevo" exactamente una vez tras cada actualización.
 
@@ -926,13 +927,25 @@ pub const RELEASE_NOTES: &[ReleaseNotesEntry] = &[
 // The embedded time covers offline launches. A successful update check can
 // supply the actual publication time, including a release across midnight.
 static PUBLISHED: std::sync::OnceLock<chrono::DateTime<chrono::Utc>> = std::sync::OnceLock::new();
+static LIVE_CURRENT_HIGHLIGHTS: std::sync::OnceLock<Vec<super::changelog::RemoteReleaseHighlight>> =
+    std::sync::OnceLock::new();
 
-pub(super) fn record_publication(version: &str, raw: Option<&str>) {
-    if version.trim_start_matches('v') == CURRENT_VERSION
-        && let Some(date) = raw.and_then(|s| chrono::DateTime::parse_from_rfc3339(s).ok())
-    {
-        let _ = PUBLISHED.set(date.to_utc());
+pub(super) fn record_publication(version: &str, raw: Option<&str>, body: Option<&str>) {
+    if version.trim_start_matches('v') == CURRENT_VERSION {
+        if let Some(date) = raw.and_then(|s| chrono::DateTime::parse_from_rfc3339(s).ok()) {
+            let _ = PUBLISHED.set(date.to_utc());
+        }
+        if let Some(notes) = body {
+            let parsed = super::changelog::parse_remote_release_highlights(notes);
+            if !parsed.is_empty() {
+                let _ = LIVE_CURRENT_HIGHLIGHTS.set(parsed);
+            }
+        }
     }
+}
+
+pub fn live_current_release_highlights() -> &'static [super::changelog::RemoteReleaseHighlight] {
+    LIVE_CURRENT_HIGHLIGHTS.get().map_or(&[], Vec::as_slice)
 }
 
 impl ReleaseNotesEntry {
@@ -944,32 +957,13 @@ impl ReleaseNotesEntry {
     }
 }
 
-// Release times are recorded when the version changes. Convert once to the
-// user's calendar date, never the time the app was opened or built locally.
+// Merge embedded CHANGELOG.md with curated bilingual entries and local release dates.
 fn release_history() -> &'static [ReleaseNotesEntry] {
     static NOTES: std::sync::LazyLock<Vec<ReleaseNotesEntry>> = std::sync::LazyLock::new(|| {
         let manifest: serde_json::Value = serde_json::from_str(include_str!(
             concat!(env!("CARGO_MANIFEST_DIR"), "/../../package.json")
         )).unwrap_or_default();
-        let mut entries = RELEASE_NOTES.to_vec();
-        if !entries.iter().any(|n| n.version == CURRENT_VERSION) {
-            entries.insert(0, ReleaseNotesEntry {
-                version: CURRENT_VERSION,
-                date: "",
-                headline_es: "Actualización de Cockpit",
-                headline_en: "Cockpit update",
-                items: &[],
-            });
-        }
-        for entry in &mut entries {
-            if let Some(ts) = manifest["releaseTimes"][entry.version].as_i64()
-                .and_then(|t| chrono::DateTime::from_timestamp(t, 0))
-            {
-                // Only one allocation per recorded version for the process lifetime.
-                entry.date = ts.with_timezone(&chrono::Local).format("%Y-%m-%d").to_string().leak();
-            }
-        }
-        entries
+        super::changelog::merge_release_history(RELEASE_NOTES, &manifest)
     });
     &NOTES
 }
@@ -1056,6 +1050,11 @@ mod tests {
         let history = recent_release_notes(4);
         assert_eq!(history.len(), 4);
         assert_eq!(cur.version, CURRENT_VERSION);
+        assert!(!cur.items.is_empty(), "current release {CURRENT_VERSION} must have release notes");
+        assert!(history.iter().all(|entry| !entry.items.is_empty()));
+        for pair in history.windows(2) {
+            assert!(super::super::is_newer_semver(pair[1].version, pair[0].version));
+        }
         assert!(history.iter().all(|entry| super::super::is_newer_semver(entry.version, cur.version)));
         let previous = release_history().iter().find(|n| n.version == "0.2.84").unwrap();
         assert_eq!(previous.date, "2026-12-11");

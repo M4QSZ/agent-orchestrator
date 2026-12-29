@@ -71,3 +71,28 @@ fn validates_release_url_and_dev_build_paths() {
     assert!(!is_dev_cargo_exe(Path::new("/Applications/Cockpit.app/Contents/MacOS/Cockpit")));
     assert!(!is_dev_cargo_exe(Path::new(r"C:\Program Files\Cockpit\orchestrator-ui.exe")));
 }
+
+#[test]
+fn parses_both_changelog_header_styles_and_sections() {
+    let md = "# Changelog\n\n## 0.2.247 (2026-12-29)\n\n- **Predictive:** Cache `custom_vocab` stat checks with 2s TTL.\n\n## [0.2.6] - 2026-12-09\n\n### Fixed\n- **Async Chat Gallery:** Removed startup lag.\n";
+    let parsed = super::changelog::parse_changelog_markdown(md);
+    assert_eq!(parsed.len(), 2);
+    assert_eq!(parsed[0].version, "0.2.247");
+    assert_eq!(parsed[0].date, "2026-12-29");
+    assert_eq!(parsed[0].items[0].badge_es, "Predictivo");
+    assert_eq!(parsed[0].items[0].title, "Cache custom_vocab stat checks with 2s TTL.");
+    assert_eq!(parsed[1].version, "0.2.6");
+    assert_eq!(parsed[1].items[0].badge_es, "Corrección");
+    assert_eq!(parsed[1].items[0].title, "Async Chat Gallery");
+    assert_eq!(parsed[1].items[0].detail, "Removed startup lag.");
+}
+
+#[test]
+fn parses_github_release_body_ignoring_full_changelog_link() {
+    let body = "### What's New in v0.2.248\n\n- **UI & Runtime:** Restore automatic release notes list.\n- **Release:** Backfill CHANGELOG entries.\n\n**Full Changelog**: https://github.com/M4QSZ/agent-orchestrator/compare/v0.2.247...v0.2.248\n";
+    let items = parse_remote_release_highlights(body);
+    assert_eq!(items.len(), 2);
+    assert_eq!(items[0].badge_es, "Interfaz");
+    assert_eq!(items[0].title, "Restore automatic release notes list.");
+    assert_eq!(items[1].badge_es, "Actualizador");
+}

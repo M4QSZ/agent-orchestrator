@@ -316,6 +316,7 @@ impl AgentCockpitApp {
         self.reset_timeline_hover();
         if self.active_thread != Some(tid) {
             self.timeline_selection.reset();
+            crate::chat_clipboard::clear_text_selection(window, cx);
         }
         let was_in_hub = self.project_hub_dir.take().is_some();
         if self.active_thread == Some(tid) && !was_in_hub {

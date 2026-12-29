@@ -1,3 +1,4 @@
+// cockpit-size: Virtualized chat feed coordinates lazy markdown hydration, turn layout, diffs, and streaming indicators.
 //! Feed principal de mensajes del chat, burbujas, herramientas y cola pendiente.
 
 use crate::readability::ui_px;
@@ -397,7 +398,8 @@ impl AgentCockpitApp {
                                                                 block.code(),
                                                             )
                                                         }),
-                                            ),
+                                                )
+                                                .child(crate::chat_clipboard::after_text_view_order_marker()),
                                         )
                                     } else {
                                         col

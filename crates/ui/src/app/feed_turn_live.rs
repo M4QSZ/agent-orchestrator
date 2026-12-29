@@ -81,6 +81,9 @@ impl AgentCockpitApp {
                                 .justify_between()
                                 .items_center()
                                 .gap_2()
+                                .on_mouse_down(MouseButton::Left, |_, _, cx| {
+                                    crate::chat_clipboard::suppress_text_selection(cx);
+                                })
                                 .child(
                                     div()
                                         .text_size(ui_px(10.))
@@ -105,7 +108,13 @@ impl AgentCockpitApp {
                                 .text_xs()
                                 .text_color(muted)
                                 .whitespace_normal()
-                                .child(soft_wrap_long_tokens(&turn.thinking_text)),
+                                .child(
+                                    gpui_kit::base::SelectableText::new(
+                                        ("think-sel", turn.id),
+                                        soft_wrap_long_tokens(&turn.thinking_text),
+                                    )
+                                    .document_order(crate::chat_clipboard::current_selection_order()),
+                                ),
                         ),
                 )
             })
@@ -126,6 +135,9 @@ impl AgentCockpitApp {
                                 .justify_between()
                                 .items_center()
                                 .gap_2()
+                                .on_mouse_down(MouseButton::Left, |_, _, cx| {
+                                    crate::chat_clipboard::suppress_text_selection(cx);
+                                })
                                 .child(
                                     div()
                                         .text_size(ui_px(10.))
@@ -143,13 +155,19 @@ impl AgentCockpitApp {
                                         .value(turn.analyzed_files.join("\n")),
                                 ),
                         )
-                        .children(turn.analyzed_files.iter().map(|p| {
+                        .children(turn.analyzed_files.iter().enumerate().map(|(f_ix, p)| {
                             div()
                                 .min_w_0()
                                 .text_size(ui_px(11.))
                                 .text_color(muted)
                                 .whitespace_normal()
-                                .child(soft_wrap_long_tokens(&format!("• {p}")))
+                                .child(
+                                    gpui_kit::base::SelectableText::new(
+                                        ("analyzed-file-sel", turn.id.wrapping_mul(1024).wrapping_add(f_ix)),
+                                        soft_wrap_long_tokens(&format!("• {p}")),
+                                    )
+                                    .document_order(crate::chat_clipboard::current_selection_order()),
+                                )
                         })),
                 )
             })

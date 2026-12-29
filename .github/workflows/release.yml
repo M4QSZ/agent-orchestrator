@@ -14,6 +14,10 @@ on:
 permissions:
   contents: read
 
+concurrency:
+  group: release-multi-os
+  cancel-in-progress: true
+
 env:
   COPYFILE_DISABLE: "1"
   GENERATE_SOURCEMAP: "false"
@@ -45,6 +49,7 @@ jobs:
         run: |
           python -B scripts/release_env.py
           python -B scripts/test_release_package.py
+          python -B scripts/test_release_notes.py
 
       - name: Install Rust stable
         uses: dtolnay/rust-toolchain@stable
@@ -93,6 +98,7 @@ jobs:
         run: |
           python -B scripts/release_env.py
           python -B scripts/test_release_package.py
+          python -B scripts/test_release_notes.py
 
       - name: Install GPUI / Linux system dependencies
         run: |
@@ -143,7 +149,7 @@ jobs:
 
   build-macos:
     if: github.event_name != 'push' || !contains(github.event.head_commit.message, '[local release]')
-    runs-on: macos-15
+    runs-on: macos-latest
     steps:
       - uses: actions/checkout@v4
         with:
@@ -157,6 +163,7 @@ jobs:
         run: |
           python -B scripts/release_env.py
           python -B scripts/test_release_package.py
+          python -B scripts/test_release_notes.py
 
       - name: Install Rust stable
         uses: dtolnay/rust-toolchain@stable
@@ -309,6 +316,7 @@ jobs:
         run: |
           python -B scripts/release_env.py
           python -B scripts/test_release_package.py
+          python -B scripts/test_release_notes.py
 
       - name: Set up JDK 17
         uses: actions/setup-java@v4
@@ -387,6 +395,12 @@ jobs:
       contents: write
     runs-on: ubuntu-latest
     steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ inputs.tag || github.ref }}
+          fetch-depth: 0
+          fetch-tags: true
+          persist-credentials: false
       - uses: actions/download-artifact@v4
         with:
           merge-multiple: true
@@ -409,11 +423,15 @@ jobs:
             test -s "$asset"
           done
           sha256sum "${assets[@]}" > SHA256SUMS.txt
-          # The website's "What's new" card shows these bullets.
-          gh api "repos/$GITHUB_REPOSITORY/contents/CHANGELOG.md?ref=$RELEASE_TAG" \
-            -H 'Accept: application/vnd.github.raw' \
-            | awk -v v="${RELEASE_TAG#v}" '/^## /{on = ($2 == v); next} on' > "$RUNNER_TEMP/notes.md"
+          # The website's "What's new" card and in-app updater read these bullets.
+          python3 ../scripts/release_notes.py release-body \
+            --version "$RELEASE_TAG" \
+            --end-ref "$RELEASE_TAG" \
+            --repo "$GITHUB_REPOSITORY" \
+            --changelog ../CHANGELOG.md \
+            --output "$RUNNER_TEMP/notes.md"
+          test -s "$RUNNER_TEMP/notes.md"
           gh release create "$RELEASE_TAG" --repo "$GITHUB_REPOSITORY" --verify-tag \
-            --title "Cockpit $RELEASE_TAG" --notes-file "$RUNNER_TEMP/notes.md" --generate-notes \
+            --title "Cockpit $RELEASE_TAG" --notes-file "$RUNNER_TEMP/notes.md" \
             "${assets[@]}" SHA256SUMS.txt
           echo 'Published release with all six verified assets (including signed Cockpit-android.apk) and SHA256SUMS.txt.' >> "$GITHUB_STEP_SUMMARY"

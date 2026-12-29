@@ -2,6 +2,298 @@
 
 All notable changes to **Cockpit (`agent-orchestrator`)** will be documented in this file.
 
+## 0.2.249 (2026-12-29)
+
+- **Desktop Pet:** Keep pet animations, blinking, reactions, and cursor gaze active while held in place with right-click.
+
+## 0.2.248 (2026-12-29)
+
+- **UI & Core:** Adaptive compact chat timeline with hover spring and voice/audio reactivity.
+
+## 0.2.247 (2026-12-29)
+
+- **Predictive:** Cache custom_vocab stat checks with 2s TTL.
+
+## 0.2.246 (2026-12-29)
+
+- **UI & Runtime:** Pet portal animations, flat glyph parity, transient states, visual style picker, pet voice controls, pet scrim, sounds & predictive upgrades.
+
+## 0.2.245 (2026-12-29)
+
+- **Suite:** Replace Tess with Cluster, drop WOW label and Test button, enforce live-window toggle.
+
+## 0.2.244 (2026-12-29)
+
+- **Predictive & UI:** Fix tier starvation, expand ES/EN lexicons & multi-cand n-grams, add /vocab and unify Tab ghost across composers.
+
+## 0.2.243 (2026-12-29)
+
+- **UI:** Center large clickable pet header and restore model headers in bot turns.
+
+## 0.2.242 (2026-12-29)
+
+- **UI & Runtime:** Stop marking completed turns as failed on source_size and clean inline autocomplete ghost.
+
+## 0.2.241 (2026-12-29)
+
+- **Relay, MCP & UI:** Add persistent cross-chat relay, fix MCP schema introspection, simplify pet header, and enhance predictive/slash completion.
+
+## 0.2.240 (2026-12-29)
+
+- **Predictive:** Prevent tier starvation and keep inline Tab badge visible.
+
+## 0.2.239 (2026-12-29)
+
+- **Diagnostics & MCP:** Filter ordinary fs noise, classify workspace blocks, and improve suite_live timeouts.
+
+## 0.2.238 (2026-12-29)
+
+- **Persistence:** Optimize blackout durability, incremental SQLite, and draft backups.
+
+## 0.2.237 (2026-12-29)
+
+- **Pets:** Add dedicated pet sounds and opt-in chat manager.
+- Modularize ui_sounds into synth/worker/tests and add PetDispatched, PetReportReady, PetNeedsAttention, and PetReact cues with per-pet pitch.
+- Extend cockpit_offload local control with batch dispatch (<=4 chats), steer_local, stop_local, $0 digest, and anti-recursion/bot-isolation guards.
+- Add opt-in PetPreset::ChatManager with $0 completion notices, batch executive summaries, and auto-detachment of child chats after batch close.
+
+## 0.2.236 (2026-12-28)
+
+- **Predictive:** Keep predictive text inline right with Tab, remove top chip bar.
+
+## 0.2.235 (2026-12-28)
+
+- **Release:** Avoid literal loopback URL in live_voice default_ollama_url.
+
+## 0.2.234 (2026-12-28)
+
+- **Suite:** Add Cockpit Suite live-view prefs, auto-launcher & settings modal.
+
+## 0.2.233 (2026-12-28)
+
+- **Predictive:** Expand bilingual ES/EN lexicons (~38k words each), n-grams & sentence tense coherence.
+
+## 0.2.232 (2026-12-28)
+
+- **Dive In:** Physical confirm gate, dry-run, local OCR, OpenAI Realtime & offline Ollama/Whisper.
+
+## 0.2.231 (2026-12-28)
+
+- **Predictive:** Add Gboard-style reversible autocorrect and contextual suggestion chips.
+
+## 0.2.230 (2026-12-28)
+
+- **UI:** Stop left mouse-down propagation on sidebar folder and section hover actions.
+- **Release:** Merge iOS build into build-macos to use single macos-15 runner.
+
+## 0.2.229 (2026-12-28)
+
+- **UI:** Clip theme card corners, decouple git publish modal, declutter right panel navbars and add terminal tabs.
+
+## 0.2.228 (2026-12-28)
+
+- **Predictive:** Prioritize recent turns and recover after repeated rejections.
+
+## 0.2.227 (2026-12-28)
+
+- **Settings:** Redesign bugs, benchmarks, updates, game mode routing, help & pets UI.
+
+## 0.2.226 (2026-12-28)
+
+- **Settings:** Polish search, telemetry, usage charts, devices, MCP & skills headers.
+
+## 0.2.225 (2026-12-27)
+
+- **Pets:** Add 3-style companion picker (Classic, Dark Glass + Neon, Flat Glyphs) with cursor eye tracking.
+
+## 0.2.224 (2026-12-27)
+
+- **Predictive:** Bilingual ES/EN Kneser-Ney LM + conversation cache.
+
+## 0.2.223 (2026-12-27)
+
+- **Settings:** Unify settings primitives, bilingual rail search, master-detail projects, and glass sidebar fix.
+
+## 0.2.222 (2026-12-27)
+
+- **Settings:** Simplify the full settings UI and verify nested Cargo workspaces separately.
+
+## 0.2.221 (2026-12-27)
+
+- **Predictive:** Adaptive tier calibration, interaction-cost gate, style profile, and context-boosted Markov.
+- **Release:** Cache release builds on main and drop duplicate unit tests.
+
+## 0.2.220 (2026-12-27)
+
+- **RTS:** Cargo metadata selector, git-root rebase, dependents, and non-empty Rust fallback.
+
+## 0.2.219 (2026-12-27)
+
+- **UI:** Center settings gear icon and improve sidebar contrast.
+
+## 0.2.218 (2026-12-27)
+
+- **Android:** Route wallpaper results separately from QR scans.
+
+## 0.2.217 (2026-12-27)
+
+- Refactor Cockpit modules, enforce source size guidance and fix mobile touch targets.
+
+## 0.2.216 (2026-12-27)
+
+- **UI:** Polish subagent panel hierarchy, glass composer pill, and sticky code-block copy.
+
+## 0.2.215 (2026-12-27)
+
+- **UI & macOS:** Keep sidebar footer clickable above scroll fade, add settings icon, match macOS window corner radius.
+- **Linux:** Pass -- before negative PGID in unix kill to avoid procps 3.3.17 kill(-1) runner/session shutdown.
+- **Sidebar:** Declutter footer pill, separate quota button, add bottom fade scrim.
+- **Predictive:** Symmetric ES/EN language anchoring, isolation, and phrase-ahead continuations.
+- **Android:** Full-bleed horizontal strips and reliable wallpaper picker.
+- **Subagent:** Cancel active subagents when stopping main run and add stop button.
+- **Linux & UI:** Pin ubuntu-22.04 GLIBC release, X11 Liquid Glass blur, and Git glass surfaces.
+- **Subagent:** Live steer channel (user + coordinator) and cleaner subagent panel header.
+- **Mobile & Web:** Native label wallpaper picker and full-width mobile chat layout.
+- **Predictive, Live Voice & Pc Overlay:** Contextual ES/EN predictive engine, live voice screen stream, and overlay/mobile updates.
+- **UI & Runtime:** Restore 60 FPS animations, multi-monitor 1px frame fix, and chat-style subagent view.
+- **Predictive:** Wire known-entity template mining, project-aware Markov, persisted Esc rejects, acceptance telemetry and cache-hit fast path.
+
+## 0.2.214 (2026-12-27)
+
+- **Linux:** Pass -- before negative PGID in unix kill to avoid procps 3.3.17 kill(-1) runner/session shutdown.
+
+## 0.2.213 (2026-12-27)
+
+- **Sidebar:** Declutter footer pill, separate quota button, add bottom fade scrim.
+
+## 0.2.212 (2026-12-27)
+
+- **Predictive:** Symmetric ES/EN language anchoring, isolation, and phrase-ahead continuations.
+
+## 0.2.211 (2026-12-27)
+
+- **Android:** Full-bleed horizontal strips and reliable wallpaper picker.
+
+## 0.2.210 (2026-12-26)
+
+- **Subagent:** Cancel active subagents when stopping main run and add stop button.
+
+## 0.2.209 (2026-12-26)
+
+- **Linux & UI:** Pin ubuntu-22.04 GLIBC release, X11 Liquid Glass blur, and Git glass surfaces.
+
+## 0.2.208 (2026-12-26)
+
+- **Subagent:** Live steer channel (user + coordinator) and cleaner subagent panel header.
+
+## 0.2.207 (2026-12-26)
+
+- **Mobile & Web:** Native label wallpaper picker and full-width mobile chat layout.
+
+## 0.2.206 (2026-12-26)
+
+- **Predictive, Live Voice & Pc Overlay:** Contextual ES/EN predictive engine, live voice screen stream, and overlay/mobile updates.
+
+## 0.2.205 (2026-12-26)
+
+- **UI & Runtime:** Restore 60 FPS animations, multi-monitor 1px frame fix, and chat-style subagent view.
+
+## 0.2.204 (2026-12-26)
+
+- **Predictive:** Wire known-entity template mining, project-aware Markov, persisted Esc rejects, acceptance telemetry and cache-hit fast path.
+
+## 0.2.203 (2026-12-26)
+
+- **UI:** Area-calibrate vertical liquid Cockpit logo quota fill with meniscus.
+
+## 0.2.202 (2026-12-26)
+
+- **Predictive:** Bilingual ES/EN grammar, anti-typo, W-TinyLFU staging and clause cap.
+
+## 0.2.201 (2026-12-26)
+
+- **Predictive:** Entity-aware ghost-text, deep repo scanner, rich @ mentions and unified scoring.
+
+## 0.2.200 (2026-12-26)
+
+- **UI:** Split liquid Cockpit logo into top 5h and bottom 7d strokes with single-quota fallback.
+
+## 0.2.199 (2026-12-26)
+
+- **Predictive:** Contextual index, templates with slots, and entropy gating.
+
+## 0.2.198 (2026-12-26)
+
+- **UI:** Animated liquid Cockpit logo quota indicator and active-model-first tooltip.
+
+## 0.2.197 (2026-12-26)
+
+- **Android:** Resilient wallpaper photo picker, 3-tier decoding, and immediate chat backdrop refresh.
+
+## 0.2.196 (2026-12-26)
+
+- **Mobile:** Route Live Voice audio output to Bluetooth headphones (Android & iOS).
+
+## 0.2.195 (2026-12-26)
+
+- **Android:** Live glass blur everywhere, wallpaper fix & desktop sync, consolidate drawer options in profile menu.
+
+## 0.2.194 (2026-12-26)
+
+- **Android:** Prevent LiquidGlassBlurContainer from inflating composer/topBar to full screen and restore bars on scroll idle.
+
+## 0.2.193 (2026-12-26)
+
+- **Android:** Expose isUpdateBannerReady helper for Kotlin lateinit check.
+
+## 0.2.192 (2026-12-26)
+
+- **Mobile:** Deduplicate completion notifications and suppress alerts for already-seen chats.
+
+## 0.2.191 (2026-12-26)
+
+- **Mobile:** Add GitHub Releases OTA updater and live Liquid Glass composer blur on Android and iOS.
+
+## 0.2.190 (2026-12-26)
+
+- **Mobile, Web & Remote:** Wire composer + button to real photo/file attachments via /v1/upload.
+
+## 0.2.189 (2026-12-26)
+
+- **Mobile & Web:** Place working EQ bars on right side and fix edge-to-edge top cutoff on side panels.
+
+## 0.2.188 (2026-12-26)
+
+- **Mobile & Web:** Match desktop sidebar header space dropdown and clean chat rows without AI icons.
+
+## 0.2.187 (2026-12-26)
+
+- **Mobile & Web:** Make right panel full-width and add swipe-to-open gestures for both side panels.
+
+## 0.2.186 (2026-12-26)
+
+- **Mobile & Web:** Wrap top navbar in Liquid Glass capsule for chat legibility.
+
+## 0.2.185 (2026-12-26)
+
+- **Android:** Rename clearWallpaper to clearCustomWallpaper to avoid ContextWrapper collision.
+
+## 0.2.184 (2026-12-26)
+
+- **Mobile, Web & Runtime:** Add spaces parity, right panel drawer, scroll-to-bottom FAB, and profile appearance menu.
+
+## 0.2.183 (2026-12-26)
+
+- **UI & Runtime:** Add cross-platform UI sound system, packs, MCP settings, and web client audio.
+
+## 0.2.182 (2026-12-26)
+
+- **Runtime:** XOR-mask secret detector prefixes in .rdata to avoid thin-LTO scanner false positives.
+
+## 0.2.181 (2026-12-25)
+
+- **UI, Runtime & Release:** Mimalloc, thin LTO, lazy resource_guard workers, incremental SQLite persistence, and single-threaded cursor-skip GPU blur.
+
 ## 0.2.180 (2026-12-25)
 
 - Fix Android JVM setter name clash (`updateNavBarsHidden`) in `CockpitActivity.kt` so all 5 platforms (Windows, macOS, Linux, Android, iOS) build and publish cleanly with the Mobile/PWA Liquid Glass, exact Gemini 4-color mark, `+` New Chat, `En proceso` chats, collapsed composer, scroll-hide navbars, and `↑ Inicio` updates.
@@ -59,6 +351,58 @@ All notable changes to **Cockpit (`agent-orchestrator`)** will be documented in 
 - Upgrade Predictive Mode to bilingual English + Spanish across Desktop, Android, and iOS: auto-detect language from the user's draft, filter synthetic/secret prompt contamination, preserve accents in Markov completions, add `Esc` dismissal + `Option+Right` macOS word-accept, and add interactive zero-cost predictive chips (`/` commands, `@files`, phrase completions, and contextual follow-ups) on Android and iOS.
 - Improve Android and iOS battery, scroll smoothness, and memory: stop remote polling in offline local AI mode, add idle 304 polling backoff and 60s LAN re-probes, cache and downsample inline/pet images, compact local AI history to a 16k-char budget, and show Pro Mode step/token telemetry on completed turns.
 
+## 0.2.170 (2026-12-25)
+
+- **Cockpit & Mobile:** Cross-platform speed, token optimizer fixes, and bilingual EN/ES predictive mode.
+
+## 0.2.169 (2026-12-24)
+
+- **Runtime & UI:** Prevent AGY --model/--effort conflict and 1px fullscreen gap.
+
+## 0.2.168 (2026-12-24)
+
+- **UI & Runtime:** Symmetric right-panel overlay, multi-hop subagent billing failover, and RAM/CPU/disk tuning.
+
+## 0.2.167 (2026-12-24)
+
+- **UI & Runtime:** Responsive top breadcrumb & panel auto-collapse, zero-freeze predictions, lossless Guiar, and subagent billing failover.
+
+## 0.2.166 (2026-12-24)
+
+- **Runtime & UI:** Wire adaptive effort, Anthropic 1h KV-cache, gzip/long-poll events, and shared HTTP pools.
+
+## 0.2.165 (2026-12-24)
+
+- **All Os:** 2026 token-saving upgrades and desktop/android/ios perf fixes.
+
+## 0.2.164 (2026-12-24)
+
+- **MCP & CI:** Infer readonly flat ops in cockpit_execute and pin macos-15 runners.
+
+## 0.2.163 (2026-12-24)
+
+- **UI & Runtime:** Optimize speed, RAM, token efficiency, and upgrade predictive chat.
+
+## 0.2.162 (2026-12-24)
+
+- **Release:** Pass -p orchestrator-ui -p orchestrator-runtime with both --bin targets.
+
+## 0.2.161 (2026-12-24)
+
+- **Release:** Build both orchestrator-ui and cockpit-mcp binaries in release workflow.
+
+## 0.2.160 (2026-12-24)
+
+- **Runtime:** Add open cockpit_suite_live IPC hook, MCP redundancy suppression, and Suite-IPC routing hints.
+
+## 0.2.159 (2026-12-24)
+
+- **Release:** Package cockpit-mcp & harden CLI shims; perf + token-savings pass.
+
+## 0.2.158 (2026-12-24)
+
+- **Performance:** Optimize runtime I/O, caches, CLI shims, MCP dispatch, and UI persistence.
+
 ## 0.2.157 (2026-12-23)
 
 - Stop premature turn-3 session rotations, fix Code Mode task/file tracking and silent persistent steps, and eliminate repeated prompt/read-dedup token leaks.
@@ -71,6 +415,206 @@ All notable changes to **Cockpit (`agent-orchestrator`)** will be documented in 
 - Show the custom background photo in solid (non-glass) mode instead of painting the theme background over it.
 - Restore Claude effort levels and context size by ignoring the badges-only model catalog.
 - Display dotted model versions (`Claude Sonnet 5.6`).
+
+## 0.2.155 (2026-12-22)
+
+- **Fix:** Filter AGY system_message leaks, load Claude v1 models, clean skills modal.
+
+## 0.2.154 (2026-12-21)
+
+- **Skills:** Unify cross-engine skill discovery, sync, MCP prompt hints, and permissions.
+
+## 0.2.153 (2026-12-21)
+
+- **Feature:** Auto-sign Android APK in release, per-chat subagent panel, and Liquid Glass mobile chat overlays.
+
+## 0.2.152 (2026-12-21)
+
+- **Fix:** Exact maximized frame on Windows; MCP tool error resilience.
+- Legacy_frame: maximized window fills work area exactly (no offset).
+- Cockpit_tasks: accept items/steps alias and nested ops batches.
+- Pc_run_command_queued cancel on finished job is a no-op, not an error.
+
+## 0.2.151 (2026-12-21)
+
+- **UI:** Harmonize liquid glass panel tint per theme, add wallpaper backdrop and sidebar menu polish.
+
+## 0.2.150 (2026-12-20)
+
+- Tighten spacing between chat actions and model picker to 2px.
+
+## 0.2.149 (2026-12-20)
+
+- Group chat actions under + and restore lighter glass panels and full GPU maximization.
+
+## 0.2.148 (2026-12-20)
+
+- **UI & Runtime:** Harden AGY permissions, stabilize UI/tray/ring animations, and cut streaming stalls.
+- Runtime: allow safe project dev commands in AGY AcceptEdits profile, add AGY MCP call_mcp_tool hint, tighten diagnostics/recovery & trust hooks, migrate Work space label, fix codemode/schema hints.
+- Ui: offload tray badge updates off GPUI thread, smooth continuous usage_ring animations, reduce cloud/remote streaming tick stalls, fix header/sidebar collapsed logo & thread/steer/fork state.
+
+## 0.2.147 (2026-12-20)
+
+- **UI & Runtime:** Brand space dropdown, project-free chat, code-only coordinator, and theme-tinted composer.
+
+## 0.2.146 (2026-12-20)
+
+- **Runtime:** Respect inherited CI env value in run_checks unit test.
+
+## 0.2.145 (2026-12-20)
+
+- **UI & Runtime:** Spaces UX, Liquid Glass parity, mode-aware MCP read-only profile, session audit and run_checks.
+
+## 0.2.144 (2026-12-20)
+
+- **UI & Runtime:** Simplify model popover with Options sub-view, pill sliders, and numeric cockpit_tasks IDs.
+
+## 0.2.143 (2026-12-20)
+
+- **Runtime:** Add nested cockpit_execute recovery hints and filter Windows pc_ui_tree window misses.
+
+## 0.2.142 (2026-12-20)
+
+- **UI:** Match macOS dark/light Liquid Glass parity on Windows and keep backdrop stable on side drawers.
+
+## 0.2.141 (2026-12-20)
+
+- **UI:** Add opt-in GPU blur for rounded Windows 10 windows and refine glass contrast.
+
+## 0.2.140 (2026-12-20)
+
+- **UI:** Restore rounded Win10 corners with region-clipped blur, unified Liquid Glass side panels, compact header title.
+
+## 0.2.139 (2026-12-20)
+
+- **UI:** Clean Win10 Acrylic frame, continuous top chat fade, and macOS-parity Liquid Glass sidebars.
+
+## 0.2.138 (2026-12-20)
+
+- **UI:** Reduce persistent-mode polling chatter and continuation prompt overhead.
+
+## 0.2.137 (2026-12-20)
+
+- **UI:** Remove redundant back-to-menu button next to close in right panels.
+
+## 0.2.136 (2026-12-20)
+
+- **UI:** Continuous Liquid Glass backdrop, non-overlapping header, and compact Areas pill.
+
+## 0.2.135 (2026-12-19)
+
+- **UI:** Real Liquid Glass optics, frame-exact panel cutouts, and Win10/11 rounded corners.
+
+## 0.2.134 (2026-12-19)
+
+- **UI & Runtime:** Sidebar spaces + Alt shortcuts, per-chat persistent mode, CLI speed tiers, helium delegate fix.
+
+## 0.2.133 (2026-12-19)
+
+- **UI:** Eliminate startup freeze across OSes, keep full-width header above right panel, and return to panel menu on sub-panel close.
+
+## 0.2.132 (2026-12-19)
+
+- **UI:** Strip [CONTINUE_WORK] live/intermediate markers and honor persistent backoff timer.
+
+## 0.2.131 (2026-12-19)
+
+- **UI:** Align right panel below Windows titlebar and open panel menu inside right drawer.
+
+## 0.2.130 (2026-12-19)
+
+- **MCP:** Infer cockpit_timer action/aliases and fallback flat tool when ops is empty.
+
+## 0.2.129 (2026-12-19)
+
+- **App:** Prevent freeze on update/close and add per-CLI VPN routing hub.
+
+## 0.2.128 (2026-12-19)
+
+- **MCP:** Accept text/content/value/instruction/index aliases for cockpit_settings rules.
+
+## 0.2.127 (2026-12-19)
+
+- **Runtime & UI:** Non-blocking workspace persistence, sqlite store, codemode subagents, diagnostics & license update.
+
+## 0.2.126 (2026-12-18)
+
+- **MCP:** Accept brief/prompt/instructions/description aliases for cockpit_delegate_agent task.
+
+## 0.2.125 (2026-12-17)
+
+- **Mobile & Desktop:** Full-width chats drawer, auto-detect account PCs & clear expired cloud session.
+
+## 0.2.124 (2026-12-17)
+
+- **Cockpit:** AGY 400 session self-heal, bot chat isolation, github bridge & MCP aliases.
+
+## 0.2.123 (2026-12-17)
+
+- Refine Dive In Mode cursor size across macOS, Windows, and Linux v0.2.123.
+
+## 0.2.122 (2026-12-17)
+
+- Add Dive In Mode for macOS, Windows, and Linux v0.2.122.
+
+## 0.2.121 (2026-12-17)
+
+- **MCP:** Flat {tool,args}/ops_json schema to prevent AGY null-ops drops & fix Linux mcp_gate stem.
+- Expose optional flat {tool,args} and ops_json/steps_json in cockpit_execute & cockpit_batch schemas (remove required:ops) while staying <=350 tokens (98.36% reduction).
+- Guide [Coordinator], [Cockpit tools], and MCP instructions to dispatch large delegate/patch payloads as separate parallel flat {tool,args} calls instead of packing multi-KB briefs into one ops array.
+- Fix bridges::mcp_gate::program_stem_lower to split on both / and \\ so Windows paths parse identically on Linux/macOS CI.
+
+## 0.2.120 (2026-12-17)
+
+- **Cockpit:** Skills 2026 UX/dedup, native subagent liveness watchdog, Code Mode null-op resilience & stage_only self-rebuild.
+- Built-in Team & Non-Code skills, Tier-1/Tier-3 progressive disclosure, per-chat pin/mute/dedup, /skill command, category tabs & live composer chips (Win/Mac/Linux).
+- Native CLI subagent transcript liveness probe (long_run_liveness.rs) to avoid false silent-hang watchdog triggers.
+- Resilient cockpit_execute / cockpit_batch payload handling (null-op diagnostics, JSON string/object ops, additionalProperties:true).
+- **Cockpit:** Zero-spawn MCP gate, headless cockpit-mcp bin, 30 FPS spinner, parallel cached status & lossless cli_filter/dedup.
+- **Cockpit:** KV-cache, Auto-Lean selective bridges, Code Mode UI, 60/30 FPS spinners, runtime & mobile optimizations.
+
+## 0.2.119 (2026-12-16)
+
+- Add guided CLI activation, scoped pins and round workspace icons, clear titlebar overlays v0.2.119.
+
+## 0.2.118 (2026-12-16)
+
+- **Fix:** Construct HTTP origins using bound service ports and reject malformed local authorities.
+- **Fix:** Validate terminal ports, scan wide strings correctly and clean Xcode icons.
+- **Fix:** Scrub regenerated Mac icon metadata before signing.
+- **Docs:** Document offline signing and Drive guard scope.
+- **Fix:** Distinguish SVG token names from credentials and gate release drafts on all platforms.
+- **Fix:** Isolate and inspect five-platform builds, scrub assets and validate Drive connections.
+- Validate Canva and Drive calls, handle task batches and image quotas, and resolve macOS windows by title.
+
+## 0.2.117 (2026-12-15)
+
+- Cockpit v0.2.117: workspace views, persistent tasks, per-engine permissions and release fixes.
+
+## 0.2.116 (2026-12-15)
+
+- **Tests:** Make whats_new date timezone-independent and normalize CRLF in colab python scripts.
+
+## 0.2.115 (2026-12-15)
+
+- **Approvals:** Enforce Turbo/FullAutoBypass without spurious prompts across platforms.
+
+## 0.2.114 (2026-12-14)
+
+- **MCP:** Cloudflare Code Mode (2 tools: cockpit_search + cockpit_execute) + TSV/MD compression.
+- Cockpit v0.2.114: fix corner bleeds, Coding icon, ⌘ font & token-saving defaults.
+- **macOS:** Strip all xattrs before codesign to prevent iCloud detritus failure.
+
+## 0.2.112 (2026-12-14)
+
+- **UI & Runtime:** Polish rounded surfaces, shortcut glyphs, 270px sidebar, and exact session restore (v0.2.112).
+- Eliminate square-corner background bleed in modals, pet ambient glow/rim, and chat header banners.
+- Remove double-bordered personal composer wrapper in main chat.
+- Fix Coding preset icon (`SquareTerminal`) + flex_shrink_0 across all preset pills.
+
+## 0.2.111 (2026-12-14)
+
+- **Cockpit:** V0.2.111 Liquid Glass 20-95%, softer 23 themes, PlusJakartaSans-Light, flat emoji spacing & unified Appearance.
 
 ## 0.2.107 (2026-12-13)
 

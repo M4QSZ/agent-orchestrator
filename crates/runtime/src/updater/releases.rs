@@ -209,16 +209,19 @@ pub fn check_github_release() -> Result<UpdateInfo, String> {
             })
         })
         .ok_or("GitHub no devolvió una versión estable válida.")?;
-    super::whats_new::record_publication(tag, val.get("published_at").and_then(|v| v.as_str()));
+    let raw_body = val.get("body").and_then(|v| v.as_str());
+    super::whats_new::record_publication(
+        tag,
+        val.get("published_at").and_then(|v| v.as_str()),
+        raw_body,
+    );
     let fallback_url = format!("https://github.com/{repo}/releases");
     let release_url = val
         .get("html_url")
         .and_then(|v| v.as_str())
         .unwrap_or(&fallback_url)
         .to_string();
-    let notes_preview = val
-        .get("body")
-        .and_then(|v| v.as_str())
+    let notes_preview = raw_body
         .unwrap_or("")
         .chars()
         .take(2000)

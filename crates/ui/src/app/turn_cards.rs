@@ -48,6 +48,9 @@ impl AgentCockpitApp {
             .items_center()
             .gap_1()
             .pt_1()
+            .on_mouse_down(MouseButton::Left, |_, _, cx| {
+                crate::chat_clipboard::suppress_text_selection(cx);
+            })
             .child(
                 h_flex()
                     .id(("copy-answer", turn_id))
@@ -60,13 +63,19 @@ impl AgentCockpitApp {
                     .text_size(ui_px(11.))
                     .text_color(if copied { fg } else { muted })
                     .hover(move |s| s.bg(hover_bg).text_color(fg))
+                    .on_mouse_down(MouseButton::Left, |_, window, cx| {
+                        window.prevent_default();
+                        crate::chat_clipboard::suppress_text_selection(cx);
+                    })
                     .on_click(cx.listener(move |this, _, _, cx| {
+                        cx.stop_propagation();
                         if let Some(full) = this
                             .active_thread_ref()
                             .and_then(|t| t.turns.iter().find(|tu| tu.id == turn_id))
                             .map(|tu| tu.markdown_text.trim().to_string())
+                            .filter(|s| !s.is_empty())
                         {
-                            cx.write_to_clipboard(gpui::ClipboardItem::new_string(full));
+                            crate::chat_clipboard::copy_text_reliable(&full, cx);
                             orchestrator_runtime::ui_sounds::play(
                                 orchestrator_runtime::ui_sounds::SoundCue::CopyTick,
                             );

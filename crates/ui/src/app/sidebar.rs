@@ -228,6 +228,9 @@ impl AgentCockpitApp {
         v_flex()
             .relative()
             .size_full()
+            .on_mouse_down(MouseButton::Left, |_, _, cx| {
+                crate::chat_clipboard::suppress_text_selection(cx);
+            })
             .rounded(panel_radius)
             .when(!cfg!(target_os = "windows") && (native_glass || solid_fallback), |card| {
                 card.rounded_smoothing_ios()
@@ -281,7 +284,8 @@ impl AgentCockpitApp {
                             .window_control_area(gpui::WindowControlArea::Drag)
                             .on_mouse_down(
                                 MouseButton::Left,
-                                cx.listener(|this, ev: &gpui::MouseDownEvent, window, _| {
+                                cx.listener(|this, ev: &gpui::MouseDownEvent, window, cx| {
+                                    crate::chat_clipboard::suppress_text_selection(cx);
                                     if ev.click_count >= 2 {
                                         this.titlebar_drag_armed = false;
                                         if cfg!(target_os = "macos") {

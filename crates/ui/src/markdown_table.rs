@@ -1,9 +1,10 @@
+// cockpit-size: GFM table parser, proportional column sizing, selectable cell renderer, and unit tests.
 use crate::readability::ui_px;
 use std::ops::Range;
 
 use gpui::{
     AnyElement, App, FontStyle, FontWeight, HighlightStyle, Hsla, InteractiveElement as _,
-    InteractiveText, IntoElement as _, ParentElement as _, Styled as _, StyledText, UnderlineStyle,
+    IntoElement as _, MouseButton, ParentElement as _, Styled as _, UnderlineStyle,
     Window, div, hsla, prelude::FluentBuilder as _, px, rems, rgb,
 };
 use gpui_kit::component::{
@@ -353,11 +354,6 @@ fn render_cell_div(
     let cell = cell.unwrap_or(&empty);
     let highlights =
         normalize_non_overlapping_highlights(&cell.spans, is_dark, is_header, link_col);
-    let styled = if highlights.is_empty() {
-        StyledText::new(cell.text.clone())
-    } else {
-        StyledText::new(cell.text.clone()).with_highlights(highlights)
-    };
 
     let mut d = div()
         .px(ui_px(12.))
@@ -385,20 +381,25 @@ fn render_cell_div(
     };
 
     if cell.links.is_empty() && crate::flat_emoji::contains_emoji(&cell.text) {
-        d.child(crate::flat_emoji::render_text_with_flat_emojis_auto(
+        d.child(crate::flat_emoji::render_selectable_text_with_flat_emojis(
+            ("table-cell-emoji", cell_index),
             &cell.text,
             if is_header { 12. } else { 13. },
             text_col,
         ))
-    } else if cell.links.is_empty() {
-        d.child(styled)
     } else {
-        let (ranges, urls): (Vec<_>, Vec<_>) = cell.links.iter().cloned().unzip();
-        let open_link = open_link.clone();
-        d.child(
-            InteractiveText::new(("table-links", cell_index), styled)
-                .on_click(ranges, move |index, window, cx| open_link(&urls[index], window, cx)),
-        )
+        let on_open: Option<crate::selectable_rich::LinkOpenFn> = (!cell.links.is_empty()).then(|| {
+            let open_link = open_link.clone();
+            std::rc::Rc::new(move |url: &str, w: &mut Window, cx: &mut App| open_link(url, w, cx))
+                as crate::selectable_rich::LinkOpenFn
+        });
+        d.child(crate::selectable_rich::SelectableStyledText::new(
+            ("table-cell-sel", cell_index),
+            cell.text.clone(),
+            highlights,
+            cell.links.clone(),
+            on_open,
+        ))
     }
 }
 
@@ -521,19 +522,25 @@ pub fn render_cockpit_table(
                 .children(body_rows),
         )
         .child(
-            h_flex().w_full().justify_end().child(
-                div()
-                    .rounded(crate::theme::radius::compact())
-                    .bg(cx.theme().popover)
-                    .border_1()
-                    .border_color(cx.theme().border)
-                    .child(
-                        crate::app::CockpitClipboard::new(copy_key)
-                            .xsmall()
-                            .tooltip(crate::i18n::t("Copy table (Markdown)", "Copiar tabla (Markdown)"))
-                            .value(md_copy),
-                    ),
-            ),
+            h_flex()
+                .w_full()
+                .justify_end()
+                .on_mouse_down(MouseButton::Left, |_, _, cx| {
+                    crate::chat_clipboard::suppress_text_selection(cx);
+                })
+                .child(
+                    div()
+                        .rounded(crate::theme::radius::compact())
+                        .bg(cx.theme().popover)
+                        .border_1()
+                        .border_color(cx.theme().border)
+                        .child(
+                            crate::app::CockpitClipboard::new(copy_key)
+                                .xsmall()
+                                .tooltip(crate::i18n::t("Copy table (Markdown)", "Copiar tabla (Markdown)"))
+                                .value(md_copy),
+                        ),
+                ),
         )
         .into_any_element()
 }

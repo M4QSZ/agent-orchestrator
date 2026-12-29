@@ -5,6 +5,8 @@
 //! - `inspect_onboarding_status`: detecta qué CLIs (`agy`, `claude`, `codex`, `opencode`) están listos.
 //! - `launch_agy_google_login`: prepara `agy` y abre el inicio de sesión de Google sin mostrar consola.
 
+mod changelog;
+mod changelog_badges;
 mod onboarding;
 mod ota;
 mod releases;
@@ -29,11 +31,12 @@ pub use self_update::{
     SelfUpdateOpts, run_self_update_cli, spawn_detached_self_update,
     spawn_detached_self_update_with_launch,
 };
+pub use changelog::{RemoteReleaseHighlight, parse_remote_release_highlights};
 pub use whats_new::{
     RELEASE_NOTES, ReleaseHighlight, ReleaseNotesEntry, current_release_notes,
-    last_seen_version_path_in, load_last_seen_version, load_last_seen_version_in,
-    mark_current_version_seen, mark_version_seen_in, recent_release_notes, should_show_whats_new,
-    should_show_whats_new_in,
+    last_seen_version_path_in, live_current_release_highlights, load_last_seen_version,
+    load_last_seen_version_in, mark_current_version_seen, mark_version_seen_in,
+    recent_release_notes, should_show_whats_new, should_show_whats_new_in,
 };
 
 /// Versión actual compilada del paquete.

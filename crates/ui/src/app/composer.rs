@@ -75,6 +75,9 @@ impl AgentCockpitApp {
 
         v_flex()
             .id("composer-drop-zone")
+            .on_mouse_down(MouseButton::Left, |_, _, cx| {
+                crate::chat_clipboard::suppress_text_selection(cx);
+            })
             .child(crate::pet_surfaces::edge("composer-drop-zone"))
             .relative()
             .occlude()

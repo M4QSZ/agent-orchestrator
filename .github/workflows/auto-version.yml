@@ -82,6 +82,11 @@ jobs:
       - name: Sync mobile, web and installer versions
         run: python3 scripts/sync-release-version.py
 
+      - name: Update CHANGELOG.md with release highlights
+        env:
+          NEXT: ${{ steps.ver.outputs.next }}
+        run: python3 scripts/release_notes.py update-changelog --version "$NEXT"
+
       - name: Commit, tag and push
         env:
           NEXT: ${{ steps.ver.outputs.next }}
@@ -89,7 +94,7 @@ jobs:
           set -euo pipefail
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
-          git add Cargo.toml Cargo.lock package.json ios/project.yml android/app/build.gradle.kts \
+          git add Cargo.toml Cargo.lock CHANGELOG.md package.json ios/project.yml android/app/build.gradle.kts \
             scripts/build-installer.ps1 scripts/installer.iss scripts/setup-macos.sh \
             scripts/winget/update-manifest.ps1 README.md
           git commit -m "chore(release): v$NEXT [skip ci]"

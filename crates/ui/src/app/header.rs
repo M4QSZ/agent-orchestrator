@@ -479,7 +479,8 @@ impl AgentCockpitApp {
             .window_control_area(gpui::WindowControlArea::Drag)
             .on_mouse_down(
                 MouseButton::Left,
-                cx.listener(|this, ev: &gpui::MouseDownEvent, window, _| {
+                cx.listener(|this, ev: &gpui::MouseDownEvent, window, cx| {
+                    crate::chat_clipboard::suppress_text_selection(cx);
                     if ev.click_count >= 2 {
                         this.titlebar_drag_armed = false;
                         if cfg!(target_os = "macos") {

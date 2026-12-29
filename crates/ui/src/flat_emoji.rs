@@ -1,3 +1,4 @@
+// cockpit-size: Self-contained flat 2D vector emoji catalog, scanner, SVG rasterizer, and Markdown block renderer.
 //! Custom Flat 2D Emoji engine for Cockpit — full Unicode / getemoji.com coverage with zero OS
 //! native emoji rendering.
 //!
@@ -923,6 +924,102 @@ pub(crate) fn render_text_with_flat_emojis(
         .into_any_element()
 }
 
+/// Selectable variant of `render_text_with_flat_emojis_auto` for chat bubbles & table cells.
+pub(crate) fn render_selectable_text_with_flat_emojis(
+    id: impl Into<gpui::ElementId>,
+    text: &str,
+    size_px: f32,
+    text_color: Hsla,
+) -> AnyElement {
+    let id = id.into();
+    if !contains_emoji(text) {
+        return div()
+            .w_full()
+            .min_w_0()
+            .whitespace_normal()
+            .text_size(px(size_px))
+            .text_color(text_color)
+            .child(
+                gpui_kit::base::SelectableText::new(id, text.to_owned())
+                    .document_order(crate::chat_clipboard::current_selection_order()),
+            )
+            .into_any_element();
+    }
+
+    let emoji_px = (size_px * 1.12).clamp(13.0, 42.0);
+    let collector = crate::selectable_flow::FlowCollector::new();
+    let mut seq = 0u64;
+    let mut container = v_flex().w_full().min_w_0().gap(px(2.0));
+
+    for (line_ix, line) in text.split('\n').enumerate() {
+        if line.is_empty() {
+            container = container.child(div().h(px(size_px * 1.35)));
+            continue;
+        }
+        let mut row = h_flex()
+            .w_full()
+            .min_w_0()
+            .flex_wrap()
+            .items_center()
+            .text_size(px(size_px))
+            .line_height(px(size_px * 1.45))
+            .text_color(text_color);
+        for seg in split_emoji_runs(line) {
+            match seg {
+                EmojiSegment::Emoji(em) => {
+                    seq += 1;
+                    let icon = div()
+                        .flex_shrink_0()
+                        .px(px(1.5))
+                        .pb(px(1.0))
+                        .flex()
+                        .items_center()
+                        .justify_center()
+                        .child(emoji_element_auto(em, emoji_px))
+                        .into_any_element();
+                    row = row.child(crate::selectable_flow::SelectableFlowEmoji::new(
+                        collector.clone(),
+                        seq,
+                        line_ix,
+                        em.to_owned(),
+                        icon,
+                    ));
+                }
+                EmojiSegment::Text(txt) => {
+                    for tok in split_word_tokens(txt) {
+                        let (word, lead_px, trail_px) = word_token_margins(tok, size_px);
+                        if word.is_empty() {
+                            let w = lead_px + trail_px;
+                            if w > 0.0 {
+                                row = row.child(div().w(px(w)).flex_shrink_0());
+                            }
+                            continue;
+                        }
+                        seq += 1;
+                        row = row.child(
+                            div()
+                                .when(lead_px > 0.0, |d| d.ml(px(lead_px)))
+                                .when(trail_px > 0.0, |d| d.mr(px(trail_px)))
+                                .child(crate::selectable_flow::SelectableFlowToken::new(
+                                    collector.clone(),
+                                    seq,
+                                    line_ix,
+                                    lead_px > 0.0,
+                                    trail_px > 0.0,
+                                    word.to_owned(),
+                                )),
+                        );
+                    }
+                }
+            }
+        }
+        container = container.child(row);
+    }
+
+    crate::selectable_flow::SelectableFlowBlock::new(id, collector, container.into_any_element())
+        .into_any_element()
+}
+
 /// Same as `render_text_with_flat_emojis`, resolving HiDPI scale dynamically at paint time.
 pub(crate) fn render_text_with_flat_emojis_auto(
     text: &str,
@@ -1217,6 +1314,9 @@ pub(crate) fn render_emoji_markdown_block(
     let emoji_px = (base_px * 1.12).clamp(14.0, 32.0);
     let is_heading = data.heading_level.is_some();
 
+    let collector = crate::selectable_flow::FlowCollector::new();
+    let mut seq = 0u64;
+    let block_id = crate::app::table_copy_key(node.as_text());
     let mut container = v_flex()
         .w_full()
         .min_w_0()
@@ -1236,6 +1336,7 @@ pub(crate) fn render_emoji_markdown_block(
 
         for (span_ix, span) in spans.iter().enumerate() {
             if span.code {
+                seq += 1;
                 row = row.child(
                     div()
                         .px(ui_px(4.5))
@@ -1246,7 +1347,14 @@ pub(crate) fn render_emoji_markdown_block(
                         .font_family(crate::theme::MONO_FONT)
                         .text_size(px((base_px - 1.5).max(11.0)))
                         .text_color(code_fg)
-                        .child(span.text.clone()),
+                        .child(crate::selectable_flow::SelectableFlowToken::new(
+                            collector.clone(),
+                            seq,
+                            line_ix,
+                            false,
+                            false,
+                            span.text.clone(),
+                        )),
                 );
                 continue;
             }
@@ -1254,16 +1362,23 @@ pub(crate) fn render_emoji_markdown_block(
             for (seg_ix, seg) in split_emoji_runs(&span.text).into_iter().enumerate() {
                 match seg {
                     EmojiSegment::Emoji(em) => {
-                        row = row.child(
-                            div()
-                                .flex_shrink_0()
-                                .px(px(1.5))
-                                .pb(px(1.0))
-                                .flex()
-                                .items_center()
-                                .justify_center()
-                                .child(emoji_element(em, emoji_px, window)),
-                        );
+                        seq += 1;
+                        let icon = div()
+                            .flex_shrink_0()
+                            .px(px(1.5))
+                            .pb(px(1.0))
+                            .flex()
+                            .items_center()
+                            .justify_center()
+                            .child(emoji_element(em, emoji_px, window))
+                            .into_any_element();
+                        row = row.child(crate::selectable_flow::SelectableFlowEmoji::new(
+                            collector.clone(),
+                            seq,
+                            line_ix,
+                            em.to_owned(),
+                            icon,
+                        ));
                     }
                     EmojiSegment::Text(txt) => {
                         for (tok_ix, tok) in split_word_tokens(txt).into_iter().enumerate() {
@@ -1275,6 +1390,15 @@ pub(crate) fn render_emoji_markdown_block(
                                 }
                                 continue;
                             }
+                            seq += 1;
+                            let token_el = crate::selectable_flow::SelectableFlowToken::new(
+                                collector.clone(),
+                                seq,
+                                line_ix,
+                                lead_px > 0.0,
+                                trail_px > 0.0,
+                                word.to_owned(),
+                            );
                             if let Some(url) = &span.link_url {
                                 let url_owned = url.clone();
                                 let open = open_link.clone();
@@ -1295,7 +1419,7 @@ pub(crate) fn render_emoji_markdown_block(
                                         .when(span.italic, |d| d.italic())
                                         .when(span.strike, |d| d.line_through())
                                         .on_click(move |_, w, cx| open(&url_owned, w, cx))
-                                        .child(word.to_owned()),
+                                        .child(token_el),
                                 );
                             } else {
                                 row = row.child(
@@ -1305,7 +1429,7 @@ pub(crate) fn render_emoji_markdown_block(
                                         .when(span.bold, |d| d.font_weight(FontWeight::BOLD))
                                         .when(span.italic, |d| d.italic())
                                         .when(span.strike, |d| d.line_through())
-                                        .child(word.to_owned()),
+                                        .child(token_el),
                                 );
                             }
                         }
@@ -1316,7 +1440,12 @@ pub(crate) fn render_emoji_markdown_block(
         container = container.child(row);
     }
 
-    container.into_any_element()
+    crate::selectable_flow::SelectableFlowBlock::new(
+        gpui::SharedString::from(format!("flat-emoji-md-{block_id}")),
+        collector,
+        container.into_any_element(),
+    )
+    .into_any_element()
 }
 
 #[cfg(test)]

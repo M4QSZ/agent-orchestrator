@@ -5,7 +5,7 @@ use std::rc::Rc;
 use std::time::Duration;
 
 use gpui::{
-    AnyElement, AnyView, App, ClickEvent, ClipboardItem, ElementId, InteractiveElement,
+    AnyElement, AnyView, App, ClickEvent, ElementId, InteractiveElement,
     Interactivity, IntoElement, ParentElement, RenderOnce, SharedString, StyleRefinement, Styled,
     Window,
 };
@@ -369,30 +369,28 @@ impl RenderOnce for Clipboard {
             .ghost()
             .with_size(self.size)
             .when_some(self.tooltip_text, |btn, text| btn.tooltip(text))
-            .when(!copied, |btn| {
-                btn.on_click(move |_, window, cx| {
-                    cx.stop_propagation();
-                    cx.write_to_clipboard(ClipboardItem::new_string(value.to_string()));
-                    orchestrator_runtime::ui_sounds::play(
-                        orchestrator_runtime::ui_sounds::SoundCue::CopyTick,
-                    );
-                    state.update(cx, |s, cx| {
-                        s.copied = true;
+            .on_click(move |_, window, cx| {
+                cx.stop_propagation();
+                crate::chat_clipboard::copy_text_reliable(value.as_ref(), cx);
+                orchestrator_runtime::ui_sounds::play(
+                    orchestrator_runtime::ui_sounds::SoundCue::CopyTick,
+                );
+                state.update(cx, |s, cx| {
+                    s.copied = true;
+                    cx.notify();
+                });
+                if let Some(cb) = &on_copied {
+                    cb(value.clone(), window, cx);
+                }
+                let state_reset = state.clone();
+                cx.spawn(async move |cx| {
+                    cx.background_executor().timer(Duration::from_secs(2)).await;
+                    _ = state_reset.update(cx, |s, cx| {
+                        s.copied = false;
                         cx.notify();
                     });
-                    if let Some(cb) = &on_copied {
-                        cb(value.clone(), window, cx);
-                    }
-                    let state_reset = state.clone();
-                    cx.spawn(async move |cx| {
-                        cx.background_executor().timer(Duration::from_secs(2)).await;
-                        _ = state_reset.update(cx, |s, cx| {
-                            s.copied = false;
-                            cx.notify();
-                        });
-                    })
-                    .detach();
                 })
+                .detach();
             })
     }
 }

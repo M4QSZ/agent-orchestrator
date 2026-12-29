@@ -1,3 +1,4 @@
+// cockpit-size: Desktop binary entrypoint coordinates CLI subcommands, single-instance lock, OS menus, and GPUI startup.
 //! Punto de entrada de Cockpit Desktop (`orchestrator-ui`) para Windows, macOS y Linux.
 //!
 //! Soporta ejecución directa en modo puente MCP (`--mcp-bridge`), hooks de filtrado CLI
@@ -10,6 +11,7 @@
 static GLOBAL: mimalloc::MiMalloc = mimalloc::MiMalloc;
 
 mod app;
+mod chat_clipboard;
 mod readability;
 mod assets;
 mod bridge_icons;
@@ -25,6 +27,9 @@ mod pairing;
 mod probe;
 mod reply_choices;
 mod pet_surfaces;
+mod selectable_flow;
+mod selectable_flow_items;
+mod selectable_rich;
 mod stream_viewer;
 mod theme;
 mod thumb_cache;

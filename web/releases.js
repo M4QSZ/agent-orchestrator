@@ -18,9 +18,10 @@ export function renderCockpitNews(state) {
   time.removeAttribute("data-i18n");
   time.textContent = new Date(release.published_at).toLocaleDateString(state.lang, { year: "numeric", month: "short", day: "numeric" });
   const notes = String(release.body || "").split(/\r?\n/)
-    .filter((line) => line.startsWith("- "))
+    .map((line) => line.trim())
+    .filter((line) => line.startsWith("- ") || line.startsWith("* "))
     .slice(0, 3)
-    .map((line) => line.slice(2).replaceAll("`", ""))
+    .map((line) => line.slice(2).replaceAll("**", "").replaceAll("`", "").trim())
     .join(" ");
   const text = card.querySelector("p");
   text.removeAttribute("data-i18n");

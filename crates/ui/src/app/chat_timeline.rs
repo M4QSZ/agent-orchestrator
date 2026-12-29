@@ -1,4 +1,4 @@
-//! LÃ­nea de tiempo lateral adaptativa del chat y recuperaciÃ³n de turnos interrumpidos.
+//! Línea de tiempo lateral adaptativa del chat y recuperación de turnos interrumpidos.
 
 use crate::readability::ui_px;
 use orchestrator_core::chat_timeline::{
@@ -322,7 +322,7 @@ impl AgentCockpitApp {
                 anchor: mid,
                 left: rail_width,
                 max_height: rail_height,
-                status: tags.join(" Â· "),
+                status: tags.join(" · "),
             }, cx)
         });
 
@@ -330,7 +330,7 @@ impl AgentCockpitApp {
             .id("chat-timeline-rail")
             .track_focus(&self.timeline_focus)
             .role(gpui::Role::Group)
-            .aria_label(crate::i18n::t("Conversation timeline", "LÃ­nea de tiempo de la conversaciÃ³n"))
+            .aria_label(crate::i18n::t("Conversation timeline", "Línea de tiempo de la conversación"))
             .aria_expanded(hover_slot.is_some())
             .aria_description(crate::i18n::t(
                 "Enter shows options. Use Up and Down to browse exchanges, Tab for actions and Escape to close.",
@@ -421,6 +421,7 @@ impl AgentCockpitApp {
                                     .on_mouse_down(
                                         MouseButton::Left,
                                         cx.listener(move |this, _, _, cx| {
+                                            crate::chat_clipboard::suppress_text_selection(cx);
                                             this.timeline_keyboard_turn = None;
                                             this.timeline_hover_slot = Some(idx);
                                             this.jump_to_turn(target_ix, cx);
@@ -474,7 +475,7 @@ impl AgentCockpitApp {
         let attachments = previous_turn.map(|turn| turn.attachments.clone()).unwrap_or_default();
         let model = self.available_models().into_iter().find(|m| m.kind == kind && m.label == label)
             .or_else(|| self.available_models().into_iter().find(|m| m.kind == kind)).unwrap_or_else(|| self.current_model());
-        let prompt = format!("ContinÃºa el turno interrumpido. Verifica el estado actual de los archivos antes de actuar y conserva el trabajo ya hecho. Objetivo pendiente:\n{previous}");
+        let prompt = format!("Continúa el turno interrumpido. Verifica el estado actual de los archivos antes de actuar y conserva el trabajo ya hecho. Objetivo pendiente:\n{previous}");
         let kind = model.kind;
         self.dispatch_turn_in_thread(Some(id), prompt, model, kind, kind_slot(kind), attachments, self.current_effort(), Some("Recuperando el turno anterior".into()), cx);
     }
