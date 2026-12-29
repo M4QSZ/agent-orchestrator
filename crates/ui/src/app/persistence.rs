@@ -1029,11 +1029,9 @@ impl AgentCockpitApp {
             .dismissed_ghost_prefix
             .as_deref()
             .is_some_and(|d| trimmed_draft.starts_with(d));
-        let (next_ghost, next_tier) = if self.autocomplete.is_none()
-            && !is_empty
-            && !suppressed_by_esc
-            && text_snap.len() <= 2_048
-        {
+        let (next_ghost, next_tier) = if self.autocomplete.is_some() {
+            (self.inline_ghost_suggestion.clone(), None)
+        } else if !is_empty && !suppressed_by_esc && text_snap.len() <= 2_048 {
             let added_whitespace = text_snap
                 .strip_prefix(&self.last_ghost_text)
                 .is_some_and(|added| !added.is_empty() && added.chars().any(char::is_whitespace));

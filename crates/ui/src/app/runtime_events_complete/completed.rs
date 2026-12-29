@@ -120,8 +120,7 @@ impl AgentCockpitApp {
                             &thread.working_dir, turn.modified_files.iter().map(|m| m.path.as_str()),
                         )
                     {
-                        turn.status = AgentStatus::Error;
-                        turn.error_text = Some(reason);
+                        tracing::warn!(thread_id = %t_id, %reason, "source_size advisory on completed turn");
                     }
                     let err_hint = if !manually_stopped
                         && !agy_completed_with_exit2

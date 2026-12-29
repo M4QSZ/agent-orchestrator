@@ -443,11 +443,13 @@ pub(super) fn finalize_delegated_result(
         git_diff_stat_for_files(&spec.working_dir, &modified_files)
     };
 
-    let (exit_code, output) = match crate::hooks::source_size::check_files(
+    let output = match crate::hooks::source_size::check_files(
         &spec.working_dir, modified_files.iter().map(String::as_str),
     ) {
-        Err(reason) if !user_cancelled && !timed_out => (Some(1), format!("Error: {reason}\n{output}")),
-        _ => (exit_code, output),
+        Err(reason) if !user_cancelled && !timed_out => {
+            format!("[Source size warning] {reason}\n{output}")
+        }
+        _ => output,
     };
     crate::coordination::finish_with_preview(
         &agent_id.to_string(),

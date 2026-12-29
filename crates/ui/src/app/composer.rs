@@ -583,10 +583,6 @@ impl AgentCockpitApp {
                     ))
                 },
             )
-            .when(
-                self.autocomplete.is_none() && self.last_autocorrect.is_some(),
-                |col| col.child(self.render_gboard_strip(is_dark, hairline, muted, cx)),
-            )
             .child(
                 div()
                     .relative()
@@ -644,7 +640,7 @@ impl AgentCockpitApp {
                         }),
                     )
                     .when_some(
-                        (!self.draft_was_empty && self.autocomplete.is_none())
+                        (!self.draft_was_empty)
                             .then(|| self.inline_ghost_suggestion.clone())
                             .flatten(),
                         |box_div, ghost| {

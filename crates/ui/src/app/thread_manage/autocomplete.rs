@@ -261,13 +261,14 @@ impl AgentCockpitApp {
                     .detach();
                 }
             }
-            self.autocomplete = Some(AutocompleteKind::AtFiles {
+            let ac = AutocompleteKind::AtFiles {
                 start,
                 end,
                 selected_ix: 0,
                 items,
-            });
-            self.inline_ghost_suggestion = None;
+            };
+            self.inline_ghost_suggestion = inline_ghost_for_autocomplete(&ac, &text, cursor);
+            self.autocomplete = Some(ac);
         } else if let Some((start, end, query)) = extract_trigger_at_cursor(&text, cursor, '/') {
             let now_secs = orchestrator_runtime::autocomplete_usage::now_unix_secs();
             let native_commands = orchestrator_runtime::slash::autocomplete();
@@ -298,13 +299,14 @@ impl AgentCockpitApp {
             if items.is_empty() && !query.is_empty() {
                 self.autocomplete = None;
             } else {
-                self.autocomplete = Some(AutocompleteKind::SlashSkills {
+                let ac = AutocompleteKind::SlashSkills {
                     start,
                     end,
                     selected_ix: 0,
                     items,
-                });
-                self.inline_ghost_suggestion = None;
+                };
+                self.inline_ghost_suggestion = inline_ghost_for_autocomplete(&ac, &text, cursor);
+                self.autocomplete = Some(ac);
             }
         } else {
             self.autocomplete = None;
@@ -331,6 +333,14 @@ impl AgentCockpitApp {
         let next = (*sel as isize + delta).rem_euclid(len as isize) as usize;
         if *sel != next {
             *sel = next;
+            let (text, cursor) = {
+                let input = self.prompt_input.read(cx);
+                (input.value().to_string(), input.cursor())
+            };
+            self.inline_ghost_suggestion = self
+                .autocomplete
+                .as_ref()
+                .and_then(|ac| inline_ghost_for_autocomplete(ac, &text, cursor));
             cx.notify();
         }
         true

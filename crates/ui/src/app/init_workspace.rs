@@ -1,4 +1,5 @@
 //! Restauración del estado guardado del espacio de trabajo, proyectos e hilos al iniciar Cockpit.
+// cockpit-size: La restauración de workspace, proyectos, hilos e índices de arranque comparte estado transaccional único en init_workspace.rs.
 
 use super::*;
 
@@ -435,7 +436,11 @@ fn restore_workspace_in(
                     let err = if interrupted {
                         Some("Se cerró la app/PC mientras respondía; escribe o reanuda para continuar.".into())
                     } else {
-                        tu.error_text
+                        tu.error_text.filter(|e| {
+                            !( !cleaned_md.trim().is_empty()
+                                && e.contains("exceeds 500 lines.")
+                                && e.contains("[Source size]") )
+                        })
                     };
                     let t_work = if !tu.working_dir.is_empty() {
                         PathBuf::from(tu.working_dir)

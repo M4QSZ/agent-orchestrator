@@ -1,9 +1,8 @@
 //! Autocorrección reversible (`$0`, local).
 //! Se integra con `prompt_input`: autocorrige al cerrar palabra con espacio/puntuación
-//! y revierte con `Backspace` inmediato o clic en `↩`.
+//! y revierte con `Backspace` inmediato sin mostrar barras ni chips arriba del input.
 
 use super::*;
-use crate::readability::ui_px;
 use orchestrator_runtime::predictive::autocorrect_committed_word;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -143,56 +142,5 @@ impl AgentCockpitApp {
         self.set_composer_text_and_cursor(next.clone(), next_cursor, window, cx);
         cx.notify();
         true
-    }
-
-    pub(in crate::app) fn render_gboard_strip(
-        &self,
-        is_dark: bool,
-        hairline: gpui::Rgba,
-        muted: gpui::Hsla,
-        cx: &mut Context<Self>,
-    ) -> gpui::AnyElement {
-        let pal = crate::theme::current_palette();
-        let _ = hairline;
-        let chip_bg = gpui::Hsla {
-            alpha: if is_dark { 0.12 } else { 0.07 },
-            ..muted
-        };
-        let chip_border = gpui::Hsla {
-            alpha: if is_dark { 0.22 } else { 0.16 },
-            ..muted
-        };
-        let mut bar = h_flex()
-            .w_full()
-            .px_1()
-            .pb(ui_px(3.))
-            .gap_1()
-            .flex_wrap()
-            .items_center();
-
-        if let Some(last) = &self.last_autocorrect {
-            let undo_label = format!("↩ \"{}\"", last.original);
-            bar = bar.child(
-                div()
-                    .id("gboard-undo-autocorrect")
-                    .cursor_pointer()
-                    .px_2()
-                    .py(ui_px(1.5))
-                    .rounded_full()
-                    .bg(chip_bg)
-                    .border_1()
-                    .border_color(chip_border)
-                    .text_size(ui_px(10.5))
-                    .text_color(muted)
-                    .hover(move |s| s.bg(pal.row_hover))
-                    .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
-                    .on_click(cx.listener(|this, _, window, cx| {
-                        this.revert_last_autocorrect(false, window, cx);
-                    }))
-                    .child(undo_label),
-            );
-        }
-
-        bar.into_any_element()
     }
 }

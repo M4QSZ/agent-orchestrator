@@ -6,6 +6,7 @@ use crate::app::state::PredictionIndexKey;
 use orchestrator_runtime::workspace_state::TodoItem;
 
 mod autocomplete;
+mod autocomplete_ghost;
 mod candidates;
 mod context;
 #[cfg(test)]
@@ -21,6 +22,7 @@ mod todos;
 mod trash;
 mod workspace_index;
 
+use autocomplete_ghost::inline_ghost_for_autocomplete;
 #[cfg(test)]
 use candidates::build_contextual_ghost_suggestion;
 use candidates::build_contextual_ghost_candidates;

@@ -724,8 +724,11 @@ impl AgentCockpitApp {
                 return;
             }
             let is_plain_enter = !mods.control && !mods.alt && !mods.shift && key_low == "enter";
+            let is_plain_backspace =
+                !mods.control && !mods.alt && !mods.shift && key_low == "backspace";
             if !is_word_accept
                 && !is_plain_enter
+                && !is_plain_backspace
                 && !matches!(
                     key_low.as_str(),
                     "tab" | "up" | "arrowup" | "down" | "arrowdown" | "escape"
@@ -769,6 +772,7 @@ impl AgentCockpitApp {
                         consumed = this.accept_selected_autocomplete(window, cx);
                     } else if key_low == "escape" {
                         this.autocomplete = None;
+                        this.inline_ghost_suggestion = None;
                         cx.notify();
                         consumed = true;
                     }
@@ -785,12 +789,7 @@ impl AgentCockpitApp {
                     && this.inline_ghost_suggestion.is_some()
                 {
                     consumed = this.accept_inline_ghost_word(window, cx);
-                } else if key_low == "backspace"
-                    && !mods.control
-                    && !mods.alt
-                    && !mods.platform
-                    && this.last_autocorrect.is_some()
-                {
+                } else if is_plain_backspace && this.last_autocorrect.is_some() {
                     consumed = this.revert_last_autocorrect(true, window, cx);
                 } else if key_low == "escape"
                     && ghost_cursor_eligible
