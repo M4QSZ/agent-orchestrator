@@ -7,18 +7,20 @@
 use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::sync::{OnceLock, RwLock};
-use std::time::SystemTime;
+use std::time::{Duration, Instant, SystemTime};
 
 use crate::autocomplete_usage::fold_spanish;
 use crate::skills::app_data_dir;
 use crate::workspace_state::atomic_write_bytes;
 
 const MAX_CUSTOM_WORDS: usize = 4_096;
+const STAT_REFRESH_INTERVAL: Duration = Duration::from_secs(2);
 
 #[derive(Default)]
 struct CustomVocabCache {
     loaded_path: PathBuf,
     mtime: Option<SystemTime>,
+    last_stat_check: Option<Instant>,
     /// Display words in user order (preserving accents/casing).
     words: Vec<String>,
     /// `(folded_word, display_word)` sorted by folded key for `O(log N)` prefix lookup.
@@ -103,6 +105,7 @@ fn rebuild_cache(cache: &mut CustomVocabCache, path: PathBuf, mtime: Option<Syst
     by_folded.sort_unstable_by(|a, b| a.0.cmp(&b.0));
     cache.loaded_path = path;
     cache.mtime = mtime;
+    cache.last_stat_check = Some(Instant::now());
     cache.words = words;
     cache.by_folded = by_folded;
     cache.known_folded = known_folded;
@@ -110,15 +113,21 @@ fn rebuild_cache(cache: &mut CustomVocabCache, path: PathBuf, mtime: Option<Syst
 
 fn ensure_loaded_in(base_dir: &Path) {
     let path = custom_vocab_path_in(base_dir);
-    let mtime = std::fs::metadata(&path).ok().and_then(|m| m.modified().ok());
     if let Ok(guard) = cache_cell().read()
         && guard.loaded_path == path
-        && guard.mtime == mtime
+        && guard
+            .last_stat_check
+            .is_some_and(|t| t.elapsed() < STAT_REFRESH_INTERVAL)
     {
         return;
     }
-    let words = load_custom_vocab_in(base_dir);
+    let mtime = std::fs::metadata(&path).ok().and_then(|m| m.modified().ok());
     if let Ok(mut guard) = cache_cell().write() {
+        if guard.loaded_path == path && guard.mtime == mtime {
+            guard.last_stat_check = Some(Instant::now());
+            return;
+        }
+        let words = load_custom_vocab_in(base_dir);
         rebuild_cache(&mut guard, path, mtime, words);
     }
 }
