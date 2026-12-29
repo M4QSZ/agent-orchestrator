@@ -1,4 +1,5 @@
 //! Esquemas base de herramientas MCP, filtrado por modo (`full`/`lazy`/`code`) y minificación.
+// cockpit-size: Unified static JSON schema registry and catalog cache for core MCP tools keeps mode filtering consistent.
 
 use super::*;
 
@@ -716,7 +717,7 @@ fn build_catalog(scope: CatalogScope) -> Vec<Value> {
         tools.push(json!({"name":"cockpit_suite_releases","description":"List Cockpit Suite releases using local GitHub CLI authorization, including the private suite repository. Never returns credentials.","annotations":{"readOnlyHint":true},
             "inputSchema":{"type":"object","properties":{"repo":{"enum":["agent-orchestrator","Agenda-Equipo"]},"perPage":{"type":"integer","minimum":1,"maximum":100}},"required":["repo"],"additionalProperties":false}}));
         tools.push(json!({"name":"cockpit_suite_live","description":"Native cross-platform live IPC with open Cockpit Suite desktop apps (Inertia, Orbit, Tess, Kepler). Zero cold-start, shared viewport/state; prefer over third-party MCP stdio when installed. Pass app:'discover' to list live apps.",
-            "inputSchema":{"type":"object","properties":{"app":{"enum":["discover","inertia","orbit","obliterate","tess","kepler"]},"op":{"type":"string","description":"Live operation (e.g. status, digest, dsl, verify, camera, select, snapshot, undo, redo, navigate, search, tables, query_db, scan, summary, batch)."},"args":{"type":"object","description":"Operation-specific arguments."},"timeout_ms":{"type":"integer","minimum":500,"maximum":120000}},"required":["app"],"additionalProperties":false}}));
+            "inputSchema":{"type":"object","properties":{"app":{"enum":["discover","inertia","orbit","obliterate","tess","kepler"]},"op":{"type":"string","description":"Live operation (e.g. status, digest, dsl, verify, camera, select, snapshot, undo, redo, navigate, search, tables, query_db, scan, summary, batch)."},"args":{"type":"object","description":"Operation-specific arguments."},"timeout_ms":{"type":"integer","minimum":500,"maximum":300000}},"required":["app"],"additionalProperties":false}}));
         tools.push(json!({"name":"pc_run_command_queued", "description":"Manage the machine's FIFO for heavy local development commands. Use instead of launching builds or scripts directly. Returns a job ID immediately; use action:'wait' with id to block until done.",
             "inputSchema":{"type":"object","properties":{"action":{"enum":["submit","status","wait","cancel"]},"command":{"type":"string"},"working_dir":{"type":"string"},"id":{"type":"string"},"timeout_secs":{"type":"integer"},"wait_secs":{"type":"integer"}},"required":["action"]}}));
         tools.push(json!({"name":"cockpit_git_bisect", "description":"Run automated `git bisect` inside a temporary detached worktree (zero LLM tokens, leaves main repo clean) to find the exact commit causing a regression.",

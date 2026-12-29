@@ -5,9 +5,11 @@
 
 pub(crate) mod canva;
 mod classify;
+mod compact;
 mod guard;
 pub use guard::run_mcp_guard;
 mod recovery;
+mod recovery_summary;
 mod redact;
 pub use recovery::{clear_recovery, queue_recovery};
 pub(crate) use recovery::append_recovery;
@@ -16,12 +18,15 @@ mod store;
 
 #[cfg(test)]
 mod tests;
+#[cfg(test)]
+mod tests_cockpit_tools;
 
 use serde::{Deserialize, Serialize};
 
 pub use classify::{FailureKind, classify, classify_failure, prefer_failure_text, reclassify};
+pub use compact::{format_compact_report, sanitize_error_snippet};
 pub use redact::{redact_entry, redact_secrets};
-pub use report::{HumanSummary, format_compact_report, humanize_entry, sanitize_error_snippet};
+pub use report::{HumanSummary, humanize_entry};
 pub use store::{
     append, append_async, clear, clear_recovery_async, delete, load_recent, path,
     queue_recovery_async,

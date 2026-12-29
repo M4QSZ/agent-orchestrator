@@ -23,7 +23,12 @@ pub(super) fn canonicalize_for_security(path: &std::path::Path) -> std::path::Pa
 
 pub(super) fn handle_fs_tree(args: &serde_json::Value) -> serde_json::Value {
     let root = resolve_fs_path(args.get("path").and_then(|v| v.as_str()));
-    let max_depth = args.get("max_depth").and_then(|v| v.as_u64()).unwrap_or(3).clamp(1, 5) as usize;
+    let max_depth = args
+        .get("max_depth")
+        .or_else(|| args.get("depth"))
+        .and_then(|v| v.as_u64())
+        .unwrap_or(3)
+        .clamp(1, 5) as usize;
     if !root.exists() {
         return err_text(format!("Path does not exist: {}", root.display()));
     }
@@ -228,6 +233,12 @@ pub(super) fn handle_fs_search(args: &serde_json::Value) -> serde_json::Value {
         .iter()
         .find_map(|k| args.get(*k).and_then(|v| v.as_str()).filter(|s| !s.is_empty()))
     else {
+        if args.get("start_line").is_some() || args.get("end_line").is_some() {
+            return err_text(
+                "Missing `query` (received `start_line`/`end_line` — did you mean `fs_read_range`?)"
+                    .into(),
+            );
+        }
         return err_text("Missing `query`".into());
     };
     let root = resolve_fs_path(args.get("path").and_then(|v| v.as_str()));
@@ -341,5 +352,29 @@ pub(super) fn handle_fs_search(args: &serde_json::Value) -> serde_json::Value {
         }
     }
     ok_text(out.trim_end().to_string())
+}
+
+#[cfg(test)]
+mod browse_tests {
+    use super::*;
+    use serde_json::json;
+
+    #[test]
+    fn fs_tree_accepts_depth_alias_and_fs_search_hints_fs_read_range() {
+        let dir = tempfile::tempdir().unwrap();
+        let nested = dir.path().join("a").join("b");
+        std::fs::create_dir_all(&nested).unwrap();
+        std::fs::write(nested.join("leaf.txt"), "ok").unwrap();
+
+        let d1 = handle_fs_tree(&json!({"path": dir.path(), "depth": 1}));
+        let t1 = d1["content"][0]["text"].as_str().unwrap_or("");
+        assert!(t1.contains("a/"), "{t1}");
+        assert!(!t1.contains("leaf.txt"), "{t1}");
+
+        let err = handle_fs_search(&json!({"path": "foo.rs", "start_line": 10, "end_line": 20}));
+        assert_eq!(err["isError"], true);
+        let msg = err["content"][0]["text"].as_str().unwrap_or("");
+        assert!(msg.contains("Missing `query`") && msg.contains("fs_read_range"), "{msg}");
+    }
 }
 

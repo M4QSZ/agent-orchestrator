@@ -177,6 +177,32 @@ fn is_permission_block(message: &str) -> bool {
         "script block that may execute",
         "permission denied by",
         "not allowed",
+        "escritura bloqueada por seguridad:",
+    ]
+    .iter()
+    .any(|needle| contains(message, needle))
+}
+
+fn has_transport_or_timeout_error(message: &str) -> bool {
+    [
+        "timed out",
+        "timeout",
+        "transport closed",
+        "connection refused",
+        "connection reset",
+        "periodo de tiempo",
+        "no respondió adecuadamente",
+        "no respondio adecuadamente",
+        "os error 10060",
+        "os error 10061",
+        "os error 10054",
+        "wsaetimedout",
+        "wsaeconnrefused",
+        "wsaeconnreset",
+        "denegó expresamente dicha conexión",
+        "denego expresamente dicha conexion",
+        "interrupción de una conexión existente",
+        "interrupcion de una conexion existente",
     ]
     .iter()
     .any(|needle| contains(message, needle))
@@ -294,17 +320,30 @@ fn is_ordinary_cockpit_lookup_miss(server: &str, tool: &str, message: &str) -> b
     }
     if !matches!(classify_failure(message), FailureKind::Other)
         || is_permission_block(message)
-        || contains(message, "timed out")
-        || contains(message, "timeout")
-        || contains(message, "transport closed")
-        || contains(message, "connection refused")
-        || contains(message, "connection reset")
+        || has_transport_or_timeout_error(message)
     {
         return false;
     }
     let tool_lc = tool.to_ascii_lowercase();
     if matches!(tool_lc.as_str(), "cockpit_search" | "cockpit_tool_search")
         && contains(message, "no tool matched query")
+    {
+        return true;
+    }
+    if (tool_lc == "fs_search"
+        || (matches!(tool_lc.as_str(), "cockpit_execute" | "cockpit_batch")
+            && (contains(message, "# fs_search") || contains(message, "\tfs_search\t"))))
+        && contains(message, "missing `query`")
+    {
+        return true;
+    }
+    if (matches!(tool_lc.as_str(), "fs_read_range" | "fs_skeleton")
+        || (matches!(tool_lc.as_str(), "cockpit_execute" | "cockpit_batch")
+            && (contains(message, "# fs_read_range")
+                || contains(message, "\tfs_read_range\t")
+                || contains(message, "# fs_skeleton")
+                || contains(message, "\tfs_skeleton\t"))))
+        && contains(message, "missing `path`")
     {
         return true;
     }
@@ -336,6 +375,7 @@ fn is_ordinary_cockpit_lookup_miss(server: &str, tool: &str, message: &str) -> b
             "no existe el archivo",
             "no existe la ruta",
             "no existe el directorio",
+            "path does not exist",
             "the system cannot find the file specified",
             "the system cannot find the path specified",
             "no such file or directory",
@@ -344,6 +384,34 @@ fn is_ordinary_cockpit_lookup_miss(server: &str, tool: &str, message: &str) -> b
         ]
         .iter()
         .any(|needle| contains(message, needle))
+}
+
+/// Guardrails locales de higiene y desajustes ordinarios de edición en `fs_patch` (p. ej. límite
+/// `[Source size]` >500 líneas o `target` no encontrado), equivalentes a rechazos locales de
+/// `Edit` en herramientas integradas y no a fallos de Cockpit.
+fn is_ordinary_cockpit_patch_feedback(server: &str, tool: &str, message: &str) -> bool {
+    if !(server.eq_ignore_ascii_case("cockpit") || server.is_empty()) {
+        return false;
+    }
+    if !matches!(classify_failure(message), FailureKind::Other)
+        || is_permission_block(message)
+        || has_transport_or_timeout_error(message)
+    {
+        return false;
+    }
+    let tool_lc = tool.to_ascii_lowercase();
+    let is_patch_tool = tool_lc == "fs_patch"
+        || (matches!(tool_lc.as_str(), "cockpit_execute" | "cockpit_batch")
+            && (contains(message, "# fs_patch")
+                || contains(message, "\tfs_patch\t")
+                || (contains(message, "exceeds 500 lines.") && contains(message, "[source size]"))));
+    if !is_patch_tool {
+        return false;
+    }
+    (contains(message, "exceeds 500 lines.") && contains(message, "[source size]"))
+        || contains(message, "`target` not found verbatim in file")
+        || (contains(message, "`target` matched ")
+            && contains(message, "provide more surrounding context"))
 }
 
 /// Clasifica un fallo de herramienta. Devuelve `None` si no merece ser registrado.
@@ -370,6 +438,7 @@ pub fn classify(server: &str, tool: &str, message: &str) -> Option<Category> {
     } else if (is_builtin_server(server) && !tool.is_empty())
         || is_cua_refresh_request(server, tool, message)
         || is_ordinary_cockpit_lookup_miss(server, tool, message)
+        || is_ordinary_cockpit_patch_feedback(server, tool, message)
         || is_ordinary_roblox_tool_error(server, tool, message)
         || is_ordinary_external_lookup_error(server, tool, message)
     {

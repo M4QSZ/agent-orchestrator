@@ -188,6 +188,69 @@ pub fn discover_live_app_names_fast() -> Vec<String> {
     apps
 }
 
+const HEAVY_LIVE_OP_DEFAULT_TIMEOUT_MS: u64 = 180_000;
+
+fn apply_default_live_timeout(args: &mut Value) {
+    let Some(map) = args.as_object_mut() else {
+        return;
+    };
+    if map.get("timeout_ms").and_then(Value::as_u64).is_some() {
+        return;
+    }
+    let op = map.get("op").and_then(Value::as_str).unwrap_or("").trim();
+    let auto_heal = map
+        .get("args")
+        .and_then(|v| v.get("auto_heal"))
+        .and_then(Value::as_bool)
+        .unwrap_or(false);
+    if auto_heal || op.eq_ignore_ascii_case("dsl") || op.eq_ignore_ascii_case("batch") {
+        map.insert("timeout_ms".into(), json!(HEAVY_LIVE_OP_DEFAULT_TIMEOUT_MS));
+    }
+}
+
+fn format_bridge_error(app: &str, op: &str, raw: &str) -> String {
+    let trimmed = raw.trim();
+    let detail = serde_json::from_str::<Value>(trimmed)
+        .ok()
+        .and_then(|v| v.get("error").and_then(Value::as_str).map(str::to_string))
+        .filter(|s| !s.trim().is_empty())
+        .unwrap_or_else(|| trimmed.to_string());
+    let low = detail.to_ascii_lowercase();
+    let is_timeout = [
+        "timed out",
+        "timeout",
+        "periodo de tiempo",
+        "no respondió adecuadamente",
+        "no respondio adecuadamente",
+        "os error 10060",
+        "wsaetimedout",
+        "etimedout",
+    ]
+    .iter()
+    .any(|m| low.contains(m));
+    if is_timeout {
+        return format!(
+            "Suite IPC timeout (`{app}` op `{op}`): {detail} — check that `{app}` is responsive, raise `timeout_ms` (up to 300000), or simplify `dsl`/disable `auto_heal`."
+        );
+    }
+    let is_conn = [
+        "connection refused",
+        "connection reset",
+        "os error 10061",
+        "os error 10054",
+        "wsaeconnrefused",
+        "wsaeconnreset",
+        "denegó expresamente dicha conexión",
+        "interrupción de una conexión existente",
+    ]
+    .iter()
+    .any(|m| low.contains(m));
+    if is_conn {
+        return format!("Suite IPC connection failed (`{app}` op `{op}`): {detail}");
+    }
+    detail
+}
+
 /// Invokes `cockpit-suite-bridge --stdin` to execute a live native IPC request.
 pub(super) fn handle_suite_live(args: &Value) -> Value {
     let Some(bin) = bridge_binary_path() else {
@@ -221,7 +284,20 @@ pub(super) fn handle_suite_live(args: &Value) -> Value {
         }
     };
 
-    let effective_args = super::suite_launcher::prepare_live_args(args);
+    let mut effective_args = super::suite_launcher::prepare_live_args(args);
+    apply_default_live_timeout(&mut effective_args);
+    let app_label = effective_args
+        .get("app")
+        .and_then(Value::as_str)
+        .unwrap_or("suite")
+        .trim()
+        .to_string();
+    let op_label = effective_args
+        .get("op")
+        .and_then(Value::as_str)
+        .unwrap_or("status")
+        .trim()
+        .to_string();
     let payload = serde_json::to_vec(&effective_args).unwrap_or_else(|_| b"{}".to_vec());
     if let Some(mut stdin) = child.stdin.take() {
         let _ = stdin.write_all(&payload);
@@ -238,9 +314,9 @@ pub(super) fn handle_suite_live(args: &Value) -> Value {
                     stdout
                 })
             } else if !stdout.is_empty() {
-                err_text(stdout)
+                err_text(format_bridge_error(&app_label, &op_label, &stdout))
             } else if !stderr.is_empty() {
-                err_text(stderr)
+                err_text(format_bridge_error(&app_label, &op_label, &stderr))
             } else {
                 err_text(format!("cockpit-suite-bridge exited with {}", out.status))
             }
@@ -304,5 +380,29 @@ mod tests {
         let prepared = super::super::suite_launcher::prepare_live_args(&input);
         assert_eq!(prepared, input);
         assert!(prepared["args"].get("_live_view").is_none());
+    }
+
+    #[test]
+    fn heavy_dsl_ops_receive_default_timeout_without_overriding_explicit_value() {
+        let mut dsl = json!({"app": "inertia", "op": "dsl", "args": {"auto_heal": true}});
+        apply_default_live_timeout(&mut dsl);
+        assert_eq!(dsl["timeout_ms"], json!(HEAVY_LIVE_OP_DEFAULT_TIMEOUT_MS));
+
+        let mut custom = json!({"app": "inertia", "op": "dsl", "timeout_ms": 45_000});
+        apply_default_live_timeout(&mut custom);
+        assert_eq!(custom["timeout_ms"], json!(45_000));
+
+        let mut status = json!({"app": "inertia", "op": "status"});
+        apply_default_live_timeout(&mut status);
+        assert!(status.get("timeout_ms").is_none());
+    }
+
+    #[test]
+    fn bridge_json_timeout_error_unwraps_and_adds_actionable_hint() {
+        let raw = r#"{"ok":false,"error":"Se produjo un error durante el intento de conexión ya que la parte conectada no respondió adecuadamente tras un periodo de tiempo (os error 10060)"}"#;
+        let msg = format_bridge_error("inertia", "dsl", raw);
+        assert!(msg.starts_with("Suite IPC timeout (`inertia` op `dsl`):"), "{msg}");
+        assert!(msg.contains("timeout_ms"), "{msg}");
+        assert!(!msg.contains(r#""ok":false"#), "{msg}");
     }
 }

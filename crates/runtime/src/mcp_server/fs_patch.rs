@@ -241,7 +241,7 @@ pub(super) fn handle_fs_patch(args: &serde_json::Value) -> serde_json::Value {
         if edits_arr.is_empty() {
             return err_text(format!("`edits` array is empty. {EDITS_SHAPE_HINT}"));
         }
-        let Ok(src) = std::fs::read_to_string(path) else {
+        let Ok(src) = std::fs::read_to_string(&resolved) else {
             return err_text(format!("Cannot read `{path}`"));
         };
         let had_crlf = src.contains("\r\n");
@@ -373,11 +373,11 @@ pub(super) fn handle_fs_patch(args: &serde_json::Value) -> serde_json::Value {
         .map(str::trim)
         .filter(|s| !s.is_empty())
     {
-        let Ok(src) = std::fs::read_to_string(path) else {
+        let Ok(src) = std::fs::read_to_string(&resolved) else {
             return err_text(format!("Cannot read `{path}`"));
         };
         let res = match crate::code_intel::replace_symbol_body(
-            std::path::Path::new(path),
+            &resolved,
             &src,
             sym,
             replacement,
@@ -404,7 +404,7 @@ pub(super) fn handle_fs_patch(args: &serde_json::Value) -> serde_json::Value {
 
     if let Some(start_anchor) = args.get("start_hash").and_then(|v| v.as_str()).filter(|s| !s.trim().is_empty()) {
         let end_anchor = args.get("end_hash").and_then(|v| v.as_str()).filter(|s| !s.trim().is_empty());
-        let Ok(src) = std::fs::read_to_string(path) else {
+        let Ok(src) = std::fs::read_to_string(&resolved) else {
             return err_text(format!("Cannot read `{path}`"));
         };
         let had_crlf = src.contains("\r\n");
@@ -449,7 +449,7 @@ pub(super) fn handle_fs_patch(args: &serde_json::Value) -> serde_json::Value {
         };
     }
 
-    let Ok(src) = std::fs::read_to_string(path) else {
+    let Ok(src) = std::fs::read_to_string(&resolved) else {
         return err_text(format!("Cannot read `{path}`"));
     };
     let had_crlf = src.contains("\r\n");
