@@ -1,12 +1,15 @@
-//! Shared 3-style pet editor (Classic, Dark Glass + Neon, Flat Geometric Glyphs).
-//! Only the draft changes until Save.
+//! Visual 3-style pet picker: pick a live visual reference style card
+//! (Classic, Dark Glass + Neon, Flat Geometric Glyphs) and customize it directly.
 use crate::readability::ui_px;
 use super::{
     clip,
     simple::{COLORS, EYES, SHAPES, Simple},
 };
-use gpui::*;
-use gpui_kit::component::{ActiveTheme as _, h_flex, v_flex};
+use gpui::{prelude::FluentBuilder as _, *};
+use gpui_kit::{
+    assets::IconName,
+    component::{ActiveTheme as _, Icon, h_flex, v_flex},
+};
 use orchestrator_core::pet_beta::{BetaEyes, BetaPet, BetaShape, GlassPet, GlassShape};
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -38,7 +41,7 @@ impl ActiveDesign {
         }
         (
             PetStyle::Classic,
-            Self::Classic(Simple { shape: 0, eyes: 0, color: accent }),
+            Self::Classic(Simple { shape: 4, eyes: 1, color: accent }),
             false,
         )
     }
@@ -69,9 +72,18 @@ impl ActiveDesign {
 
     fn switch_style(style: PetStyle, color: u32) -> Self {
         match style {
-            PetStyle::Classic => Self::Classic(Simple { shape: 0, eyes: 0, color }),
+            PetStyle::Classic => Self::Classic(Simple { shape: 4, eyes: 1, color }),
             PetStyle::Glass => Self::Glass(GlassPet::new(GlassShape::Pod, BetaEyes::Capsules, color)),
             PetStyle::Flat => Self::Flat(BetaPet::new(BetaShape::Kitsu, BetaEyes::Capsules, color)),
+        }
+    }
+
+    fn reference_for(self, target_style: PetStyle) -> Self {
+        match (self, target_style) {
+            (Self::Classic(cur), PetStyle::Classic) => Self::Classic(cur),
+            (Self::Glass(cur), PetStyle::Glass) => Self::Glass(cur),
+            (Self::Flat(cur), PetStyle::Flat) => Self::Flat(cur),
+            _ => Self::switch_style(target_style, self.color()),
         }
     }
 }
@@ -86,6 +98,11 @@ pub(crate) fn picker<V: 'static>(
     let (style, base, has_current) = ActiveDesign::from_selected(selected, accent);
     let fg = cx.theme().foreground;
     let muted = cx.theme().muted_foreground;
+    let is_dark = cx.theme().is_dark();
+    let accent_hsla = gpui::rgb_to_hsla(rgb(base.color()));
+    let card_border = if is_dark { hsla(0., 0., 1., 0.10) } else { hsla(0., 0., 0., 0.10) };
+    let card_bg = if is_dark { hsla(0., 0., 1., 0.035) } else { hsla(0., 0., 0., 0.028) };
+    let card_hover = if is_dark { hsla(0., 0., 1., 0.07) } else { hsla(0., 0., 0., 0.055) };
     let label = |pair: (&'static str, &'static str)| if english { pair.0 } else { pair.1 };
 
     let tile = |group: &'static str, i: usize, name: &'static str, target: ActiveDesign, preview_id: String, on: bool| {
@@ -109,13 +126,14 @@ pub(crate) fn picker<V: 'static>(
             .role(Role::Button)
             .aria_label(name)
             .aria_toggled(if on { Toggled::True } else { Toggled::False })
+            .tooltip(move |window, cx| crate::app::make_wrapped_tooltip(name.into(), window, cx))
             .focusable().tab_stop(true)
             .size(ui_px(size))
             .flex_shrink_0()
             .rounded(ui_px(if swatch { size / 2. } else { 12. }))
             .border_2()
-            .border_color(if on { fg } else { transparent_black() })
-            .bg(muted.opacity(0.09))
+            .border_color(if on { accent_hsla } else { transparent_black() })
+            .bg(if on { accent_hsla.opacity(if is_dark { 0.16 } else { 0.12 }) } else { muted.opacity(0.09) })
             .cursor_pointer()
             .flex()
             .items_center()
@@ -147,37 +165,148 @@ pub(crate) fn picker<V: 'static>(
     };
     let choices = || h_flex().w_full().min_w_0().flex_wrap().justify_start();
 
-    let style_tabs = [
-        (PetStyle::Classic, ("Classic", "Clásico")),
-        (PetStyle::Glass, ("Dark Glass + Neon", "Cristal + Neón")),
-        (PetStyle::Flat, ("Flat Glyphs", "Glifos Planos")),
+    let style_cards = [
+        (
+            PetStyle::Classic,
+            ("Classic", "Clásico"),
+            ("Plush & expressive", "Suave y expresivo"),
+        ),
+        (
+            PetStyle::Glass,
+            ("Dark Glass", "Cristal + Neón"),
+            ("Obsidian & neon", "Cristal y brillo neón"),
+        ),
+        (
+            PetStyle::Flat,
+            ("Flat Glyphs", "Glifos Planos"),
+            ("Clean geometric", "Silueta geométrica"),
+        ),
     ];
-    let is_dark = cx.theme().is_dark();
-    let style_row = section(label(("Style", "Estilo"))).child(
-        h_flex().w_full().flex_wrap().child(
-            crate::app::settings_primitives::settings_segmented_shell(is_dark).children(
-                style_tabs.into_iter().enumerate().map(|(i, (tab_style, names))| {
-                    let on = style == tab_style;
-                    let text = label(names);
-                    let next = ActiveDesign::switch_style(tab_style, base.color());
-                    let next_id = next.id();
-                    let next_color = next.color();
-                    crate::app::settings_primitives::settings_segment(
-                        ("pet-style", i),
-                        on,
-                        text,
-                        is_dark,
-                        fg,
-                        muted,
-                    )
-                    .child(text)
+
+    let style_row = section(label(("Pick a reference style", "Elige un estilo de referencia"))).child(
+        h_flex()
+            .w_full()
+            .min_w_0()
+            .flex_wrap()
+            .gap_2()
+            .children(style_cards.into_iter().enumerate().map(|(i, (tab_style, names, desc))| {
+                let on = has_current && style == tab_style;
+                let title_txt = label(names);
+                let sub_txt = label(desc);
+                let ref_design = base.reference_for(tab_style);
+                let ref_id = ref_design.id();
+                let next = ActiveDesign::switch_style(tab_style, base.color());
+                let next_id = next.id();
+                let next_color = next.color();
+                let preview = clip(&ref_id, "paused", false, false).unwrap();
+                let stage_bg = match tab_style {
+                    PetStyle::Glass => gpui::rgb_to_hsla(rgb(0x0d1117)),
+                    PetStyle::Classic => accent_hsla.opacity(if is_dark { 0.14 } else { 0.12 }),
+                    PetStyle::Flat => accent_hsla.opacity(if is_dark { 0.12 } else { 0.10 }),
+                };
+                let stage_border = match tab_style {
+                    PetStyle::Glass => accent_hsla.opacity(0.42),
+                    _ => accent_hsla.opacity(if on { 0.45 } else { 0.18 }),
+                };
+                let check_fg = if accent_hsla.lightness > 0.64 {
+                    rgb_to_hsla(rgb(0x18181b))
+                } else {
+                    hsla(0., 0., 1., 1.)
+                };
+
+                v_flex()
+                    .id(("pet-style-card", i))
+                    .role(Role::Button)
+                    .aria_label(title_txt)
+                    .aria_toggled(if on { Toggled::True } else { Toggled::False })
+                    .focusable()
+                    .tab_stop(true)
+                    .relative()
+                    .flex_1()
+                    .min_w(ui_px(130.))
+                    .p_2p5()
+                    .gap_2()
+                    .items_center()
+                    .rounded(ui_px(14.))
+                    .border_2()
+                    .border_color(if on { accent_hsla } else { card_border })
+                    .bg(if on {
+                        accent_hsla.opacity(if is_dark { 0.14 } else { 0.10 })
+                    } else {
+                        card_bg
+                    })
+                    .cursor_pointer()
+                    .hover(move |s| {
+                        s.bg(if on {
+                            accent_hsla.opacity(if is_dark { 0.18 } else { 0.13 })
+                        } else {
+                            card_hover
+                        })
+                        .border_color(if on { accent_hsla } else { accent_hsla.opacity(0.45) })
+                    })
+                    .focus_visible(move |s| s.border_color(fg))
                     .on_click(cx.listener(move |view, _, _, cx| {
-                        apply(view, Some(next_id.clone()), next_color, cx);
+                        let target_id = if on { ref_id.clone() } else { next_id.clone() };
+                        apply(view, Some(target_id), next_color, cx);
                         cx.notify();
                     }))
-                }),
-            ),
-        ),
+                    .when(on, |card| {
+                        card.child(
+                            div()
+                                .absolute()
+                                .top(ui_px(7.))
+                                .right(ui_px(7.))
+                                .size(ui_px(18.))
+                                .rounded_full()
+                                .bg(accent_hsla)
+                                .flex()
+                                .items_center()
+                                .justify_center()
+                                .child(Icon::new(IconName::Check).size(ui_px(11.)).text_color(check_fg)),
+                        )
+                    })
+                    .child(
+                        div()
+                            .size(ui_px(60.))
+                            .rounded_full()
+                            .bg(stage_bg)
+                            .border_1()
+                            .border_color(stage_border)
+                            .flex()
+                            .items_center()
+                            .justify_center()
+                            .child(if on {
+                                crate::theme::motion::selection(
+                                    img(preview).size(ui_px(48.)),
+                                    ("pet-style-ref", i),
+                                )
+                                .into_any_element()
+                            } else {
+                                img(preview).size(ui_px(48.)).into_any_element()
+                            }),
+                    )
+                    .child(
+                        v_flex()
+                            .w_full()
+                            .items_center()
+                            .gap_0p5()
+                            .child(
+                                div()
+                                    .text_xs()
+                                    .font_weight(FontWeight::SEMIBOLD)
+                                    .text_color(fg)
+                                    .text_center()
+                                    .child(title_txt),
+                            )
+                            .child(
+                                div()
+                                    .text_size(ui_px(10.5))
+                                    .text_color(muted)
+                                    .text_center()
+                                    .child(sub_txt),
+                            ),
+                    )
+            })),
     );
 
     let colors = [
@@ -223,14 +352,15 @@ pub(crate) fn picker<V: 'static>(
             .collect(),
     };
 
+    // Show every eye option directly on the currently chosen shape for instant visual feedback.
     let eye_tiles: Vec<AnyElement> = match base {
         ActiveDesign::Classic(cur) => EYES
             .iter()
             .enumerate()
             .map(|(i, &name)| {
                 let t = ActiveDesign::Classic(Simple { eyes: i, ..cur });
-                let preview = Simple { shape: 3, eyes: i, ..cur }.id();
-                tile("pet-eyes", i, label(name), t, preview, has_current && cur.eyes == i).into_any_element()
+                let pid = t.id();
+                tile("pet-eyes", i, label(name), t, pid, has_current && cur.eyes == i).into_any_element()
             })
             .collect(),
         ActiveDesign::Glass(cur) => BetaEyes::ALL
@@ -238,8 +368,8 @@ pub(crate) fn picker<V: 'static>(
             .enumerate()
             .map(|(i, &eyes)| {
                 let t = ActiveDesign::Glass(GlassPet { eyes, ..cur });
-                let preview = GlassPet::new(GlassShape::Pod, eyes, cur.color).id();
-                tile("pet-eyes", i, label(eyes.labels()), t, preview, has_current && cur.eyes == eyes).into_any_element()
+                let pid = t.id();
+                tile("pet-eyes", i, label(eyes.labels()), t, pid, has_current && cur.eyes == eyes).into_any_element()
             })
             .collect(),
         ActiveDesign::Flat(cur) => BetaEyes::ALL
@@ -247,8 +377,8 @@ pub(crate) fn picker<V: 'static>(
             .enumerate()
             .map(|(i, &eyes)| {
                 let t = ActiveDesign::Flat(BetaPet { eyes, ..cur });
-                let preview = BetaPet::new(BetaShape::Core, eyes, cur.color).id();
-                tile("pet-eyes", i, label(eyes.labels()), t, preview, has_current && cur.eyes == eyes).into_any_element()
+                let pid = t.id();
+                tile("pet-eyes", i, label(eyes.labels()), t, pid, has_current && cur.eyes == eyes).into_any_element()
             })
             .collect(),
     };
@@ -257,8 +387,18 @@ pub(crate) fn picker<V: 'static>(
         .w_full()
         .gap_3()
         .child(style_row)
-        .child(color_row)
-        .child(section(label(("Shapes", "Figuras"))).child(choices().gap_1p5().children(shape_tiles)))
-        .child(section(label(("Eyes", "Ojos"))).child(choices().gap_1p5().children(eye_tiles)))
+        .child(
+            v_flex()
+                .w_full()
+                .gap_2p5()
+                .p_3()
+                .rounded(ui_px(14.))
+                .bg(card_bg)
+                .border_1()
+                .border_color(card_border)
+                .child(color_row)
+                .child(section(label(("Shape", "Figura"))).child(choices().gap_1p5().children(shape_tiles)))
+                .child(section(label(("Eyes", "Ojos"))).child(choices().gap_1p5().children(eye_tiles))),
+        )
         .into_any_element()
 }

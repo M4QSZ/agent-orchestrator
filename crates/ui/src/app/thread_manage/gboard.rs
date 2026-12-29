@@ -20,10 +20,20 @@ impl AgentCockpitApp {
     }
 
     fn collect_gboard_extra_vocab(&self, prefer_es: bool) -> Vec<String> {
-        let mut out: Vec<String> = Vec::with_capacity(180);
+        let mut out: Vec<String> = Vec::with_capacity(240);
         for e in self.workspace_entity_index.entities.iter().take(48) {
             if !e.label.is_empty() {
                 out.push(e.label.clone());
+            }
+        }
+        if let Ok(guard) = self.prediction_index_cache.lock()
+            && let Some((_, tidx)) = guard.as_ref()
+        {
+            for (_, disp, _) in tidx.domain_words.iter().take(48) {
+                out.push(disp.clone());
+            }
+            for sym in tidx.backtick_symbols.iter().take(24) {
+                out.push(sym.clone());
             }
         }
         out.extend(self.autocomplete_usage.top_personal_lm_words(prefer_es, 120));
@@ -66,7 +76,11 @@ impl AgentCockpitApp {
             self.last_autocorrect = None;
             return None;
         }
-        let prefer_es = self.gboard_prefer_spanish();
+        let ui_es = self.gboard_prefer_spanish();
+        let cur_line = new_text[..cursor].rsplit('\n').next().unwrap_or(&new_text[..cursor]);
+        let prefer_es = orchestrator_runtime::autocomplete_usage::detect_draft_prefer_spanish(
+            cur_line, "", ui_es,
+        );
         let extra_owned = self.collect_gboard_extra_vocab(prefer_es);
         let extra: Vec<&str> = extra_owned.iter().map(String::as_str).collect();
         let matched = autocorrect_committed_word(

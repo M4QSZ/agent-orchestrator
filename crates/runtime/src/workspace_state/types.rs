@@ -1,4 +1,5 @@
 //! Estructuras serializables del estado persistido del espacio de trabajo y sus reportes.
+// cockpit-size: Shared serde workspace schema keeps all SavedWorkspaceState fields and defaults colocated in one canonical definition.
 
 use std::path::PathBuf;
 
@@ -394,6 +395,10 @@ pub struct SavedWorkspaceState {
     pub sound_only_unfocused: bool,
     #[serde(default = "default_theme_glass")]
     pub sound_micro_ui: bool,
+    #[serde(default = "default_theme_glass")]
+    pub sound_nav_ui: bool,
+    #[serde(default = "default_theme_glass")]
+    pub sound_pet_sfx: bool,
     #[serde(default)]
     pub ui_language: String,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
@@ -454,6 +459,8 @@ impl Default for SavedWorkspaceState {
             sound_volume_pct: crate::ui_sounds::DEFAULT_SOUND_VOLUME_PCT,
             sound_only_unfocused: false,
             sound_micro_ui: true,
+            sound_nav_ui: true,
+            sound_pet_sfx: true,
             ui_language: String::new(),
             todos: Vec::new(),
             trashed_projects: Vec::new(),

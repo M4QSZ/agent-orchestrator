@@ -1,9 +1,10 @@
-//! Integración GPUI de Voz en Vivo (Gemini Live 1 · BYOK/Managed) en el composer sin sobrecargarlo.
+//! Integración GPUI de Voz en Vivo (Gemini Live 1 · OpenAI Realtime · Local $0) y Modo Dive In.
+// cockpit-size: Live voice state, session lifecycle, event bridge, and action button share tightly coupled GPUI entity handles.
 
 use super::*;
 use orchestrator_runtime::live_voice::{
-    self, LiveVoiceCommand, LiveVoiceConfig, LiveVoiceContext, LiveVoiceEvent, LiveVoiceHandle,
-    LiveVoiceMode, LiveVoiceState,
+    self, LiveVoiceCommand, LiveVoiceConfig, LiveVoiceEvent, LiveVoiceHandle, LiveVoiceMode,
+    LiveVoiceState,
 };
 
 pub(in crate::app) const LIVE_VOICE_WAVE_SVG: &[u8] = crate::duotone_icons::LIVE_VOICE_WAVE_DUOTONE_SVG;
@@ -19,6 +20,13 @@ pub(in crate::app) struct LiveVoiceUiState {
     pub state: LiveVoiceState,
     // Disconnected also describes startup and dismissing an error without a session.
     pub(super) session_ended: bool,
+    pub dive_in_active: bool,
+    /// Only `Some(tid)` when pinned to a specific thread (e.g. Desktop Pet).
+    /// When `None`, Live Voice automatically follows `self.active_thread` across chat switches.
+    pub pinned_thread: Option<ThreadId>,
+    pub pending_dive_in: bool,
+    pub pending_pinned_thread: Option<ThreadId>,
+    pub last_context_sig: u64,
     pub mic_active: bool,
     pub speaker_muted: bool,
     pub collapsed: bool,
@@ -34,6 +42,11 @@ pub(in crate::app) struct LiveVoiceUiState {
     pub error: Option<String>,
     pub show_settings: bool,
     pub key_input: Entity<InputState>,
+    pub openai_key_input: Entity<InputState>,
+    pub ollama_url_input: Entity<InputState>,
+    pub ollama_model_input: Entity<InputState>,
+    pub whisper_model_input: Entity<InputState>,
+    pub blackout_apps_input: Entity<InputState>,
 }
 
 impl LiveVoiceUiState {
@@ -46,10 +59,53 @@ impl LiveVoiceUiState {
                     "Pega tu GEMINI_API_KEY de Google AI Studio (AIza…)",
                 ))
         });
+        let openai_key_input = cx.new(|cx| {
+            InputState::new(window, cx)
+                .placeholder(crate::i18n::t(
+                    "Paste your OPENAI_API_KEY (sk-…)",
+                    "Pega tu OPENAI_API_KEY (sk-…)",
+                ))
+        });
+        let init_ollama_url = config.ollama_url.clone();
+        let ollama_url_input = cx.new(|cx| {
+            let mut st = InputState::new(window, cx)
+                .placeholder(live_voice::local_offline::default_ollama_url());
+            st.set_value(init_ollama_url, window, cx);
+            st
+        });
+        let init_ollama_model = config.ollama_model.clone();
+        let ollama_model_input = cx.new(|cx| {
+            let mut st = InputState::new(window, cx).placeholder("qwen2.5:7b");
+            st.set_value(init_ollama_model, window, cx);
+            st
+        });
+        let init_whisper_model = config.whisper_model.clone();
+        let whisper_model_input = cx.new(|cx| {
+            let mut st = InputState::new(window, cx).placeholder(crate::i18n::t(
+                "Path to ggml-base.bin (optional)",
+                "Ruta a ggml-base.bin (opcional)",
+            ));
+            st.set_value(init_whisper_model, window, cx);
+            st
+        });
+        let init_blackout = config.privacy_blackout_apps.join(", ");
+        let blackout_apps_input = cx.new(|cx| {
+            let mut st = InputState::new(window, cx).placeholder(crate::i18n::t(
+                "WhatsApp, My Bank, Private…",
+                "WhatsApp, Mi Banco, Privado…",
+            ));
+            st.set_value(init_blackout, window, cx);
+            st
+        });
         Self {
             config,
             state: LiveVoiceState::Disconnected,
             session_ended: false,
+            dive_in_active: false,
+            pinned_thread: None,
+            pending_dive_in: false,
+            pending_pinned_thread: None,
+            last_context_sig: 0,
             mic_active: false,
             speaker_muted: false,
             collapsed: false,
@@ -65,6 +121,11 @@ impl LiveVoiceUiState {
             error: None,
             show_settings: false,
             key_input,
+            openai_key_input,
+            ollama_url_input,
+            ollama_model_input,
+            whisper_model_input,
+            blackout_apps_input,
         }
     }
 
@@ -91,40 +152,112 @@ impl AgentCockpitApp {
     }
 
     pub(in crate::app) fn toggle_live_voice(&mut self, cx: &mut Context<Self>) {
+        let _ = self.toggle_live_voice_for_thread(None, cx);
+    }
+
+    /// Toggles clean conversational Live Voice (chat read + dispatch, no desktop takeover).
+    /// Pass `Some(tid)` to pin to a Desktop Pet thread, or `None` to follow `self.active_thread`.
+    /// Returns `true` if the setup modal was opened for missing credentials.
+    pub(in crate::app) fn toggle_live_voice_for_thread(
+        &mut self,
+        pinned_thread: Option<ThreadId>,
+        cx: &mut Context<Self>,
+    ) -> bool {
         if self.live_voice.handle.is_some() {
             self.stop_live_voice(cx);
-            return;
+            return false;
         }
         if !live_voice::has_voice_credentials(&self.live_voice.config) {
+            let (en, es) = live_voice::missing_credentials_notice(&self.live_voice.config);
+            self.live_voice.pending_dive_in = false;
+            self.live_voice.pending_pinned_thread = pinned_thread;
             self.live_voice.error = None;
-            self.live_voice.notice = Some(
-                crate::i18n::tr(
-                    self.ui_language,
-                    "Paste a BYOK GEMINI_API_KEY or activate a Cockpit Cloud/Pro license in Profile to start Live Voice.",
-                    "Pega tu GEMINI_API_KEY (BYOK) o activa tu clave Cockpit Cloud/Pro en Perfil para hablar en vivo.",
-                )
-                .into(),
-            );
+            self.live_voice.notice = Some(crate::i18n::tr(self.ui_language, en, es).into());
             self.open_live_voice_modal(cx);
-            return;
+            return true;
         }
-        self.start_live_voice(cx);
+        self.start_live_voice_session(pinned_thread, false, true, cx);
+        false
+    }
+
+    /// Toggles full Dive In Mode (desktop/browser control + chat read/dispatch + mic open immediately).
+    /// Pass `Some(tid)` to pin to a Desktop Pet thread, or `None` to follow `self.active_thread`.
+    /// Returns `true` if the setup modal was opened for missing credentials.
+    pub(in crate::app) fn toggle_dive_in_for_thread(
+        &mut self,
+        pinned_thread: Option<ThreadId>,
+        cx: &mut Context<Self>,
+    ) -> bool {
+        if self.live_voice.handle.is_some() && self.live_voice.dive_in_active {
+            self.stop_live_voice(cx);
+            return false;
+        }
+        if !live_voice::has_voice_credentials(&self.live_voice.config) {
+            let (en, es) = live_voice::missing_credentials_notice(&self.live_voice.config);
+            self.live_voice.pending_dive_in = true;
+            self.live_voice.pending_pinned_thread = pinned_thread;
+            self.live_voice.error = None;
+            self.live_voice.notice = Some(crate::i18n::tr(self.ui_language, en, es).into());
+            self.open_live_voice_modal(cx);
+            return true;
+        }
+        if !self.pc_control {
+            self.pc_control = true;
+            self.persist_bridges();
+            self.save_workspace_snapshot();
+        }
+        if !self.live_voice.config.voice_computer_control {
+            self.live_voice.config.voice_computer_control = true;
+            let _ = live_voice::save_config(&self.live_voice.config);
+        }
+        self.start_live_voice_session(pinned_thread, true, true, cx);
+        false
     }
 
     pub(in crate::app) fn start_live_voice(&mut self, cx: &mut Context<Self>) {
+        let want_dive = self.live_voice.pending_dive_in || self.live_voice.dive_in_active;
+        let pinned = self
+            .live_voice
+            .pending_pinned_thread
+            .take()
+            .or(self.live_voice.pinned_thread);
+        self.live_voice.pending_dive_in = false;
+        if want_dive {
+            if !self.pc_control {
+                self.pc_control = true;
+                self.persist_bridges();
+                self.save_workspace_snapshot();
+            }
+            if !self.live_voice.config.voice_computer_control {
+                self.live_voice.config.voice_computer_control = true;
+                let _ = live_voice::save_config(&self.live_voice.config);
+            }
+        }
+        self.start_live_voice_session(pinned, want_dive, true, cx);
+    }
+
+    pub(in crate::app) fn start_live_voice_session(
+        &mut self,
+        pinned_thread: Option<ThreadId>,
+        dive_in: bool,
+        auto_open_mic: bool,
+        cx: &mut Context<Self>,
+    ) {
         self.stop_live_voice(cx);
         self.live_voice.session_ended = false;
-        let ctx = LiveVoiceContext {
-            thread_id: self.active_thread.map(|id| id.to_string()),
-            working_dir: self.current_project(),
-            pc_control_enabled: self.pc_control && self.live_voice.config.voice_computer_control,
-        };
+        self.live_voice.dive_in_active = dive_in;
+        self.live_voice.pinned_thread = pinned_thread;
+        self.live_voice.pending_dive_in = false;
+        self.live_voice.pending_pinned_thread = None;
+        let ctx = self.build_live_voice_context(pinned_thread, dive_in, auto_open_mic, cx);
+        self.live_voice.last_context_sig = self.live_voice_context_signature(cx);
         let cfg = self.live_voice.config.clone();
         orchestrator_runtime::pc_overlay::set_guide_only(cfg.guide_only);
+        orchestrator_runtime::pc_overlay::set_dry_run(cfg.dry_run);
         match live_voice::start_session(cfg.clone(), ctx) {
             Ok(handle) => {
                 let rx = handle.events.clone();
-                self.live_voice.mic_active = cfg.mode == LiveVoiceMode::Continuous;
+                self.live_voice.mic_active = auto_open_mic || cfg.mode == LiveVoiceMode::Continuous;
                 self.live_voice.speaker_muted = false;
                 self.live_voice.collapsed = false;
                 self.live_voice.started_at = Some(std::time::Instant::now());
@@ -132,7 +265,7 @@ impl AgentCockpitApp {
                 self.live_voice.error = None;
                 self.live_voice.notice = None;
                 self.live_voice.show_settings = false;
-                if self.active_modal == Some(ActiveModal::LiveVoice) {
+                if matches!(self.active_modal, Some(ActiveModal::LiveVoice | ActiveModal::ComputerControl)) {
                     self.active_modal = None;
                 }
                 self.live_voice.input_transcript.clear();
@@ -160,6 +293,11 @@ impl AgentCockpitApp {
                         let keep = weak
                             .update(cx, |this, cx| {
                                 if this.live_voice.handle.is_some() {
+                                    let sig = this.live_voice_context_signature(cx);
+                                    if sig != this.live_voice.last_context_sig {
+                                        this.live_voice.last_context_sig = sig;
+                                        this.sync_live_voice_context(cx);
+                                    }
                                     cx.notify();
                                     true
                                 } else {
@@ -175,6 +313,8 @@ impl AgentCockpitApp {
                 cx.notify();
             }
             Err(err) => {
+                self.live_voice.dive_in_active = false;
+                self.live_voice.pinned_thread = None;
                 self.live_voice.state = LiveVoiceState::Error;
                 self.live_voice.error = Some(err);
                 self.open_live_voice_modal(cx);
@@ -184,9 +324,15 @@ impl AgentCockpitApp {
 
     pub(in crate::app) fn stop_live_voice(&mut self, cx: &mut Context<Self>) {
         let was_active = self.live_voice.handle.is_some();
+        let was_dive_in = self.live_voice.dive_in_active;
         self.live_voice.session_ended = was_active;
+        self.live_voice.dive_in_active = false;
+        self.live_voice.pinned_thread = None;
         if let Some(h) = self.live_voice.handle.take() {
             h.stop();
+        }
+        if was_dive_in {
+            orchestrator_runtime::pc_overlay::notify_stop_pc_control(false);
         }
         orchestrator_runtime::ui_sounds::set_suppressed(false);
         if was_active {
@@ -205,6 +351,18 @@ impl AgentCockpitApp {
         cx.notify();
     }
 
+    pub(in crate::app) fn resume_dive_in_after_pause(&mut self, cx: &mut Context<Self>) {
+        orchestrator_runtime::pc_overlay::clear_pc_control_abort();
+        orchestrator_runtime::pc_overlay::resume_pc_control();
+        if let Some(ref h) = self.live_voice.handle {
+            h.send(LiveVoiceCommand::ResumePcControl);
+        }
+        self.live_voice.notice = Some(
+            crate::i18n::tr(self.ui_language, "Dive In resumed.", "Modo Dive In reanudado.").into(),
+        );
+        cx.notify();
+    }
+
     fn apply_live_voice_event(&mut self, ev: LiveVoiceEvent, cx: &mut Context<Self>) {
         match ev {
             LiveVoiceEvent::StateChanged(st) => {
@@ -218,6 +376,8 @@ impl AgentCockpitApp {
                 if matches!(st, LiveVoiceState::Disconnected) {
                     orchestrator_runtime::ui_sounds::set_suppressed(false);
                     self.live_voice.session_ended = self.live_voice.handle.is_some();
+                    self.live_voice.dive_in_active = false;
+                    self.live_voice.pinned_thread = None;
                     self.live_voice.handle = None;
                     self.live_voice.timer_task = None;
                     self.live_voice.started_at = None;
@@ -241,12 +401,31 @@ impl AgentCockpitApp {
                 self.live_voice.output_transcript =
                     append_live_transcript(&self.live_voice.output_transcript, &txt, 2400);
             }
-            LiveVoiceEvent::ToolDispatched { summary, .. } => {
-                self.live_voice.notice = Some(crate::i18n::format_text!("Sent to Cockpit. {summary}", "Enviado a Cockpit: {summary}"));
+            LiveVoiceEvent::ToolDispatched { tool, summary } => {
+                if tool == "dispatch_to_cockpit" {
+                    self.tick_local_dispatch(cx);
+                    self.sync_live_voice_context(cx);
+                    self.live_voice.notice = Some(crate::i18n::format_text!(
+                        "Sent to chat: {summary}",
+                        "Enviado al chat: {summary}"
+                    ));
+                } else if tool == "read_active_chat" {
+                    self.live_voice.notice = Some(crate::i18n::format_text!(
+                        "Reading chat: {summary}",
+                        "Leyendo chat: {summary}"
+                    ));
+                } else {
+                    self.live_voice.notice = Some(crate::i18n::format_text!(
+                        "Dive In: {summary}",
+                        "Dive In: {summary}"
+                    ));
+                }
             }
             LiveVoiceEvent::Notice(msg) => self.live_voice.notice = Some(msg),
             LiveVoiceEvent::Error(err) => {
                 orchestrator_runtime::ui_sounds::set_suppressed(false);
+                self.live_voice.dive_in_active = false;
+                self.live_voice.pinned_thread = None;
                 self.live_voice.error = Some(err);
                 self.live_voice.handle = None;
                 self.live_voice.timer_task = None;
@@ -296,13 +475,15 @@ impl AgentCockpitApp {
         cx.notify();
     }
 
-    pub(in crate::app) fn sync_live_voice_context(&self) {
+    pub(in crate::app) fn sync_live_voice_context(&self, cx: &gpui::App) {
         if let Some(ref h) = self.live_voice.handle {
-            h.send(LiveVoiceCommand::UpdateContext {
-                thread_id: self.active_thread.map(|id| id.to_string()),
-                working_dir: self.current_project(),
-                pc_control_enabled: self.pc_control && self.live_voice.config.voice_computer_control,
-            });
+            let ctx = self.build_live_voice_context(
+                self.live_voice.pinned_thread,
+                self.live_voice.dive_in_active,
+                self.live_voice.mic_active,
+                cx,
+            );
+            h.send(LiveVoiceCommand::UpdateContext(Box::new(ctx)));
         }
     }
 

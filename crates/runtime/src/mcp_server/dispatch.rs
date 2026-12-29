@@ -191,7 +191,8 @@ pub(super) fn is_readonly_allowed_tool(name: &str, args: &Value) -> bool {
                     "pc_control", "sidebar_open", "right_panel_open", "isolate_next_chat_worktree",
                     "theme_preset", "theme_monochrome_accent", "theme_high_contrast",
                     "theme_glass", "theme_glass_opacity", "sound_enabled", "sound_pack",
-                    "sound_volume_pct", "sound_only_unfocused", "sound_micro_ui", "ui_language",
+                    "sound_volume_pct", "sound_only_unfocused", "sound_micro_ui", "sound_nav_ui",
+                    "sound_pet_sfx", "ui_language",
                     "permission_profile",
                     "effort", "model", "preset", "bridges",
                 ]
@@ -763,25 +764,54 @@ pub(super) fn dispatch_tool_with_depth(name: &str, args: &Value, allow_pc_contro
         "fs_graph" => {
             let action = args.get("action").and_then(|v| v.as_str()).unwrap_or("hubs");
             let root = resolve_fs_path(args.get("path").and_then(|v| v.as_str()));
+            let symbol = args.get("symbol").and_then(|v| v.as_str());
             let file = args.get("file").and_then(|v| v.as_str());
             let from = args.get("from").and_then(|v| v.as_str());
             let to = args.get("to").and_then(|v| v.as_str());
             let depth = args.get("depth").and_then(|v| v.as_u64()).unwrap_or(1) as usize;
             let limit = args.get("limit").and_then(|v| v.as_u64()).unwrap_or(15) as usize;
+            let max_lines = args.get("max_lines").and_then(|v| v.as_u64()).unwrap_or(60) as usize;
             let include_cochange = args
                 .get("include_cochange")
                 .and_then(|v| v.as_bool())
                 .unwrap_or(true);
-            match crate::code_intel::graph_query(
-                &root,
-                action,
-                file,
-                from,
-                to,
-                depth,
-                limit,
-                include_cochange,
-            ) {
+            let res = match action.trim().to_ascii_lowercase().as_str() {
+                "explore" | "symbol" => {
+                    match symbol.or(from).map(str::trim).filter(|s| !s.is_empty()) {
+                        Some(sym) => crate::code_intel::graph_explore(
+                            &root,
+                            sym,
+                            file,
+                            depth,
+                            limit,
+                            max_lines,
+                            include_cochange,
+                        ),
+                        None => Err("Missing `symbol` for `fs_graph(action:\"explore\")`.".into()),
+                    }
+                }
+                "call_path" | "callers_path" => {
+                    match (
+                        from.or(symbol).map(str::trim).filter(|s| !s.is_empty()),
+                        to.map(str::trim).filter(|s| !s.is_empty()),
+                    ) {
+                        (Some(f), Some(t)) => crate::code_intel::graph_call_path(&root, f, t, file),
+                        (None, _) => Err("Missing `from` for `fs_graph(action:\"call_path\")`.".into()),
+                        (_, None) => Err("Missing `to` for `fs_graph(action:\"call_path\")`.".into()),
+                    }
+                }
+                _ => crate::code_intel::graph_query(
+                    &root,
+                    action,
+                    file,
+                    from,
+                    to,
+                    depth,
+                    limit,
+                    include_cochange,
+                ),
+            };
+            match res {
                 Ok(out) => ok_text(out),
                 Err(e) => err_text(e),
             }

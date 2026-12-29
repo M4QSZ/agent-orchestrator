@@ -183,6 +183,7 @@ impl AgentCockpitApp {
                     if !retried_oc && !failed_over && !scheduled_resume {
                         if self.bot_for_thread(t_id).is_some() {
                             desktop_pet::chat_manager::clear_pet_notice(cx, t_id);
+                            desktop_pet::status::record_outcome(cx, t_id, true, is_active);
                         }
                         self.notify_desktop_turn_outcome(
                             t_id,

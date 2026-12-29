@@ -436,7 +436,9 @@ fn build_catalog(scope: CatalogScope) -> Vec<Value> {
                     "sound_pack": { "type": "string", "description": "Sound pack: subtle | tactile | synth." },
                     "sound_volume_pct": { "type": "integer", "description": "Sound volume (20-100 percent)." },
                     "sound_only_unfocused": { "type": "boolean", "description": "Play alert sounds only when Cockpit window is unfocused." },
-                    "sound_micro_ui": { "type": "boolean", "description": "Enable/disable micro-interaction sounds (send, queue, live voice, pet)." },
+                    "sound_micro_ui": { "type": "boolean", "description": "Enable/disable micro-interaction sounds (send, queue, live voice)." },
+                    "sound_nav_ui": { "type": "boolean", "description": "Enable/disable subtle navigation sounds (chat switch, folders, panels, spaces, pins, tasks, trash)." },
+                    "sound_pet_sfx": { "type": "boolean", "description": "Enable/disable desktop pet sounds (voice, purr, eat, grab/land, dizzy, greetings, alerts)." },
                     "ui_language": { "type": "string", "description": "Interface language: en | es (English or Spanish)." },
                     "permission_profile": { "type": "string", "description": "read_only | accept_edits | full_access (or solo lectura | editar | acceso completo)." },
                     "effort": { "type": "string", "description": "auto | low | medium | high | xhigh | max | ultra." },
@@ -576,17 +578,19 @@ fn build_catalog(scope: CatalogScope) -> Vec<Value> {
         json!({
             "name": "fs_graph",
             "annotations": {"readOnlyHint": true, "idempotentHint": true},
-            "description": "Zero-cost code dependency graph over real imports + Git co-changes: hubs, shortest path(from,to), or neighbors(file,depth).",
+            "description": "Zero-cost file + symbol code graph (imports, Git co-changes, cached call graph): explore(symbol) returns definition+source+calls+callers+file context in 1 turn; call_path(from,to) traces symbol call chains; hubs/path/neighbors navigate files.",
             "inputSchema": {
                 "type": "object",
                 "properties": {
-                    "action": { "type": "string", "enum": ["hubs", "path", "neighbors"], "description": "hubs (top central files), path (shortest link from->to), or neighbors (imports/dependents/cochanges)." },
-                    "file": { "type": "string", "description": "Target file/module for action:'neighbors'." },
-                    "from": { "type": "string", "description": "Source file/module for action:'path'." },
-                    "to": { "type": "string", "description": "Destination file/module for action:'path'." },
+                    "action": { "type": "string", "enum": ["hubs", "path", "neighbors", "explore", "call_path"], "description": "explore (single-shot symbol source+calls+callers+context), call_path (shortest symbol call chain), hubs (central files), path (file link from->to), or neighbors (file deps/cochanges)." },
+                    "symbol": { "type": "string", "description": "Target symbol name (or `file::symbol`) for action:'explore'." },
+                    "file": { "type": "string", "description": "Target file for action:'neighbors', or optional file hint to disambiguate `explore`/`call_path`." },
+                    "from": { "type": "string", "description": "Source file (action:'path') or source symbol (action:'call_path')." },
+                    "to": { "type": "string", "description": "Destination file (action:'path') or destination symbol (action:'call_path')." },
                     "path": { "type": "string", "description": "Optional workspace root directory (default current project)." },
-                    "depth": { "type": "integer", "minimum": 1, "maximum": 2, "description": "Hop depth for neighbors (1 or 2, default 1)." },
+                    "depth": { "type": "integer", "minimum": 1, "maximum": 2, "description": "Hop depth for neighbors/explore (1 or 2, default 1)." },
                     "limit": { "type": "integer", "minimum": 1, "maximum": 50, "description": "Max rows per section (default 15)." },
+                    "max_lines": { "type": "integer", "minimum": 0, "maximum": 160, "description": "Max verbatim source lines for action:'explore' (default 60; 0 omits source)." },
                     "include_cochange": { "type": "boolean", "description": "Include Git co-change peers (default true)." }
                 },
                 "required": ["action"]

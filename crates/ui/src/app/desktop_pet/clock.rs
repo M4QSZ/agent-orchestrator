@@ -126,6 +126,9 @@ impl DesktopPet {
                 let dt = last.elapsed().as_secs_f32();
                 last = Instant::now();
                 let Ok(next_delay) = weak.update_in(cx, |this, w, cx| {
+                    if let Some(flight_delay) = this.step_portal_flight(last, w, cx) {
+                        return cadence(flight_delay, || w.refresh_interval(cx));
+                    }
                     let s = &mut this.stage;
                     let reduced = cx.reduce_motion();
                     // Keep the pet's physical position and size. Only the open
@@ -221,6 +224,7 @@ impl DesktopPet {
                         let scale = s.desktop.nearest(s.drag_pos).map_or(1., |d| d.scale);
                         if delta.x.abs() + delta.y.abs() > px(4. * scale) {
                             s.drag_from_desktop(anchor, &this.preference);
+                            super::super::play_sound_for_pet(&this.owner, this.thread, &this.pet, orchestrator_runtime::ui_sounds::SoundCue::PetGrab, cx);
                             changed = true;
                         }
                     }
@@ -254,6 +258,7 @@ impl DesktopPet {
                         if !reduced && !s.paused && !s.dizzy
                             && s.shake.sample(last, delta.x.as_f32(), delta.y.as_f32()) {
                             s.dizzy = true;
+                            super::super::play_sound_for_pet(&this.owner, this.thread, &this.pet, orchestrator_runtime::ui_sounds::SoundCue::PetDizzy, cx);
                             changed = true;
                         }
                         if held {
@@ -267,7 +272,11 @@ impl DesktopPet {
                         drag_sample = None;
                         previous = None;
                         blocked_steps = 0;
+                        let was_dizzy = s.dizzy;
                         s.release_drag(last, reduced);
+                        if !was_dizzy {
+                            super::super::play_sound_for_pet(&this.owner, this.thread, &this.pet, orchestrator_runtime::ui_sounds::SoundCue::PetLand, cx);
+                        }
                         s.travel = motion::Travel::default();
                         if s.frames_display != Some(screen.id) {
                             s.clear_surface();
@@ -367,7 +376,10 @@ impl DesktopPet {
                         {
                             s.position = w.display(cx).map(|d| (d.id(), current));
                         }
-                        if group_size > 1 { changed |= s.greet(this.main, cx); }
+                        if group_size > 1 && s.greet(this.main, cx) {
+                            super::super::play_sound_for_pet(&this.owner, this.thread, &this.pet, orchestrator_runtime::ui_sounds::SoundCue::PetGreet, cx);
+                            changed = true;
+                        }
                     }
                     let mut greeting = s.hello.hold(&mut s.play);
                     let recovering = matches!(s.reaction, Some(("dizzy", _)));

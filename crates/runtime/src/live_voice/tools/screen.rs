@@ -67,7 +67,6 @@ pub(super) fn execute_pc_annotate(args: &Value, ev_tx: &flume::Sender<LiveVoiceE
         return json!({ "ok": false, "error": "Provide `target` or (`x`, `y`)." });
     };
 
-    crate::pc_overlay::clear_pc_control_abort();
     crate::pc_overlay::set_annotation(rect, label, ttl_ms);
     let _ = ev_tx.send(LiveVoiceEvent::ToolDispatched {
         tool: "pc_annotate".into(),
@@ -83,7 +82,6 @@ pub(super) fn execute_pc_inspect(args: &Value, ev_tx: &flume::Sender<LiveVoiceEv
         .and_then(Value::as_u64)
         .unwrap_or(45)
         .clamp(10, 90) as usize;
-    crate::pc_overlay::clear_pc_control_abort();
     let _ = crate::pc_overlay::begin_pc_action("Voz · Inspeccionando UI");
     let windows: Vec<String> = pc_control::list_windows()
         .into_iter()

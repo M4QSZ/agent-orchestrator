@@ -13,9 +13,13 @@ use super::screen_stream;
 use super::voice_reflex::VoiceReflex;
 use super::{LiveVoiceContext, LiveVoiceEvent};
 
+mod chat;
 mod input;
 mod screen;
 
+#[cfg(test)]
+pub(crate) use chat::normalize_voice_dispatch_model;
+use chat::{execute_dispatch_tool, execute_read_chat_tool, execute_status_tool};
 use input::{
     execute_pc_act,
     execute_pc_focus_window,
@@ -28,9 +32,39 @@ const REFLEX_DEDUP_WINDOW: Duration = Duration::from_millis(1800);
 
 /// Deduplicador ligero de reflejos locales `<10ms` para evitar que un comando ejecutado
 /// localmente al recibir `InputTranscript` vuelva a ejecutarse cuando llega el `ToolCall`.
+/// Guarda `(tool_name, detail_key)` para no suprimir comandos distintos del mismo tipo.
 #[derive(Debug, Default)]
 pub struct RecentReflexCache {
-    last: Mutex<Option<(&'static str, Instant)>>,
+    last: Mutex<Option<(&'static str, String, Instant)>>,
+}
+
+fn call_detail_key(tool_name: &str, args: &Value) -> String {
+    match tool_name {
+        "pc_launch_app" | "pc_act" => args
+            .get("target")
+            .and_then(Value::as_str)
+            .unwrap_or("")
+            .trim()
+            .to_ascii_lowercase(),
+        "pc_focus_window" => args
+            .get("title")
+            .and_then(Value::as_str)
+            .unwrap_or("")
+            .trim()
+            .to_ascii_lowercase(),
+        "pc_keyboard" => args
+            .get("keys")
+            .or_else(|| args.get("text"))
+            .and_then(Value::as_str)
+            .unwrap_or("")
+            .trim()
+            .to_ascii_lowercase(),
+        "pc_mouse" => {
+            let delta = args.get("scroll_delta").and_then(Value::as_i64).unwrap_or(0);
+            if delta < 0 { "scroll_down".into() } else if delta > 0 { "scroll_up".into() } else { String::new() }
+        }
+        _ => String::new(),
+    }
 }
 
 impl RecentReflexCache {
@@ -39,29 +73,46 @@ impl RecentReflexCache {
     }
 
     pub fn record(&self, reflex: &VoiceReflex) {
-        let kind = match reflex {
-            VoiceReflex::Abort => "pc_stop",
-            VoiceReflex::Scroll { .. } => "pc_mouse",
-            VoiceReflex::Hotkey { .. } | VoiceReflex::TypeText { .. } => "pc_keyboard",
-            VoiceReflex::LaunchApp { .. } => "pc_launch_app",
-            VoiceReflex::FocusWindow { .. } => "pc_focus_window",
-            VoiceReflex::ClickTarget { .. } => "pc_act",
+        let (kind, detail): (&'static str, String) = match reflex {
+            VoiceReflex::Abort => ("pc_stop", String::new()),
+            VoiceReflex::Scroll { delta } => (
+                "pc_mouse",
+                if *delta < 0 { "scroll_down".into() } else { "scroll_up".into() },
+            ),
+            VoiceReflex::Hotkey { keys, .. } => ("pc_keyboard", keys.trim().to_ascii_lowercase()),
+            VoiceReflex::TypeText { text } => ("pc_keyboard", text.trim().to_ascii_lowercase()),
+            VoiceReflex::LaunchApp { target } => ("pc_launch_app", target.trim().to_ascii_lowercase()),
+            VoiceReflex::FocusWindow { query } => ("pc_focus_window", query.trim().to_ascii_lowercase()),
+            VoiceReflex::ClickTarget { target } => ("pc_act", target.trim().to_ascii_lowercase()),
         };
         if let Ok(mut g) = self.last.lock() {
-            *g = Some((kind, Instant::now()));
+            *g = Some((kind, detail, Instant::now()));
         }
     }
 
+    #[cfg_attr(not(test), allow(dead_code))]
     pub fn consume_if_duplicate(&self, tool_name: &str) -> bool {
+        self.consume_if_duplicate_for(tool_name, &Value::Null)
+    }
+
+    pub fn consume_if_duplicate_for(&self, tool_name: &str, args: &Value) -> bool {
         let Ok(mut g) = self.last.lock() else {
             return false;
         };
-        if let Some((kind, at)) = *g
+        if let Some((kind, ref detail, at)) = *g
             && kind == tool_name
             && at.elapsed() <= REFLEX_DEDUP_WINDOW
         {
-            *g = None;
-            return true;
+            let incoming = call_detail_key(tool_name, args);
+            let same_target = detail.is_empty()
+                || incoming.is_empty()
+                || detail == &incoming
+                || detail.contains(&incoming)
+                || incoming.contains(detail.as_str());
+            if same_target {
+                *g = None;
+                return true;
+            }
         }
         false
     }
@@ -76,21 +127,33 @@ pub fn spawn_live_tool(
     ev_tx: flume::Sender<LiveVoiceEvent>,
 ) {
     tokio::task::spawn_blocking(move || {
-        let snapshot = ctx.lock().ok().map(|g| g.clone());
-        let pc_allowed = snapshot.as_ref().is_none_or(|c| c.pc_control_enabled);
-        let guide_only = crate::pc_overlay::load_state().guide_only;
+        let (id, name, result) = run_live_tool_sync(call, &ctx, &reflex_cache, &video_tx, &ev_tx);
+        let _ = tool_tx.send((id, name, result));
+    });
+}
 
-        if reflex_cache.consume_if_duplicate(&call.name) {
-            let _ = tool_tx.send((
-                call.id,
-                call.name,
-                json!({ "ok": true, "already_executed_locally": true }),
-            ));
-            return;
-        }
+pub(crate) fn run_live_tool_sync(
+    call: LiveToolCall,
+    ctx: &Arc<Mutex<LiveVoiceContext>>,
+    reflex_cache: &Arc<RecentReflexCache>,
+    video_tx: &flume::Sender<Vec<u8>>,
+    ev_tx: &flume::Sender<LiveVoiceEvent>,
+) -> (String, String, Value) {
+    let snapshot = ctx.lock().ok().map(|g| g.clone());
+    let pc_allowed = snapshot.as_ref().is_none_or(|c| c.pc_control_enabled);
+    let guide_only = crate::pc_overlay::load_state().guide_only;
+
+    if reflex_cache.consume_if_duplicate_for(&call.name, &call.args) {
+        return (
+            call.id,
+            call.name,
+            json!({ "ok": true, "already_executed_locally": true }),
+        );
+    }
 
         let result = match call.name.as_str() {
-            "dispatch_to_cockpit" => execute_dispatch_tool(&call.args, snapshot.as_ref(), &ev_tx),
+            "read_active_chat" => execute_read_chat_tool(&call.args, snapshot.as_ref(), ev_tx),
+            "dispatch_to_cockpit" => execute_dispatch_tool(&call.args, snapshot.as_ref(), ev_tx),
             "get_cockpit_status" => execute_status_tool(snapshot.as_ref()),
             "pc_stop" => {
                 crate::pc_overlay::abort_pc_control("Voz en Vivo: detener");
@@ -113,7 +176,27 @@ pub fn spawn_live_tool(
             {
                 json!({
                     "ok": false,
-                    "error": "Dive In Mode is currently disabled in Cockpit Settings. Enable Dive In Mode to allow voice desktop actions."
+                    "error": "Dive In Mode is currently disabled. Activate Dive In Mode from the '+' menu or Pet card to allow voice desktop actions."
+                })
+            }
+            "pc_inspect_screen"
+            | "pc_act"
+            | "pc_keyboard"
+            | "pc_mouse"
+            | "pc_launch_app"
+            | "pc_focus_window"
+            | "pc_screenshot"
+            | "pc_annotate"
+            | "browser_act"
+                if crate::pc_overlay::check_not_aborted().is_err() =>
+            {
+                let reason = crate::pc_overlay::check_not_aborted()
+                    .err()
+                    .unwrap_or_else(|| "Dive In paused or stopped by user.".into());
+                json!({
+                    "ok": false,
+                    "paused_or_aborted": true,
+                    "error": reason
                 })
             }
             "pc_act" | "pc_keyboard" | "pc_mouse" | "pc_launch_app" if guide_only => {
@@ -122,6 +205,33 @@ pub fn spawn_live_tool(
                     "guide_only": true,
                     "error": "Guide Mode is ON (read-only). Do not click or type—use `pc_annotate` to highlight where the user should click."
                 })
+            }
+            "browser_act"
+                if guide_only
+                    && !matches!(
+                        call.args.get("action").and_then(Value::as_str).unwrap_or("inspect"),
+                        "inspect" | "extract_markdown"
+                    ) =>
+            {
+                json!({
+                    "ok": false,
+                    "guide_only": true,
+                    "error": "Guide Mode is ON (read-only). Only `inspect` and `extract_markdown` are allowed."
+                })
+            }
+            "browser_act"
+                if crate::pc_overlay::is_dry_run()
+                    && !matches!(
+                        call.args.get("action").and_then(Value::as_str).unwrap_or("inspect"),
+                        "inspect" | "extract_markdown"
+                    ) =>
+            {
+                let summary = format!("[DRY RUN] browser_act {}", call.args);
+                let _ = ev_tx.send(LiveVoiceEvent::ToolDispatched {
+                    tool: "browser_act".into(),
+                    summary: summary.clone(),
+                });
+                json!({ "ok": true, "dry_run": true, "message": summary })
             }
             "pc_keyboard" | "pc_mouse" | "pc_launch_app" if crate::pc_overlay::is_dry_run() => {
                 let summary = format!("[DRY RUN] {} {}", call.name, call.args);
@@ -149,28 +259,18 @@ pub fn spawn_live_tool(
                     "message": summary
                 })
             }
-            "pc_inspect_screen" => execute_pc_inspect(&call.args, &ev_tx),
-            "pc_screenshot" => execute_pc_screenshot(&video_tx, &ev_tx),
-            "pc_annotate" => execute_pc_annotate(&call.args, &ev_tx),
-            "pc_act" => execute_pc_act(&call.args, &ev_tx),
-            "pc_keyboard" => execute_pc_keyboard(&call.args, &ev_tx),
-            "pc_mouse" => execute_pc_mouse(&call.args, &ev_tx),
-            "pc_launch_app" => execute_pc_launch_app(&call.args, &ev_tx),
-            "pc_focus_window" => execute_pc_focus_window(&call.args, &ev_tx),
-            "browser_act" => execute_browser_act(&call.args, snapshot.as_ref(), &ev_tx),
+            "pc_inspect_screen" => execute_pc_inspect(&call.args, ev_tx),
+            "pc_screenshot" => execute_pc_screenshot(video_tx, ev_tx),
+            "pc_annotate" => execute_pc_annotate(&call.args, ev_tx),
+            "pc_act" => execute_pc_act(&call.args, ev_tx),
+            "pc_keyboard" => execute_pc_keyboard(&call.args, ev_tx),
+            "pc_mouse" => execute_pc_mouse(&call.args, ev_tx),
+            "pc_launch_app" => execute_pc_launch_app(&call.args, ev_tx),
+            "pc_focus_window" => execute_pc_focus_window(&call.args, ev_tx),
+            "browser_act" => execute_browser_act(&call.args, snapshot.as_ref(), ev_tx),
             other => json!({ "ok": false, "error": format!("Unknown tool `{other}`") }),
         };
-        let _ = tool_tx.send((call.id, call.name, result));
-    });
-}
-
-pub(crate) fn normalize_voice_dispatch_model(raw: Option<&str>) -> Option<&str> {
-    raw.map(str::trim).filter(|s| {
-        !s.is_empty()
-            && !s.eq_ignore_ascii_case("auto")
-            && !s.eq_ignore_ascii_case("default")
-            && !s.eq_ignore_ascii_case("current")
-    })
+    (call.id, call.name, result)
 }
 
 fn execute_pc_launch_app(args: &Value, ev_tx: &flume::Sender<LiveVoiceEvent>) -> Value {
@@ -182,7 +282,6 @@ fn execute_pc_launch_app(args: &Value, ev_tx: &flume::Sender<LiveVoiceEvent>) ->
     if target.is_empty() {
         return json!({ "ok": false, "error": "Missing `target`." });
     }
-    crate::pc_overlay::clear_pc_control_abort();
     let res = {
         #[cfg(target_os = "macos")]
         {
@@ -239,64 +338,4 @@ fn execute_browser_act(
         }
         Err(e) => json!({ "ok": false, "error": e }),
     }
-}
-
-fn execute_dispatch_tool(
-    args: &Value,
-    ctx: Option<&LiveVoiceContext>,
-    ev_tx: &flume::Sender<LiveVoiceEvent>,
-) -> Value {
-    let prompt = args.get("prompt").and_then(Value::as_str).unwrap_or("").trim();
-    if prompt.is_empty() {
-        return json!({ "ok": false, "error": "Missing `prompt`." });
-    }
-    let new_chat = args.get("new_chat").and_then(Value::as_bool).unwrap_or(false);
-    let project_arg = args
-        .get("project")
-        .and_then(Value::as_str)
-        .map(str::trim)
-        .filter(|s| !s.is_empty())
-        .map(ToOwned::to_owned)
-        .or_else(|| ctx.map(|c| c.working_dir.to_string_lossy().to_string()));
-    let model = normalize_voice_dispatch_model(args.get("model").and_then(Value::as_str));
-    let thread_id = if new_chat {
-        None
-    } else {
-        ctx.and_then(|c| c.thread_id.as_deref())
-    };
-    match crate::offload::dispatch_local(
-        prompt,
-        project_arg.as_deref(),
-        thread_id,
-        None,
-        model,
-        None,
-        None,
-        true,
-    ) {
-        Ok(val) => {
-            let preview: String = prompt.chars().take(72).collect();
-            let _ = ev_tx.send(LiveVoiceEvent::ToolDispatched {
-                tool: "dispatch_to_cockpit".into(),
-                summary: preview,
-            });
-            json!({ "ok": true, "dispatched": val })
-        }
-        Err(err) => json!({ "ok": false, "error": err }),
-    }
-}
-
-fn execute_status_tool(ctx: Option<&LiveVoiceContext>) -> Value {
-    let active_dir = ctx
-        .map(|c| c.working_dir.to_string_lossy().to_string())
-        .unwrap_or_default();
-    let active_thread = ctx.and_then(|c| c.thread_id.clone());
-    let chats = crate::offload::inspect_local_chats(active_thread.as_deref(), 2);
-    json!({
-        "ok": true,
-        "active_project": active_dir,
-        "active_thread_id": active_thread,
-        "pc_control_enabled": ctx.is_some_and(|c| c.pc_control_enabled),
-        "local_chats": chats,
-    })
 }

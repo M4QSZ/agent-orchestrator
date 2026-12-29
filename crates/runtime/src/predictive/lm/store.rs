@@ -2,6 +2,8 @@
 
 use std::collections::HashMap;
 
+use super::triggers::TriggerIndex;
+
 pub const MAX_BIGRAM_CTXS: usize = 24_576;
 pub const MAX_TRIGRAM_CTXS: usize = 36_864;
 pub const MAX_FOURGRAM_CTXS: usize = 24_576;
@@ -29,6 +31,8 @@ pub struct NgramStore {
     pub trigrams: HashMap<u64, Vec<NextCount>>,
     pub fourgrams: HashMap<u64, Vec<NextCount>>,
     pub backfilled: bool,
+    /// Índice en memoria de skip-grams / triggers temáticos (ventana 2..8).
+    pub triggers: TriggerIndex,
 }
 
 #[inline]
@@ -97,6 +101,7 @@ impl NgramStore {
             let ctx = hash_triple(w[0], w[1], w[2]);
             upsert_next(&mut self.fourgrams, ctx, w[3], weight, now_secs, MAX_NEXT_FOUR);
         }
+        self.triggers.observe_tokens(tokens, weight.min(4) as f32);
         if self.bigrams.len() > MAX_BIGRAM_CTXS {
             prune_map(&mut self.bigrams, MAX_BIGRAM_CTXS, now_secs);
         }

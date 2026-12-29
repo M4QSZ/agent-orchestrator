@@ -209,9 +209,11 @@ fn curated_fallback_covers_spanish_and_english_without_double_spaces() {
         .expect("should suggest English continuation for 2-char partial word");
     assert!(en_part.starts_with("plement "), "got: {en_part}");
 
-    // Bilingual fallback works even when UI prefers Spanish
-    let en_in_es_ui = curated_fallback_suggestion("debug ", true)
-        .expect("should fall back to English curated phrase when Spanish has no match");
+    // Strict ES/EN isolation: neutral dev loanword in Spanish UI must NOT leak English curated prose,
+    // while explicit English draft auto-switches to English.
+    assert!(curated_fallback_suggestion("debug ", true).is_none());
+    let en_in_es_ui = curated_fallback_suggestion("debug this ", true)
+        .expect("explicit English draft should suggest English curated phrase even in Spanish UI");
     assert!(en_in_es_ui.contains("root cause"), "got: {en_in_es_ui}");
 
     // Slash commands never trigger curated fallback

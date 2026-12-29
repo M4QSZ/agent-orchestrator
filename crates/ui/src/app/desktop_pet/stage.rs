@@ -1,10 +1,11 @@
 //! A small transparent surface while idle. Only grow it while the user is chatting.
-use super::{Button, DesktopPet, art, native, t};
+// cockpit-size: Floating desktop pet stage coordinates physics, layout anchoring, social greetings, and portal flight state together.
+use super::{Button, DesktopPet, art, native, portal, t};
 use gpui::{prelude::FluentBuilder as _, *};
 use gpui_kit::{
     assets::IconName as I,
     component::{
-        ActiveTheme as _, Sizable as _, button::ButtonVariants as _, h_flex, input::Input, v_flex,
+        ActiveTheme as _, Sizable as _, button::ButtonVariants as _, h_flex, v_flex,
     },
 };
 use std::time::{Duration, Instant};
@@ -57,16 +58,31 @@ mod motion;
 mod windows;
 use motion::{Motion, Play, inside};
 
+pub(super) fn clamp_inside(rect: Bounds<Pixels>, screen: Bounds<Pixels>) -> Bounds<Pixels> {
+    inside(rect, screen)
+}
+
 pub(super) fn options(w: &Window, cx: &App, slot: usize) -> WindowOptions {
+    options_at(w, cx, slot, None)
+}
+
+pub(super) fn options_at(
+    w: &Window,
+    cx: &App,
+    slot: usize,
+    spawn: Option<Bounds<Pixels>>,
+) -> WindowOptions {
     let area = work_area(w, cx);
     let columns = ((area.size.width.as_f32() - 24.) / (SMALL + 8.)).max(1.) as usize;
-    let bounds = Bounds::new(
-        point(
-            area.right() - px(SMALL + 32. + (slot % columns) as f32 * (SMALL + 8.)),
-            area.bottom() - px(SMALL + (slot / columns) as f32 * SMALL),
-        ),
-        size(px(SMALL), px(SMALL)),
-    );
+    let bounds = spawn.unwrap_or_else(|| {
+        Bounds::new(
+            point(
+                area.right() - px(SMALL + 32. + (slot % columns) as f32 * (SMALL + 8.)),
+                area.bottom() - px(SMALL + (slot / columns) as f32 * SMALL),
+            ),
+            size(px(SMALL), px(SMALL)),
+        )
+    });
     WindowOptions {
         display_id: w.display(cx).map(|d| d.id()),
         window_bounds: Some(WindowBounds::Windowed(inside(bounds, area))),
@@ -239,10 +255,90 @@ pub(super) struct Stage {
     desktop: monitors::Desktop,
     hello: motion::Hello,
     position: Option<(DisplayId, Bounds<Pixels>)>,
+    pub(super) flight: Option<portal::StageFlight>,
+    pub(super) flight_visuals: Option<(f32, f32)>,
 }
 impl Stage {
     pub(super) fn restored(perched: bool) -> Self {
         Self { perched, ..Self::new() }
+    }
+    pub(super) fn with_launch(perched: bool, flight: Option<portal::StageFlight>) -> Self {
+        let flight_visuals = flight.map(|f| {
+            let s = f.sample_at(Instant::now());
+            (s.scale, s.opacity)
+        });
+        Self { perched, flight, flight_visuals, ..Self::new() }
+    }
+    pub(super) fn is_returning(&self) -> bool {
+        self.flight.is_some_and(|f| f.is_returning())
+    }
+    pub(super) fn on_flight_tick(&mut self) {
+        self.clock.tick();
+    }
+    pub(super) fn finish_launch_hop(
+        &mut self,
+        going_right: bool,
+        w: &Window,
+        cx: &App,
+        now: Instant,
+    ) {
+        self.desktop.refresh(w, cx, now, true);
+        self.clear_surface();
+        if !self.perched {
+            let dir = if going_right { 1. } else { -1. };
+            self.play.motion = Motion::Air { vx: dir * 58., vy: -135. };
+        }
+        self.react("done");
+    }
+    pub(super) fn begin_return_flight(
+        &mut self,
+        profile: u64,
+        thread: super::super::ThreadId,
+        w: &mut Window,
+        main: AnyWindowHandle,
+        cx: &mut App,
+    ) {
+        self.open = false;
+        self.bubble_height = HEIGHT;
+        self.target_bubble_height = HEIGHT;
+        self.dragging = false;
+        self.pressed = None;
+        self.perched = false;
+        self.desktop.cancel();
+        self.clear_surface();
+        self.play.rest();
+        let side = self.side();
+        let actual = native::global_bounds(w);
+        let scale = self
+            .desktop
+            .nearest(actual.center())
+            .map_or_else(|| w.scale_factor().max(1.0), |m| m.scale);
+        let from = Bounds::centered_at(actual.center(), size(side * scale, side * scale));
+        let flight = if let Some((disp, local_nest)) = portal::nest_rect_from_pet(profile, main, cx) {
+            let nest_sq = Bounds::centered_at(local_nest.center(), size(side, side));
+            let to = self
+                .desktop
+                .screen(disp)
+                .map(|m| m.global(nest_sq))
+                .or_else(|| {
+                    native::mapping(disp).map(|(offset, s)| {
+                        let mut r = nest_sq.map(|p| p * s);
+                        r.origin += offset;
+                        r
+                    })
+                });
+            if let Some(to) = to {
+                portal::StageFlight::return_to(profile, thread, from, to, true, scale)
+            } else {
+                portal::StageFlight::return_vanish(profile, thread, from, true, scale)
+            }
+        } else {
+            portal::StageFlight::return_vanish(profile, thread, from, true, scale)
+        };
+        let s = flight.sample_at(Instant::now());
+        self.flight = Some(flight);
+        self.flight_visuals = Some((s.scale, s.opacity));
+        portal::place_flight(w, &s, flight.global, cx);
     }
     pub(super) fn new() -> Self {
         Self {
@@ -399,6 +495,9 @@ impl Stage {
         action: &'static str,
         preset_pose: Option<&'static str>,
     ) -> &'static str {
+        if let Some(flight) = self.flight {
+            return if flight.going_right() { "hop-sync" } else { "hop-sync-left" };
+        }
         if self.awaiting_permission || action == "permission" {
             return "permission";
         }
@@ -427,7 +526,8 @@ impl Stage {
         }
     }
     fn free(&self) -> bool {
-        !self.open
+        self.flight.is_none()
+            && !self.open
             && !self.paused
             && !self.perched
             && !self.awaiting_permission
@@ -518,6 +618,8 @@ impl Stage {
     }
 }
 
+#[path = "card_composer.rs"]
+mod card_composer;
 #[path = "clock.rs"]
 mod clock;
 #[path = "controls.rs"]

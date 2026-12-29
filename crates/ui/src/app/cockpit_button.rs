@@ -373,6 +373,9 @@ impl RenderOnce for Clipboard {
                 btn.on_click(move |_, window, cx| {
                     cx.stop_propagation();
                     cx.write_to_clipboard(ClipboardItem::new_string(value.to_string()));
+                    orchestrator_runtime::ui_sounds::play(
+                        orchestrator_runtime::ui_sounds::SoundCue::CopyTick,
+                    );
                     state.update(cx, |s, cx| {
                         s.copied = true;
                         cx.notify();

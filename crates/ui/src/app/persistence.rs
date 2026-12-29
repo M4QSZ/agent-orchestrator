@@ -519,6 +519,8 @@ impl AgentCockpitApp {
             sound_volume_pct: orchestrator_runtime::ui_sounds::clamp_volume_pct(self.sound_volume_pct),
             sound_only_unfocused: self.sound_only_unfocused,
             sound_micro_ui: self.sound_micro_ui,
+            sound_nav_ui: self.sound_nav_ui,
+            sound_pet_sfx: self.sound_pet_sfx,
             ui_language: self.ui_language.code().to_string(),
             permission_profile: profile.to_string(),
             effort: self.current_effort().unwrap_or("auto").to_string(),
@@ -537,6 +539,8 @@ impl AgentCockpitApp {
             volume_pct: orchestrator_runtime::ui_sounds::clamp_volume_pct(self.sound_volume_pct),
             only_unfocused: self.sound_only_unfocused,
             micro_ui: self.sound_micro_ui,
+            nav_ui: self.sound_nav_ui,
+            pet_sfx: self.sound_pet_sfx,
         });
     }
 
@@ -909,6 +913,8 @@ impl AgentCockpitApp {
             sound_volume_pct: orchestrator_runtime::ui_sounds::clamp_volume_pct(self.sound_volume_pct),
             sound_only_unfocused: self.sound_only_unfocused,
             sound_micro_ui: self.sound_micro_ui,
+            sound_nav_ui: self.sound_nav_ui,
+            sound_pet_sfx: self.sound_pet_sfx,
             ui_language: self.ui_language.code().to_string(),
             todos: self.todos.clone(),
             trashed_projects: self.trashed_projects.clone(),
@@ -1219,7 +1225,7 @@ impl AgentCockpitApp {
         self.prompt_input.update(cx, |i, cx| {
             i.set_value(&target, window, cx);
         });
-        self.sync_live_voice_context();
+        self.sync_live_voice_context(cx);
     }
 
     pub(in crate::app) fn sync_tray_attention_badge(&self) {

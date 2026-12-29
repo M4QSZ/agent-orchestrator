@@ -1,4 +1,5 @@
 //! Sincronización bidireccional de ajustes de Cockpit entre el servidor MCP y la UI GPUI.
+// cockpit-size: Unified bidirectional settings snapshot, patch schema, and IPC loader keep all field mappings atomic in one module.
 //!
 //! Permite que cualquier IA (Claude, Codex, Antigravity, OpenCode) consulte y cambie ajustes
 //! de Cockpit a petición del usuario (Modo Simple, Modo Auto, Coordinador, Tema, Permisos,
@@ -189,6 +190,10 @@ pub struct AppSettingsSnapshot {
     pub sound_only_unfocused: bool,
     #[serde(default = "default_true")]
     pub sound_micro_ui: bool,
+    #[serde(default = "default_true")]
+    pub sound_nav_ui: bool,
+    #[serde(default = "default_true")]
+    pub sound_pet_sfx: bool,
     #[serde(default = "default_ui_language")]
     pub ui_language: String,
     #[serde(default = "default_profile")]
@@ -277,6 +282,8 @@ impl Default for AppSettingsSnapshot {
             sound_volume_pct: crate::ui_sounds::DEFAULT_SOUND_VOLUME_PCT,
             sound_only_unfocused: false,
             sound_micro_ui: true,
+            sound_nav_ui: true,
+            sound_pet_sfx: true,
             ui_language: default_ui_language(),
             permission_profile: default_profile(),
             effort: default_effort(),
@@ -342,6 +349,10 @@ pub struct AppSettingsPatch {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub sound_micro_ui: Option<bool>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub sound_nav_ui: Option<bool>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub sound_pet_sfx: Option<bool>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub ui_language: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub permission_profile: Option<String>,
@@ -386,6 +397,8 @@ impl AppSettingsPatch {
             && self.sound_volume_pct.is_none()
             && self.sound_only_unfocused.is_none()
             && self.sound_micro_ui.is_none()
+            && self.sound_nav_ui.is_none()
+            && self.sound_pet_sfx.is_none()
             && self.ui_language.is_none()
             && self.permission_profile.is_none()
             && self.effort.is_none()
@@ -467,6 +480,12 @@ impl AppSettingsPatch {
         }
         if let Some(v) = self.sound_micro_ui {
             snap.sound_micro_ui = v;
+        }
+        if let Some(v) = self.sound_nav_ui {
+            snap.sound_nav_ui = v;
+        }
+        if let Some(v) = self.sound_pet_sfx {
+            snap.sound_pet_sfx = v;
         }
         if let Some(ref v) = self.ui_language {
             snap.ui_language = v.clone();
@@ -552,6 +571,8 @@ pub fn load_snapshot() -> AppSettingsSnapshot {
             sound_volume_pct: crate::ui_sounds::clamp_volume_pct(ws.sound_volume_pct),
             sound_only_unfocused: ws.sound_only_unfocused,
             sound_micro_ui: ws.sound_micro_ui,
+            sound_nav_ui: ws.sound_nav_ui,
+            sound_pet_sfx: ws.sound_pet_sfx,
             ui_language: if ws.ui_language.trim().is_empty() {
                 default_ui_language()
             } else {
@@ -657,6 +678,8 @@ pub fn format_settings_summary(snap: &AppSettingsSnapshot, enabled_bridges: &[St
     );
     map.insert("sound_only_unfocused", snap.sound_only_unfocused.into());
     map.insert("sound_micro_ui", snap.sound_micro_ui.into());
+    map.insert("sound_nav_ui", snap.sound_nav_ui.into());
+    map.insert("sound_pet_sfx", snap.sound_pet_sfx.into());
     map.insert("ui_language", snap.ui_language.clone().into());
     map.insert("permission_profile", snap.permission_profile.clone().into());
     map.insert("effort", snap.effort.clone().into());

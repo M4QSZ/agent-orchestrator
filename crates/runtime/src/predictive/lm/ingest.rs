@@ -29,7 +29,7 @@ pub fn ingest_user_text(
     let sample: String = prose.chars().take(2400).collect();
     let mut ingested_tokens = 0usize;
 
-    for seg in sample.split(['\n', '.', '!', '?']) {
+    for seg in crate::autocomplete_usage::split_sentences_preserving_dots(&sample) {
         let s = seg.trim();
         if s.len() < 3 || s.starts_with('/') || is_synthetic_internal_prompt(s) {
             continue;

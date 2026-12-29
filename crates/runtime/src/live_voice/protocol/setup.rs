@@ -1,7 +1,15 @@
 use super::*;
 
 /// Genera el primer mensaje `BidiGenerateContentSetup` obligatorio del protocolo Live.
-pub fn build_setup_message(cfg: &LiveVoiceConfig, resumption_handle: Option<&str>) -> Value {
+///
+/// Cuando `dive_in_enabled == false` (Voz en Vivo normal de chat), solo expone herramientas
+/// de chat (`read_active_chat`, `dispatch_to_cockpit`, `get_cockpit_status`) y permite leer
+/// respuestas completas con naturalidad sin contaminar con herramientas de escritorio `pc_*`.
+pub fn build_setup_message(
+    cfg: &LiveVoiceConfig,
+    dive_in_enabled: bool,
+    resumption_handle: Option<&str>,
+) -> Value {
     let model_name = if cfg.model.starts_with("models/") {
         cfg.model.clone()
     } else {
@@ -13,15 +21,33 @@ pub fn build_setup_message(cfg: &LiveVoiceConfig, resumption_handle: Option<&str
     };
     let mut declarations = vec![
         json!({
+            "name": "read_active_chat",
+            "description": "Read the active Cockpit chat's recent messages (user & assistant full text), title, running status, and any unsent text currently typed in the composer draft. Always call this when the user asks to read, quote, summarize, or check chat messages or their typed draft.",
+            "behavior": "NON_BLOCKING",
+            "parameters": {
+                "type": "OBJECT",
+                "properties": {
+                    "max_turns": {
+                        "type": "INTEGER",
+                        "description": "Number of recent chat turns to read (1 to 10, default 6)."
+                    }
+                }
+            }
+        }),
+        json!({
             "name": "dispatch_to_cockpit",
-            "description": "Dispatch a coding, debugging, or multi-file research prompt to Cockpit's local coding agent without blocking this voice conversation.",
+            "description": "Send any message, question, prompt, coding task, or unsent draft directly into Cockpit's active chat (or open a new chat if new_chat=true) without blocking this voice conversation.",
             "behavior": "NON_BLOCKING",
             "parameters": {
                 "type": "OBJECT",
                 "properties": {
                     "prompt": {
                         "type": "STRING",
-                        "description": "Clear, actionable instruction for Cockpit's agent."
+                        "description": "Message or actionable instruction to send to Cockpit's chat. Optional only if use_draft is true."
+                    },
+                    "use_draft": {
+                        "type": "BOOLEAN",
+                        "description": "Set true to send the text currently typed in the user's composer box."
                     },
                     "project": {
                         "type": "STRING",
@@ -35,13 +61,12 @@ pub fn build_setup_message(cfg: &LiveVoiceConfig, resumption_handle: Option<&str
                         "type": "BOOLEAN",
                         "description": "Set true to open a brand new chat tab instead of continuing the active chat."
                     }
-                },
-                "required": ["prompt"]
+                }
             }
         }),
         json!({
             "name": "get_cockpit_status",
-            "description": "Inspect the current active Cockpit project, thread id, and recent local chats.",
+            "description": "Inspect the current active Cockpit project, active chat title/id, composer draft, and recent local chats.",
             "behavior": "NON_BLOCKING",
             "parameters": {
                 "type": "OBJECT",
@@ -50,7 +75,7 @@ pub fn build_setup_message(cfg: &LiveVoiceConfig, resumption_handle: Option<&str
         }),
     ];
 
-    if cfg.voice_computer_control {
+    if dive_in_enabled {
         declarations.extend([
             json!({
                 "name": "pc_inspect_screen",
@@ -180,12 +205,12 @@ pub fn build_setup_message(cfg: &LiveVoiceConfig, resumption_handle: Option<&str
         ]);
     }
 
-    let system_text = if cfg.voice_computer_control && cfg.guide_only {
-        "You are Cockpit Live Voice in GUIDE MODE (read-only visual co-pilot on macOS, Windows, Linux). Match the user's language (Spanish or English). Keep spoken replies ultra-short (2–10 words). NEVER click, type, or mutate the desktop—use `pc_inspect_screen`, `pc_screenshot`, and `pc_annotate` to highlight where the user should click or look. For multi-file coding tasks, call `dispatch_to_cockpit`."
-    } else if cfg.voice_computer_control {
-        "You are Cockpit Live Voice, an ultra-fast real-time voice copilot with Dive In Mode computer control inside Cockpit (desktop: macOS, Windows, Linux). Match the user's language (Spanish or English). Keep spoken replies ultra-short (2–8 words) so interaction feels instantaneous. For desktop/app/browser commands ('open Chrome', 'click Save', 'scroll down', 'search X'), act IMMEDIATELY with `pc_launch_app`, `pc_focus_window`, `pc_inspect_screen` -> `pc_act` (targeting `#id` or label), `pc_keyboard`, or `browser_act`. Use `pc_screenshot` when UI controls are missing (canvas/Figma/games), and `pc_annotate` when the user asks you to point something out without clicking. Pause and ask before destructive deletions, passwords, or payments. For multi-file coding/debugging tasks, call `dispatch_to_cockpit` (omitting `model` unless explicitly asked). Use `get_cockpit_status` when asked about active chats."
+    let system_text = if dive_in_enabled && cfg.guide_only {
+        "You are Cockpit Dive In Mode in GUIDE MODE (read-only visual co-pilot on macOS, Windows, Linux). Match the user's language (Spanish or English). Keep action confirmations brief, and when asked to read chat messages or drafts call `read_active_chat` and read them clearly. NEVER click, type, or mutate the desktop—use `pc_inspect_screen`, `pc_screenshot`, and `pc_annotate` to highlight where the user should click or look. Use `dispatch_to_cockpit` whenever the user asks to send a prompt or message to the chat."
+    } else if dive_in_enabled {
+        "You are Cockpit Dive In Mode, a fast real-time desktop, browser, and chat voice copilot inside Cockpit (macOS, Windows, Linux). Match the user's language (Spanish or English). Keep desktop action confirmations brief (2–10 words), and when asked to read text from the chat or screen, read it clearly and completely. For desktop/app/browser commands ('open Chrome', 'click Save', 'scroll down', 'search X'), act immediately with `pc_launch_app`, `pc_focus_window`, `pc_inspect_screen` -> `pc_act` (`#id` or label), `pc_keyboard`, or `browser_act`. Use `pc_screenshot` when UI controls are missing (canvas/Figma/games), and `pc_annotate` to point without clicking. Respect pauses or stops immediately. Use `read_active_chat` to read the active chat or draft, `dispatch_to_cockpit` to send any message or coding task to the chat (omitting `model` unless explicitly asked), and `get_cockpit_status` for workspace status."
     } else {
-        "You are Cockpit Live Voice, a concise real-time voice copilot inside the Cockpit IDE orchestrator. Match the user's language (Spanish or English). Keep spoken replies short and natural. Whenever the user asks to edit code, run commands, inspect files, or execute work in a project, call `dispatch_to_cockpit` asynchronously and briefly confirm what you dispatched while staying ready to talk. Always omit the `model` parameter in `dispatch_to_cockpit` unless the user explicitly asks to switch to a specific model, so Cockpit uses the model currently selected by the user. Use `get_cockpit_status` when asked about active chats or status."
+        "You are Cockpit Live Voice, a natural real-time voice copilot inside Cockpit. Match the user's language (Spanish or English). Keep normal conversational replies clear and natural. Whenever the user asks you to read, quote, or explain text in the active chat, the assistant's latest reply, or what they typed in the composer box, call `read_active_chat` and read or summarize the text clearly and completely without cutting it short. Whenever the user asks to send a message, ask a question, write a prompt, edit code, run commands, or submit their typed draft to the chat, call `dispatch_to_cockpit` asynchronously (pass `prompt`, or `use_draft: true` for their current draft; always omit `model` unless explicitly asked) and briefly confirm what you sent. Use `get_cockpit_status` when asked about other chats or workspace status."
     };
 
     json!({

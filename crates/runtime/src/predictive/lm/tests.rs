@@ -207,3 +207,37 @@ fn confident_repeated_phrases_roll_out_multi_word_in_es_and_en() {
     let en = lm.predict("check the ", None, false).expect("EN multi-word rollout");
     assert!(en.word_count >= 4, "expected >=4-word EN rollout, got: {en:?}");
 }
+
+#[test]
+fn project_lm_isolates_repos_and_spanish_session_cache_blocks_english_prose() {
+    let mut lm = BilingualLm::default();
+    let now = 1_750_000_000;
+    for _ in 0..4 {
+        lm.observe_user_prompt_in_project("compila el shader de escultura", "/proj/inertia", true, now);
+        lm.observe_user_prompt_in_project("compila el binario de gpui", "/proj/cockpit", true, now);
+    }
+    let p_inertia = lm
+        .predict_in_project("compila el ", "/proj/inertia", None, true)
+        .expect("inertia pred");
+    let p_cockpit = lm
+        .predict_in_project("compila el ", "/proj/cockpit", None, true)
+        .expect("cockpit pred");
+    assert!(p_inertia.suffix.starts_with("shader"), "got {p_inertia:?}");
+    assert!(p_cockpit.suffix.starts_with("binario"), "got {p_cockpit:?}");
+
+    // English assistant prose must NOT leak into Spanish SessionCache, while filenames stay hot.
+    let user_es = vec!["revisa el estado de pipeline.rs".to_string()];
+    let ai_en = vec![
+        "Please check the working changes in pipeline.rs and review the missing files.".to_string(),
+    ];
+    let cache = SessionCache::from_thread_turns(&user_es, &ai_en, Lang::Es);
+    assert!(
+        !cache.unigrams.contains_key("working") && !cache.unigrams.contains_key("changes"),
+        "English prose leaked into Spanish SessionCache: {:?}",
+        cache.unigrams.keys().collect::<Vec<_>>()
+    );
+    assert!(
+        cache.unigrams.contains_key("pipeline.rs"),
+        "Expected shared filename to remain in Spanish SessionCache"
+    );
+}

@@ -34,8 +34,30 @@ mod activity_tests {
 
 impl DesktopPet {
     fn layout(&mut self, open: bool, large: bool, w: &mut Window, cx: &mut Context<Self>) {
+        self.layout_with_sound(open, large, true, w, cx);
+    }
+
+    fn layout_with_sound(
+        &mut self,
+        open: bool,
+        large: bool,
+        emit_sound: bool,
+        w: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let was_open = self.stage.open;
         let rect = self.stage.layout(w.bounds(), work_area(w, cx), open, large);
         native::place(w, rect, cx);
+        if emit_sound && open != was_open {
+            self.play_sound(
+                if open {
+                    orchestrator_runtime::ui_sounds::SoundCue::PetBubbleOpen
+                } else {
+                    orchestrator_runtime::ui_sounds::SoundCue::PetBubbleClose
+                },
+                cx,
+            );
+        }
         if open {
             if !w.is_window_active() {
                 w.activate();
@@ -48,6 +70,7 @@ impl DesktopPet {
     }
 
     fn play(&mut self, act: &str, w: &mut Window, cx: &mut Context<Self>) {
+        super::super::status::acknowledge(cx, self.thread);
         let s = &mut self.stage;
         s.desktop.cancel();
         s.reaction = None;
@@ -59,13 +82,16 @@ impl DesktopPet {
         match act {
             "pet" => {
                 s.react("pet");
-                self.play_react_sound(cx);
+                self.play_sound(orchestrator_runtime::ui_sounds::SoundCue::PetPurr, cx);
             }
             "eat" => {
                 s.react("eat");
-                self.play_react_sound(cx);
+                self.play_sound(orchestrator_runtime::ui_sounds::SoundCue::PetEat, cx);
             }
-            "pause" => s.paused = !s.paused,
+            "pause" => {
+                s.paused = !s.paused;
+                self.play_sound(orchestrator_runtime::ui_sounds::SoundCue::PetPin, cx);
+            }
             "size" => self.layout(true, !large, w, cx),
             "hide" => self.layout(false, large, w, cx),
             "windows" => {
@@ -75,7 +101,8 @@ impl DesktopPet {
             "pin" => {
                 s.perched = !s.perched;
                 s.paused = false;
-                self.layout(false, large, w, cx);
+                self.play_sound(orchestrator_runtime::ui_sounds::SoundCue::PetPin, cx);
+                self.layout_with_sound(false, large, false, w, cx);
             }
             "walk" | "climb" | "jump" => {
                 s.energy = s.energy.saturating_sub(6);
@@ -122,6 +149,9 @@ impl DesktopPet {
                 }
                 native::place(w, r, cx);
                 w.blur(cx);
+                if matches!(act, "climb" | "jump") {
+                    self.play_sound(orchestrator_runtime::ui_sounds::SoundCue::PetJump, cx);
+                }
             }
             _ => {}
         }
@@ -143,6 +173,7 @@ impl DesktopPet {
         pending: bool,
         memory_count: usize,
         english: bool,
+        live_voice: &super::super::PetLiveVoiceSnap,
         window: &Window,
         cx: &mut Context<Self>,
     ) -> AnyElement {
@@ -154,6 +185,8 @@ impl DesktopPet {
         }
         let preset_state = super::super::presets::current_presets(cx);
         let s = &mut self.stage;
+        let returning = s.is_returning();
+        let (flight_scale, flight_opacity) = s.flight_visuals.unwrap_or((1.0, 1.0));
         let pose = s.pose_with_preset(action, preset_state.visual_pose());
         let side = s.side();
         let sprite = div()
@@ -162,14 +195,24 @@ impl DesktopPet {
             .size(side)
             .ml(s.offset)
             .flex_shrink_0()
+            .opacity(flight_opacity)
             .cursor_pointer()
             .on_mouse_down(
                 MouseButton::Right,
-                cx.listener(|this, _, w, cx| this.play("pause", w, cx)),
+                cx.listener(|this, _, w, cx| {
+                    if !this.stage.is_returning() {
+                        this.play("pause", w, cx);
+                    }
+                }),
             )
             .on_mouse_down(
                 MouseButton::Left,
                 cx.listener(|this, ev: &MouseDownEvent, w, cx| {
+                    if this.stage.is_returning() {
+                        return;
+                    }
+                    this.stage.flight = None;
+                    this.stage.flight_visuals = None;
                     this.stage.desktop.cancel();
                     this.stage.drag_pos = native::drag_pointer(w)
                         .map(|(_, x, y)| point(px(x), px(y)))
@@ -189,6 +232,7 @@ impl DesktopPet {
                     && ((ev.position.x - p.x).abs() + (ev.position.y - p.y).abs()) > px(4.)
                 {
                     this.stage.drag_from_desktop(p, &this.preference);
+                    this.play_sound(orchestrator_runtime::ui_sounds::SoundCue::PetGrab, cx);
                     cx.notify();
                     if native::drag_pointer(w).is_none() {
                         w.start_window_move();
@@ -204,6 +248,7 @@ impl DesktopPet {
                     {
                         // A complete flick can fit between two clock ticks.
                         this.stage.drag_from_desktop(p, &this.preference);
+                        this.play_sound(orchestrator_runtime::ui_sounds::SoundCue::PetGrab, cx);
                         cx.notify();
                     }
                 }),
@@ -211,7 +256,8 @@ impl DesktopPet {
             .on_mouse_up(
                 MouseButton::Left,
                 cx.listener(|this, _, w, cx| {
-                    if this.stage.pressed.take().is_some() {
+                    if this.stage.pressed.take().is_some() && !this.stage.is_returning() {
+                        super::super::status::acknowledge(cx, this.thread);
                         if !this.stage.paused {
                             this.stage.react("pet");
                         }
@@ -232,10 +278,15 @@ impl DesktopPet {
                         move |bounds, _, w, _| {
                             // The root can still have the chat bubble's dimensions during a
                             // native resize. A sprite always paints into its own fixed square.
-                            let square = super::sprite_bounds(bounds, side);
+                            let base_sq = super::sprite_bounds(bounds, side);
+                            let scaled_side = side * flight_scale;
+                            let paint_sq = Bounds::centered_at(
+                                base_sq.center(),
+                                size(scaled_side, scaled_side),
+                            );
                             let _ = w.paint_image(
                                 bounds,
-                                square,
+                                paint_sq,
                                 Default::default(),
                                 0.,
                                 pic,
@@ -247,7 +298,7 @@ impl DesktopPet {
                     .size(side),
                 )
             })
-            .when_some(activity(action, pending), |el, (icon, label)| {
+            .when_some(if returning { None } else { activity(action, pending) }, |el, (icon, label)| {
                 // A separate, non-interactive layer keeps the badge readable even
                 // with reduced motion, a monochrome theme, or a pale custom pet.
                 el.child(
@@ -284,11 +335,14 @@ impl DesktopPet {
 
         // Smoothly compute target height based on ONLY the single latest response!
         let displayed_text = self.notice.clone().unwrap_or(message);
+        let has_voice_strip = live_voice.active || self.voice_recorder.is_some() || self.voice_busy;
+        let has_dive_gate = live_voice.pending_confirm.is_some() || live_voice.paused_by_user;
         let desired = desired_bubble_height(
             &displayed_text,
             action == "thinking",
-            self.notice.is_some(),
-        );
+            self.notice.is_some() || has_voice_strip,
+        ) + if has_voice_strip { 28.0 } else { 0.0 }
+            + if has_dive_gate { 32.0 } else { 0.0 };
         let area_h = work_area(window, cx).size.height.as_f32();
         s.set_target_bubble_height(desired, area_h);
         let card_height = s.current_bubble_height();
@@ -465,6 +519,7 @@ impl DesktopPet {
             hsla(0., 0., 1., 1.)
         };
 
+        let below = s.below;
         let bubble = v_flex()
             .relative()
             .w_full()
@@ -571,14 +626,9 @@ impl DesktopPet {
                             .on_click(cx.listener(|this, _, w, cx| this.play("hide", w, cx))),
                     )
                     .child(
-                        header_btn("close", I::Close, t("Close companion", "Cerrar mascota"))
+                        header_btn("close", I::Close, t("Tuck back into chat", "Guardar en el chat"))
                             .on_click(cx.listener(|this, _, w, cx| {
-                                if let Err(error) = this.preference.forget() {
-                                    this.notice = Some(error.to_string());
-                                    cx.notify();
-                                } else {
-                                    w.remove_window();
-                                }
+                                this.begin_return_to_nest(w, cx);
                             })),
                     ),
             )
@@ -744,45 +794,18 @@ impl DesktopPet {
                             })),
                     ),
             )
-            // Sleek Rounded Pill Composer (`Message…` + pet-accent circular send button).
-            .child(
-                h_flex()
-                    .relative()
-                    .w_full()
-                    .items_center()
-                    .gap_1p5()
-                    .pl_2p5()
-                    .pr_1()
-                    .py_0p5()
-                    .rounded_full()
-                    .bg(surface_bg)
-                    .border_1()
-                    .border_color(accent.opacity(0.32))
-                    .child(
-                        div()
-                            .flex_1()
-                            .min_w_0()
-                            .child(Input::new(&self.input).small().appearance(false)),
-                    )
-                    .child(
-                        Button::new("send")
-                            .xsmall()
-                            .ghost()
-                            .size(ui_px(28.))
-                            .px_0()
-                            .rounded_full()
-                            .bg(accent)
-                            .hover(move |s| s.bg(accent.opacity(0.86)))
-                            .accessibility_label(t("Send", "Enviar"))
-                            .tooltip(t("Send", "Enviar"))
-                            .child(
-                                gpui_kit::component::Icon::new(I::ArrowUp)
-                                    .size(ui_px(14.))
-                                    .text_color(send_fg),
-                            )
-                            .on_click(cx.listener(|this, _, w, cx| this.send(w, cx))),
-                    ),
-            );
+            // Sleek Rounded Pill Composer with audio dictation (Mic), Live Voice, and send button.
+            .child(super::card_composer::render_card_composer(
+                self,
+                live_voice,
+                accent,
+                send_fg,
+                surface_bg,
+                pill_border,
+                fg,
+                muted,
+                cx,
+            ));
 
         v_flex()
             .size_full()
@@ -791,7 +814,7 @@ impl DesktopPet {
                     this.play("hide", w, cx)
                 }
             }))
-            .children(if s.below {
+            .children(if below {
                 [sprite.into_any_element(), bubble.into_any_element()]
             } else {
                 [bubble.into_any_element(), sprite.into_any_element()]

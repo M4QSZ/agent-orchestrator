@@ -270,7 +270,7 @@ impl AutocompleteUsage {
         if !sample.trim_start().starts_with('/') {
             self.learn_ngrams(&sample, project_dir, now_secs);
             if let Ok(mut guard) = self.lm.write() {
-                guard.observe_user_prompt(body, true, now_secs);
+                guard.observe_user_prompt_in_project(body, project_dir, true, now_secs);
             }
         }
     }

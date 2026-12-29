@@ -3,7 +3,7 @@
 use crate::readability::ui_px;
 use super::*;
 use orchestrator_runtime::live_voice::{
-    self, LIVE_VOICE_VOICES, LiveVoiceBackend, LiveVoiceCommand, LiveVoiceMode,
+    self, LIVE_VOICE_VOICES, LiveVoiceCommand, LiveVoiceMode,
 };
 
 impl AgentCockpitApp {
@@ -19,52 +19,6 @@ impl AgentCockpitApp {
         let fg = cx.theme().foreground;
         let tile_bg = modal_tile_bg(is_dark);
 
-        let managed_ready = self.license_state.can_use_managed_voice();
-        let cur_backend = self.live_voice.config.backend;
-        let key_ready = match cur_backend {
-            LiveVoiceBackend::GeminiLive => {
-                live_voice::resolve_api_key(&self.live_voice.config).is_ok() || managed_ready
-            }
-            LiveVoiceBackend::OpenAiRealtime => {
-                live_voice::openai_realtime::resolve_openai_key(&self.live_voice.config).is_ok()
-            }
-            LiveVoiceBackend::LocalOffline => true,
-        };
-        let key_status = match live_voice::resolve_api_key(&self.live_voice.config) {
-            Ok((k, "saved")) => format!(
-                "{}: {}",
-                crate::i18n::tr(lang, "Saved BYOK key", "Clave BYOK guardada"),
-                live_voice::mask_api_key(&k)
-            ),
-            Ok((k, _)) => format!(
-                "GEMINI_API_KEY ({})",
-                live_voice::mask_api_key(&k)
-            ),
-            Err(_) if managed_ready => {
-                if self.license_state.daily_voice_cap > 0 {
-                    format!(
-                        "{} · {} min ({}/{} 24h)",
-                        self.license_state.effective_tier().display_name(),
-                        self.license_state.voice_minutes_remaining,
-                        self.license_state.daily_voice_used,
-                        self.license_state.daily_voice_cap,
-                    )
-                } else {
-                    format!(
-                        "{} · {} min",
-                        self.license_state.effective_tier().display_name(),
-                        self.license_state.voice_minutes_remaining
-                    )
-                }
-            }
-            Err(_) => crate::i18n::tr(
-                lang,
-                "No BYOK key or Cloud/Pro license configured yet",
-                "Sin clave BYOK ni licencia Cloud/Pro configurada",
-            )
-            .to_string(),
-        };
-        let has_saved = !self.live_voice.config.api_key.trim().is_empty();
         let cur_voice = self.live_voice.config.voice_name.clone();
         let echo_on = self.live_voice.config.speaker_echo_guard;
         let voice_pc_on = self.live_voice.config.voice_computer_control;
@@ -83,97 +37,19 @@ impl AgentCockpitApp {
                     .whitespace_normal()
                     .child(crate::i18n::tr(
                         lang,
-                        "Bring your own GEMINI_API_KEY or use a managed Voice plan. Audio streams only while live.",
-                        "Usa tu propia GEMINI_API_KEY o un plan de Voz gestionada. El audio solo se envía en vivo.",
+                        "Choose Gemini Live, OpenAI Realtime, or 100% Local Offline ($0). Audio streams only while live.",
+                        "Elige Gemini Live, OpenAI Realtime o 100% Local Offline ($0). El audio solo se envía en vivo.",
                     )),
             )
-            // --- API Key section ---
-            .child(
-                v_flex()
-                    .p_3()
-                    .gap_2()
-                    .rounded(crate::theme::radius::surface())
-                    .when(!cfg!(target_os = "windows"), |d| d.rounded_smoothing_ios())
-                    .map(|group| settings_section(group, tile_bg, pal.hairline))
-                    .child(
-                        h_flex()
-                            .w_full()
-                            .items_center()
-                            .justify_between()
-                            .gap_2()
-                            .child(modal_section_label("GEMINI_API_KEY (BYOK)", muted))
-                            .child(
-                                h_flex()
-                                    .items_center()
-                                    .gap_1p5()
-                                    .child(
-                                        settings_soft_button(
-                                            "lv-open-plans",
-                                            crate::i18n::tr(lang, "Voice Plans", "Planes Voz"),
-                                            is_dark,
-                                            fg,
-                                        )
-                                        .on_click(cx.listener(|_, _, _, _| {
-                                            let _ = orchestrator_runtime::browser_open::open_url(
-                                                orchestrator_runtime::license::PLANS_WEB_URL,
-                                            );
-                                        })),
-                                    )
-                                    .child(
-                                        settings_soft_button(
-                                            "lv-open-aistudio",
-                                            "AI Studio",
-                                            is_dark,
-                                            fg,
-                                        )
-                                        .on_click(cx.listener(|_, _, _, _| {
-                                            let _ = orchestrator_runtime::browser_open::open_url(
-                                                "https://aistudio.google.com/apikey",
-                                            );
-                                        })),
-                                    ),
-                            ),
-                    )
-                    .child(
-                        h_flex()
-                            .w_full()
-                            .items_center()
-                            .gap_2()
-                            .child(
-                                div()
-                                    .flex_1()
-                                    .min_w_0()
-                                    .child(Input::new(&self.live_voice.key_input).small().mask_toggle()),
-                            )
-                            .when(has_saved, |row| {
-                                row.child(
-                                    settings_danger_button(
-                                        "lv-clear-key",
-                                        crate::i18n::tr(lang, "Clear", "Borrar"),
-                                        is_dark,
-                                    )
-                                    .on_click(cx.listener(|this, _, _, cx| {
-                                        this.live_voice.config.api_key.clear();
-                                        let _ = live_voice::save_config(&this.live_voice.config);
-                                        this.live_voice.notice = Some(
-                                            crate::i18n::tr(
-                                                this.ui_language,
-                                                "Saved key removed.",
-                                                "Clave guardada eliminada.",
-                                            )
-                                            .into(),
-                                        );
-                                        cx.notify();
-                                    })),
-                                )
-                            }),
-                    )
-                    .child(settings_status_text(
-                        key_status,
-                        if key_ready { theme_pal.ok } else { theme_pal.warn },
-                        muted,
-                    )),
-            )
+            // --- Backend credentials / local engine card ---
+            .child(self.render_live_voice_credentials_card(
+                tile_bg,
+                pal.hairline,
+                fg,
+                muted,
+                is_dark,
+                cx,
+            ))
             // --- Voice & Mode section ---
             .child(
                 v_flex()
@@ -285,7 +161,9 @@ impl AgentCockpitApp {
                             this.live_voice.config.voice_computer_control = next;
                             let _ = live_voice::save_config(&this.live_voice.config);
                             if let Some(ref h) = this.live_voice.handle {
-                                h.send(LiveVoiceCommand::SetComputerControl(next && this.pc_control));
+                                h.send(LiveVoiceCommand::SetComputerControl(
+                                    next && this.pc_control && this.live_voice.dive_in_active,
+                                ));
                             }
                             cx.notify();
                         }))
@@ -313,6 +191,9 @@ impl AgentCockpitApp {
                             let next = !this.live_voice.config.voice_fast_reflexes;
                             this.live_voice.config.voice_fast_reflexes = next;
                             let _ = live_voice::save_config(&this.live_voice.config);
+                            if let Some(ref h) = this.live_voice.handle {
+                                h.send(LiveVoiceCommand::SetFastReflexes(next));
+                            }
                             cx.notify();
                         }))
                         .into_any_element(),
@@ -413,11 +294,7 @@ impl AgentCockpitApp {
                             fg,
                         )
                         .on_click(cx.listener(|this, _, window, cx| {
-                            let raw = this.live_voice.key_input.read(cx).value().trim().to_string();
-                            if !raw.is_empty() {
-                                this.live_voice.config.api_key = raw;
-                                this.live_voice.key_input.update(cx, |i, cx| i.set_value("", window, cx));
-                            }
+                            this.apply_live_voice_settings_inputs(window, cx);
                             match live_voice::save_config(&this.live_voice.config) {
                                 Ok(()) => {
                                     this.live_voice.error = None;
@@ -440,11 +317,7 @@ impl AgentCockpitApp {
                                 crate::i18n::tr(lang, "Connect voice", "Conectar voz")
                             })
                             .on_click(cx.listener(|this, _, window, cx| {
-                                let raw = this.live_voice.key_input.read(cx).value().trim().to_string();
-                                if !raw.is_empty() {
-                                    this.live_voice.config.api_key = raw;
-                                    this.live_voice.key_input.update(cx, |i, cx| i.set_value("", window, cx));
-                                }
+                                this.apply_live_voice_settings_inputs(window, cx);
                                 if let Err(e) = live_voice::save_config(&this.live_voice.config) {
                                     this.live_voice.error = Some(e);
                                     cx.notify();

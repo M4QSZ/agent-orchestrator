@@ -114,6 +114,10 @@ impl Player {
             if pet.sociable() {
                 for friend in prev {
                     if friend.sociable() && pet.ledges.support() == friend.ledges.support() && pet.hello.meet(pet.rect, &mut friend.hello, friend.rect) {
+                        orchestrator_runtime::ui_sounds::play_pet(
+                            orchestrator_runtime::ui_sounds::SoundCue::PetGreet,
+                            pet.profile,
+                        );
                         break;
                     }
                 }
@@ -161,7 +165,7 @@ pub(super) fn activity_badge_color(
 
 pub(super) fn overlay(
     player: Rc<RefCell<Player>>,
-    ids: Vec<(u64, String, Option<orchestrator_core::AgentStatus>)>,
+    ids: Vec<(u64, String, Option<(crate::app::ThreadId, Option<orchestrator_core::AgentStatus>, bool)>)>,
     mono: bool,
 ) -> impl IntoElement {
     canvas(
@@ -181,7 +185,10 @@ pub(super) fn overlay(
             } else {
                 hsla(0., 0., 0.98, 0.95)
             };
-            for (pet, (_, id, status)) in player.pets.iter_mut().zip(&ids) {
+            for (pet, (_, id, thread_info)) in player.pets.iter_mut().zip(&ids) {
+                let status = thread_info.and_then(|(tid, raw, running)| {
+                    super::status::resolve_status_for_thread(cx, tid, raw, running)
+                });
                 let pose = if reduced {
                     "paused"
                 } else {
@@ -190,7 +197,7 @@ pub(super) fn overlay(
                 if let Some(image) = art::desktop_clip(id, pose, mono) {
                     let frame = pet.clock.show(&image, reduced);
                     let _ = window.paint_image(pet.rect, pet.rect, Default::default(), 0., image, frame, false);
-                    if let Some(badge_color) = activity_badge_color(*status, mono) {
+                    if let Some(badge_color) = activity_badge_color(status, mono) {
                         let dot = px(10.);
                         let badge_rect = Bounds::new(
                             point(pet.rect.right() - dot - px(2.), pet.rect.top() + px(2.)),

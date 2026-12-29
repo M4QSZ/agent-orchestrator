@@ -16,10 +16,13 @@ pub mod en_lexicon;
 pub mod entities;
 pub mod es_lexicon;
 pub mod index;
+pub mod lang_guard;
+mod lang_guard_tables;
 pub mod lm;
 pub mod morphology;
 pub mod spanish_grammar;
 pub mod templates;
+pub mod turn_extract;
 
 #[cfg(test)]
 mod eval;
@@ -35,6 +38,10 @@ pub use entities::{
     EntityKind, MentionEntity, WorkspaceEntityIndex, WorkspaceFileEntry, detect_entity_cue,
 };
 pub use index::{TurnPredictionIndex, TurnPredictionInput};
+pub use lang_guard::{
+    is_english_only_prose_word, is_shared_dev_loanword, is_spanish_only_prose_word,
+    suggestion_violates_language,
+};
 pub use lm::{BilingualLm, Lang, LmPrediction, SessionCache};
 pub use morphology::{inflect_partial_verb, lemmatize_verb, verb_forms_for_lemma};
 pub use spanish_grammar::{

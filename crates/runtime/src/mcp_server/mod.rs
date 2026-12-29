@@ -60,6 +60,8 @@ mod compact_status_tests;
 #[cfg(test)]
 mod delegation_tests;
 #[cfg(test)]
+mod graph_explore_tests;
+#[cfg(test)]
 mod tests;
 
 use std::collections::BTreeMap;

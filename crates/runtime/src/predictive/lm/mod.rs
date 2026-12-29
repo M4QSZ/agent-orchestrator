@@ -8,7 +8,9 @@ pub mod kneser_ney;
 pub mod langid;
 pub mod mixer;
 pub mod persist;
+pub mod project_store;
 pub mod store;
+pub mod triggers;
 
 #[cfg(test)]
 mod tests;
@@ -18,20 +20,24 @@ use std::sync::{Arc, RwLock};
 
 pub use backfill::backfill_from_workspace_in;
 pub use cache::SessionCache;
-pub use decode::{LmPrediction, decode_draft, prob_to_pipeline_score};
+pub use decode::{LmPrediction, decode_draft, decode_draft_in_project, prob_to_pipeline_score};
 pub use ingest::ingest_user_text;
 pub use langid::{Lang, detect_sentence_lang};
 pub use persist::{load_store_in, migrate_from_usage, save_store_in};
+pub use project_store::ProjectLmBank;
 pub use store::NgramStore;
+pub use triggers::TriggerIndex;
 
 use crate::autocomplete_usage::{AutocompleteUsage, now_unix_secs};
 use crate::skills::app_data_dir;
 
-/// Par de modelos de lenguaje personales separados por idioma (español e inglés).
+/// Par de modelos de lenguaje personales separados por idioma (español e inglés)
+/// más un banco liviano de mini-stores aislados por proyecto activo.
 #[derive(Debug, Clone, Default)]
 pub struct BilingualLm {
     pub es: NgramStore,
     pub en: NgramStore,
+    pub projects: ProjectLmBank,
 }
 
 impl BilingualLm {
@@ -42,7 +48,11 @@ impl BilingualLm {
     pub fn load_in(base_dir: &Path) -> Self {
         let es = load_store_in(base_dir, Lang::Es).unwrap_or_default();
         let en = load_store_in(base_dir, Lang::En).unwrap_or_default();
-        Self { es, en }
+        Self {
+            es,
+            en,
+            projects: ProjectLmBank::default(),
+        }
     }
 
     pub fn save_in(&self, base_dir: &Path) {
@@ -59,6 +69,29 @@ impl BilingualLm {
 
     pub fn observe_user_prompt(&mut self, text: &str, default_es: bool, now_secs: u64) -> usize {
         ingest_user_text(&mut self.es, &mut self.en, text, default_es, 1, now_secs)
+    }
+
+    pub fn observe_user_prompt_in_project(
+        &mut self,
+        text: &str,
+        project_dir: &str,
+        default_es: bool,
+        now_secs: u64,
+    ) -> usize {
+        let n = self.observe_user_prompt(text, default_es, now_secs);
+        if !project_dir.trim().is_empty() {
+            self.projects
+                .observe_prompt(project_dir, text, default_es, 1, now_secs);
+        }
+        n
+    }
+
+    pub fn seed_project_stores(
+        &mut self,
+        phrases: &std::collections::HashMap<String, crate::autocomplete_usage::PhraseEntry>,
+        default_es: bool,
+    ) {
+        self.projects.seed_from_phrases(phrases, default_es);
     }
 
     pub fn observe_user_prompt_now(&mut self, text: &str, default_es: bool) -> usize {
@@ -105,7 +138,26 @@ impl BilingualLm {
         cache: Option<&SessionCache>,
         default_prefer_spanish: bool,
     ) -> Option<LmPrediction> {
-        decode_draft(&self.es, &self.en, cache, current_line, default_prefer_spanish)
+        self.predict_in_project(current_line, "", cache, default_prefer_spanish)
+    }
+
+    pub fn predict_in_project(
+        &self,
+        current_line: &str,
+        project_dir: &str,
+        cache: Option<&SessionCache>,
+        default_prefer_spanish: bool,
+    ) -> Option<LmPrediction> {
+        let lang = detect_sentence_lang(current_line.trim_start(), default_prefer_spanish);
+        let project_store = self.projects.store_for(project_dir, lang);
+        decode_draft_in_project(
+            &self.es,
+            &self.en,
+            project_store,
+            cache,
+            current_line,
+            default_prefer_spanish,
+        )
     }
 
     /// Lanza en segundo plano el backfill único desde `workspace_state` + guardado atómico.

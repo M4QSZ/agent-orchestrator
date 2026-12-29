@@ -1,4 +1,5 @@
 //! Despacho de herramientas de gestión de puentes MCP, habilidades `/skills` y modelos custom.
+// cockpit-size: Bridge, skill, custom-model, and settings MCP handlers share common validation and state synchronization helpers.
 
 use super::*;
 
@@ -438,6 +439,8 @@ fn handle_cockpit_settings(args: &Value, allow_pc_control: bool) -> Value {
         "sound_volume_pct",
         "sound_only_unfocused",
         "sound_micro_ui",
+        "sound_nav_ui",
+        "sound_pet_sfx",
         "ui_language",
         "permission_profile",
         "effort",
@@ -575,6 +578,14 @@ fn handle_cockpit_settings(args: &Value, allow_pc_control: bool) -> Value {
             if let Some(v) = args.get("sound_micro_ui").and_then(Value::as_bool) {
                 patch.sound_micro_ui = Some(v);
                 applied.push(format!("sound_micro_ui={v}"));
+            }
+            if let Some(v) = args.get("sound_nav_ui").and_then(Value::as_bool) {
+                patch.sound_nav_ui = Some(v);
+                applied.push(format!("sound_nav_ui={v}"));
+            }
+            if let Some(v) = args.get("sound_pet_sfx").and_then(Value::as_bool) {
+                patch.sound_pet_sfx = Some(v);
+                applied.push(format!("sound_pet_sfx={v}"));
             }
 
             if let Some(raw_theme) = args.get("theme_preset").and_then(Value::as_str) {

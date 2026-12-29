@@ -1,6 +1,8 @@
 //! Índice inmutable por turno (`Arc<TurnPredictionIndex>`) construido una sola vez en
-//! segundo plano cuando cambia el estado relevante del hilo, `diff_files` o la terminal.
+//! segundo plano cuando cambia el estado relevante del hilo, `diff_files`, `tools` o la terminal.
 //! Evita re-escanear markdown, símbolos y vocabulario en cada pulsación de tecla.
+//!
+//! cockpit-size: TurnPredictionIndex snapshot schema, builders and unit tests kept together while live extraction lives in turn_extract.rs.
 
 use std::collections::{HashMap, HashSet};
 
@@ -8,9 +10,9 @@ use serde::{Deserialize, Serialize};
 
 use crate::autocomplete_usage::{clean_word_token_pub, fold_spanish, is_stopword_pub};
 
-const MAX_BACKTICK_SYMBOLS: usize = 48;
+const MAX_BACKTICK_SYMBOLS: usize = 64;
 const MAX_DOMAIN_WORDS: usize = 96;
-const MAX_RECENT_FILES: usize = 24;
+const MAX_RECENT_FILES: usize = 32;
 const MAX_REPLY_QUESTIONS: usize = 16;
 const MAX_ENTITY_NAMES: usize = 24;
 const MAX_EXTRA_TURNS: usize = 3;
@@ -50,6 +52,15 @@ pub struct TurnPredictionInput {
     pub model_names: Vec<String>,
     #[serde(default)]
     pub repo_commands: Vec<String>,
+    /// Actividades de herramientas vivas (`(tool_name, summary)`) de los turnos recientes del hilo.
+    #[serde(default)]
+    pub tool_activities: Vec<(String, String)>,
+    /// Rutas de archivos adjuntos del compositor o turnos recientes.
+    #[serde(default)]
+    pub attachment_paths: Vec<String>,
+    /// Mensajes recientes del usuario en el hilo para extraer archivos, símbolos y términos del tema.
+    #[serde(default)]
+    pub recent_user_texts: Vec<String>,
 }
 
 /// Snapshot inmutable pre-calculado por turno para lookups O(1)/O(len) en Stage 0.
@@ -186,8 +197,13 @@ fn accumulate_domain_words(sample: &str, counts: &mut HashMap<String, (u32, Stri
     }
 }
 
-fn extract_domain_words_multi(primary_sample: &str, extras: &[String]) -> Vec<(String, String, u32)> {
+fn extract_domain_words_multi(
+    primary_sample: &str,
+    extras: &[String],
+    recent_users: &[String],
+) -> Vec<(String, String, u32)> {
     let mut counts: HashMap<String, (u32, String)> = HashMap::new();
+    crate::predictive::turn_extract::accumulate_user_domain_words(recent_users, &mut counts);
     accumulate_domain_words(primary_sample, &mut counts, 2);
     for extra in extras.iter().take(MAX_EXTRA_TURNS) {
         if extra.is_empty() {
@@ -568,10 +584,23 @@ impl TurnPredictionIndex {
                 input.prefer_spanish_ui,
             );
 
-        // Deduplicar archivos preservando prioridad: modified -> diff_files -> analyzed.
+        // Deduplicar archivos preservando prioridad en vivo:
+        // modified -> live conversation (tools/adjuntos/menciones) -> diff_files -> analyzed.
+        let live_conv_files = crate::predictive::turn_extract::extract_live_conversation_files(
+            &input.tool_activities,
+            &input.attachment_paths,
+            &input.recent_user_texts,
+            ai_md,
+            &input.extra_ai_markdowns,
+        );
         let mut recent_files: Vec<String> = Vec::new();
         let mut seen_files: HashSet<String> = HashSet::new();
-        for list in [&input.modified_files, &input.diff_files, &input.analyzed_files] {
+        for list in [
+            &input.modified_files,
+            &live_conv_files,
+            &input.diff_files,
+            &input.analyzed_files,
+        ] {
             for raw in list {
                 let norm = raw.trim().replace('\\', "/");
                 if norm.is_empty() {
@@ -597,8 +626,16 @@ impl TurnPredictionIndex {
         let model_names = dedup_capped(&input.model_names, MAX_ENTITY_NAMES);
         let repo_commands = dedup_capped(&input.repo_commands, MAX_ENTITY_NAMES);
 
-        let backtick_symbols = extract_backtick_tokens_multi(ai_md, &input.extra_ai_markdowns);
-        let domain_words = extract_domain_words_multi(word_sample, &input.extra_ai_markdowns);
+        let mut backtick_symbols = extract_backtick_tokens_multi(ai_md, &input.extra_ai_markdowns);
+        crate::predictive::turn_extract::extract_live_conversation_symbols(
+            &input.tool_activities,
+            &input.recent_user_texts,
+            ai_md,
+            &input.extra_ai_markdowns,
+            &mut backtick_symbols,
+        );
+        let domain_words =
+            extract_domain_words_multi(word_sample, &input.extra_ai_markdowns, &input.recent_user_texts);
         let reply_questions = extract_reply_questions(word_sample, prefer_spanish_reply);
 
         let term_err = extract_error_summary(&input.terminal_tail);
@@ -609,6 +646,7 @@ impl TurnPredictionIndex {
         let has_error = input.has_error_turn || last_error_summary.is_some();
 
         let last_cmd = extract_last_cmd(&input.terminal_tail, &repo_commands)
+            .or_else(|| crate::predictive::turn_extract::extract_last_tool_command(&input.tool_activities))
             .or_else(|| extract_last_cmd(word_sample, &repo_commands));
 
         Self {
@@ -854,6 +892,52 @@ mod tests {
             idx3.complete_domain_word_contextual(None, Some("it"), "comp", 4)
                 .as_deref(),
             Some("iles")
+        );
+    }
+
+    #[test]
+    fn extracts_live_files_symbols_and_commands_from_tools_fences_and_attachments() {
+        let idx = TurnPredictionIndex::build(&TurnPredictionInput {
+            last_ai_markdown: "Revisé el flujo:\n```rust\npub fn compute_live_signal() {}\n```".into(),
+            tool_activities: vec![
+                ("fs_read_range".into(), "crates/runtime/src/predictive/lang_guard.rs L1-80".into()),
+                ("run_command".into(), "cargo test -p orchestrator-runtime --lib predictive".into()),
+            ],
+            attachment_paths: vec!["C:\\dev\\notes\\design_spec.md".into()],
+            recent_user_texts: vec!["revisa también pipeline.rs y el símbolo custom_live_handler".into()],
+            prefer_spanish_ui: true,
+            ..Default::default()
+        });
+
+        assert!(
+            idx.recent_files.iter().any(|f| f.ends_with("lang_guard.rs")),
+            "expected tool-touched file in recent_files, got {:?}",
+            idx.recent_files
+        );
+        assert!(
+            idx.recent_files.iter().any(|f| f.ends_with("design_spec.md")),
+            "expected attachment in recent_files, got {:?}",
+            idx.recent_files
+        );
+        assert!(
+            idx.recent_files.iter().any(|f| f.ends_with("pipeline.rs")),
+            "expected user-mentioned file in recent_files, got {:?}",
+            idx.recent_files
+        );
+        assert!(
+            idx.backtick_symbols.iter().any(|s| s == "compute_live_signal"),
+            "expected fenced code fn in symbols, got {:?}",
+            idx.backtick_symbols
+        );
+        assert!(
+            idx.backtick_symbols.iter().any(|s| s == "custom_live_handler"),
+            "expected user-mentioned symbol in symbols, got {:?}",
+            idx.backtick_symbols
+        );
+        assert!(
+            idx.last_cmd.as_deref().is_some_and(|c| c.starts_with("cargo test")),
+            "expected live tool command, got {:?}",
+            idx.last_cmd
         );
     }
 }

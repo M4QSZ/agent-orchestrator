@@ -28,11 +28,13 @@ pub(super) fn vocab_en_set() -> &'static HashSet<&'static str> {
     SET.get_or_init(|| VOCAB_EN.iter().copied().collect())
 }
 
+#[allow(dead_code)]
 #[inline]
 pub(super) fn is_in_vocab_es_folded(low: &str) -> bool {
     vocab_es_index().set.contains(low)
 }
 
+#[allow(dead_code)]
 #[inline]
 pub(super) fn is_in_vocab_en(low: &str) -> bool {
     vocab_en_set().contains(low)

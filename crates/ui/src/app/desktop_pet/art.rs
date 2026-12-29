@@ -3,6 +3,8 @@
 #[path = "head.rs"]
 mod head;
 pub(crate) use head::{icon, tracking_with_pose};
+#[path = "beta_gestures.rs"]
+mod beta_gestures;
 #[path = "beta_raster.rs"]
 pub(crate) mod beta_raster;
 #[path = "simple.rs"]
@@ -149,11 +151,20 @@ mod tests {
 
     #[test]
     fn beta_glass_and_flat_track_cursor_gaze_and_blink() {
-        for id in ["glass:0:0:15bfa7", "glass:3:3:5984ff", "beta:0:0:f56ba8", "beta:5:3:ffcb43"] {
+        for id in [
+            "glass:0:0:15bfa7",
+            "glass:3:3:5984ff",
+            "beta:0:0:f56ba8",
+            "beta:0:3:15bfa7",
+            "beta:5:3:ffcb43",
+        ] {
             let left = clip(id, "look-3", false, false).unwrap();
             let right = clip(id, "look-5", false, false).unwrap();
+            let up = clip(id, "look-1", false, false).unwrap();
+            let down = clip(id, "look-7", false, false).unwrap();
             assert_eq!(left.frame_count(), 6);
-            assert_ne!(left.as_bytes(0), right.as_bytes(0), "{id} eyes should follow cursor");
+            assert_ne!(left.as_bytes(0), right.as_bytes(0), "{id} eyes should follow cursor horizontally");
+            assert_ne!(up.as_bytes(0), down.as_bytes(0), "{id} eyes should follow cursor vertically");
             assert_ne!(left.as_bytes(0), left.as_bytes(1), "{id} should blink");
         }
     }
@@ -217,34 +228,78 @@ mod tests {
 
     #[test]
     fn expressive_and_social_clips_render_distinct_animated_frames() {
-        let id = "simple:12:0:5984ff";
-        for pose in [
-            "idle",
-            "thinking",
-            "permission",
-            "error",
-            "done",
-            "pet",
-            "eat",
-            "sleep",
-            "dizzy",
-            "greet",
-            "greet-left",
-            "hop-sync",
-            "hop-sync-left",
-            "curious",
-            "curious-left",
-            "coding",
-            "creative",
-            "basic",
-        ] {
-            let pic = desktop_clip(id, pose, false).unwrap();
-            assert!(pic.frame_count() >= 4, "{pose}");
+        for id in ["simple:12:0:5984ff", "beta:0:0:15bfa7", "glass:0:0:5984ff"] {
+            for pose in [
+                "idle",
+                "thinking",
+                "permission",
+                "error",
+                "done",
+                "pet",
+                "eat",
+                "sleep",
+                "dizzy",
+                "walk",
+                "climb",
+                "drag",
+                "greet",
+                "greet-left",
+                "hop-sync",
+                "hop-sync-left",
+                "curious",
+                "curious-left",
+                "coding",
+                "creative",
+                "basic",
+            ] {
+                let pic = desktop_clip(id, pose, false).unwrap();
+                assert!(pic.frame_count() >= 4, "{id}/{pose}");
+                assert!(
+                    (1..pic.frame_count()).any(|i| pic.as_bytes(i) != pic.as_bytes(0)),
+                    "{id}/{pose} should animate across frames"
+                );
+            }
+            assert_eq!(clip(id, "paused", false, false).unwrap().frame_count(), 1);
+        }
+    }
+
+    #[test]
+    fn flat_and_glass_roaming_clips_touch_supporting_surface_and_keep_hops() {
+        for id in ["beta:0:0:15bfa7", "glass:0:0:5984ff"] {
+            for (pose, edge) in ["walk", "wall-left", "wall-right", "ceiling"]
+                .into_iter()
+                .zip(0..)
+            {
+                let clip = desktop_clip(id, pose, false).unwrap();
+                let side = 128;
+                assert!(
+                    (0..clip.frame_count()).any(|i| {
+                        let data = clip.as_bytes(i).unwrap();
+                        (0..side).any(|p| {
+                            let index = match edge {
+                                0 => (side - 1) * side + p,
+                                1 => p * side,
+                                2 => (p + 1) * side - 1,
+                                _ => p,
+                            };
+                            data[index * 4 + 3] > 0
+                        })
+                    }),
+                    "{id}/{pose}"
+                );
+            }
+            // Grounded done hop should vary vertically across frames instead of pinning to bottom.
+            let done = desktop_clip(id, "done", false).unwrap();
+            let top_y = |frame: usize| {
+                let data = done.as_bytes(frame).unwrap();
+                (0..128)
+                    .find(|&y| (0..128).any(|x| data[(y * 128 + x) * 4 + 3] > 0))
+                    .unwrap_or(128)
+            };
             assert!(
-                (1..pic.frame_count()).any(|i| pic.as_bytes(i) != pic.as_bytes(0)),
-                "{pose} should animate across frames"
+                (1..done.frame_count()).any(|i| top_y(i) != top_y(0)),
+                "{id}/done should preserve vertical hop"
             );
         }
-        assert_eq!(clip(id, "paused", false, false).unwrap().frame_count(), 1);
     }
 }

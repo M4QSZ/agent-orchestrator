@@ -29,7 +29,7 @@ fn setup_message_includes_audio_voice_compression_resumption_and_non_blocking_to
         guide_only: false,
         ..Default::default()
     };
-    let msg = build_setup_message(&cfg, Some("resume-handle-42"));
+    let msg = build_setup_message(&cfg, true, Some("resume-handle-42"));
     let setup = &msg["setup"];
     assert_eq!(setup["model"], "models/gemini-live-1");
     assert_eq!(setup["generationConfig"]["responseModalities"], json!(["AUDIO"]));
@@ -45,12 +45,24 @@ fn setup_message_includes_audio_voice_compression_resumption_and_non_blocking_to
     let decls = setup["tools"][0]["functionDeclarations"].as_array().unwrap();
     let dispatch = decls.iter().find(|d| d["name"] == "dispatch_to_cockpit").unwrap();
     assert_eq!(dispatch["behavior"], "NON_BLOCKING");
+    assert!(decls.iter().any(|d| d["name"] == "read_active_chat"));
     assert!(decls.iter().any(|d| d["name"] == "pc_inspect_screen"));
     assert!(decls.iter().any(|d| d["name"] == "pc_screenshot"));
     assert!(decls.iter().any(|d| d["name"] == "pc_annotate"));
     assert!(decls.iter().any(|d| d["name"] == "pc_act"));
     assert!(decls.iter().any(|d| d["name"] == "browser_act"));
     assert!(decls.iter().any(|d| d["name"] == "pc_stop"));
+
+    // Normal Live Voice (dive_in_enabled = false) must expose chat read/send ONLY and no pc_* tools.
+    let normal = build_setup_message(&cfg, false, None);
+    let normal_decls = normal["setup"]["tools"][0]["functionDeclarations"].as_array().unwrap();
+    assert!(normal_decls.iter().any(|d| d["name"] == "read_active_chat"));
+    assert!(normal_decls.iter().any(|d| d["name"] == "dispatch_to_cockpit"));
+    assert!(normal_decls.iter().any(|d| d["name"] == "get_cockpit_status"));
+    assert!(!normal_decls.iter().any(|d| d["name"].as_str().unwrap_or("").starts_with("pc_")));
+    let sys = normal["setup"]["systemInstruction"]["parts"][0]["text"].as_str().unwrap();
+    assert!(sys.contains("read_active_chat"));
+    assert!(!sys.contains("2–8 words"));
 }
 
 #[test]
@@ -113,9 +125,11 @@ fn privacy_masking_and_reflex_dedup_work_accurately() {
 
     let cache = RecentReflexCache::new();
     cache.record(&VoiceReflex::LaunchApp { target: "chrome".into() });
-    assert!(cache.consume_if_duplicate("pc_launch_app"));
+    // Distinct app target must NOT be suppressed within the 1.8s dedup window.
+    assert!(!cache.consume_if_duplicate_for("pc_launch_app", &json!({ "target": "spotify" })));
+    assert!(cache.consume_if_duplicate_for("pc_launch_app", &json!({ "target": "Google Chrome" })));
     // Consumed once -> second call must not falsely suppress.
-    assert!(!cache.consume_if_duplicate("pc_launch_app"));
+    assert!(!cache.consume_if_duplicate_for("pc_launch_app", &json!({ "target": "chrome" })));
 }
 
 #[test]
@@ -148,7 +162,17 @@ fn voice_reflex_parses_bilingual_fast_commands_without_false_positives() {
         parse_voice_reflex("escribe hola mundo"),
         Some(VoiceReflex::TypeText { text: "hola mundo".into() })
     );
-    // Conversational sentences must NOT trigger reflexes so the model handles them cleanly.
+    // Accented UTF-8 prefixes must never panic on byte slicing.
+    assert!(matches!(
+        parse_voice_reflex("Ábre Chrome"),
+        Some(VoiceReflex::LaunchApp { .. })
+    ));
+    assert_eq!(
+        parse_voice_reflex("Éscribe hola mundo"),
+        Some(VoiceReflex::TypeText { text: "hola mundo".into() })
+    );
+    // Conversational sentences and `"enviar"` must NOT trigger reflexes so the model handles them cleanly.
+    assert_eq!(parse_voice_reflex("enviar"), None);
     assert_eq!(
         parse_voice_reflex("open a discussion about how we should refactor the authentication module"),
         None
@@ -312,4 +336,104 @@ fn format_ws_close_frame_preserves_code_and_reason() {
         super::session::format_ws_close_frame(None),
         "cierre del servidor"
     );
+}
+
+#[test]
+fn read_active_chat_returns_full_live_turns_and_composer_draft_and_pc_tools_respect_abort() {
+    use std::sync::{Arc, Mutex};
+    use super::protocol::LiveToolCall;
+    use super::tools::{RecentReflexCache, run_live_tool_sync};
+    use super::{LiveChatTurn, LiveVoiceContext};
+
+    let long_reply = "A".repeat(900);
+    let ctx = Arc::new(Mutex::new(LiveVoiceContext {
+        thread_id: Some("thread-1".into()),
+        thread_title: Some("Mi Chat".into()),
+        pc_control_enabled: true,
+        composer_draft: "revisa el login".into(),
+        recent_turns: vec![
+            LiveChatTurn {
+                role: "user".into(),
+                text: "hola".into(),
+                model: String::new(),
+                error: None,
+            },
+            LiveChatTurn {
+                role: "assistant".into(),
+                text: long_reply.clone(),
+                model: "Gemini".into(),
+                error: None,
+            },
+        ],
+        ..Default::default()
+    }));
+    let cache = Arc::new(RecentReflexCache::new());
+    let (vtx, _vrx) = flume::bounded(2);
+    let (etx, _erx) = flume::unbounded();
+
+    let (_, name, res) = run_live_tool_sync(
+        LiveToolCall {
+            id: "read-1".into(),
+            name: "read_active_chat".into(),
+            args: json!({ "max_turns": 6 }),
+        },
+        &ctx,
+        &cache,
+        &vtx,
+        &etx,
+    );
+    assert_eq!(name, "read_active_chat");
+    assert_eq!(res["ok"], true);
+    assert_eq!(res["composer_draft"], "revisa el login");
+    assert_eq!(res["recent_turns"][1]["text"], long_reply);
+
+    // Emergency stop must block subsequent pc_* and browser_act calls instead of being cleared.
+    crate::pc_overlay::abort_pc_control("test abort");
+    let (_, pc_name, pc_res) = run_live_tool_sync(
+        LiveToolCall {
+            id: "pc-1".into(),
+            name: "pc_act".into(),
+            args: json!({ "target": "#1", "action": "click" }),
+        },
+        &ctx,
+        &cache,
+        &vtx,
+        &etx,
+    );
+    let (_, br_name, br_res) = run_live_tool_sync(
+        LiveToolCall {
+            id: "br-1".into(),
+            name: "browser_act".into(),
+            args: json!({ "action": "click_element", "id": 1 }),
+        },
+        &ctx,
+        &cache,
+        &vtx,
+        &etx,
+    );
+    crate::pc_overlay::clear_pc_control_abort();
+    assert_eq!(pc_name, "pc_act");
+    assert_eq!(pc_res["ok"], false, "expected pc_act blocked: {pc_res}");
+    assert_eq!(pc_res["paused_or_aborted"], true, "unexpected pc_act result: {pc_res}");
+    assert_eq!(br_name, "browser_act");
+    assert_eq!(br_res["ok"], false);
+    assert_eq!(br_res["paused_or_aborted"], true);
+
+    // Guide Mode must block mutating browser_act actions.
+    crate::pc_overlay::set_guide_only(true);
+    let (_, g_name, g_res) = run_live_tool_sync(
+        LiveToolCall {
+            id: "br-2".into(),
+            name: "browser_act".into(),
+            args: json!({ "action": "click_element", "id": 2 }),
+        },
+        &ctx,
+        &cache,
+        &vtx,
+        &etx,
+    );
+    crate::pc_overlay::set_guide_only(false);
+    assert_eq!(g_name, "browser_act");
+    assert_eq!(g_res["ok"], false);
+    assert_eq!(g_res["guide_only"], true);
 }

@@ -5,7 +5,15 @@ use super::*;
 pub(super) fn should_skip_fs_dir(name: &str) -> bool {
     matches!(
         name,
-        ".git" | "target" | "node_modules" | ".next" | "dist" | "build" | "__pycache__" | ".venv"
+        ".git"
+            | "target"
+            | "node_modules"
+            | ".next"
+            | "dist"
+            | "build"
+            | "__pycache__"
+            | ".venv"
+            | ".cockpit-worktrees"
     )
 }
 
@@ -313,7 +321,10 @@ pub(super) fn handle_fs_search(args: &serde_json::Value) -> serde_json::Value {
         {
             for entry in rd.flatten() {
                 let p = entry.path();
-                if p.is_dir() && should_skip_fs_dir(&entry.file_name().to_string_lossy()) {
+                if p.is_dir()
+                    && (should_skip_fs_dir(&entry.file_name().to_string_lossy())
+                        || (p != root && p.join(".git").is_dir()))
+                {
                     continue;
                 }
                 stack.push(p);

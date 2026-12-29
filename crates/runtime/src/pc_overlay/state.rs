@@ -1,6 +1,10 @@
 //! Estado compartido entre procesos, geometría SDF y coordinación de Control PC.
 
+// cockpit-size: El estado persistido y sus transiciones comparten invariantes de aborto,
+// visibilidad y marcas de tiempo que dependen del mismo acceso privado a save_state.
+
 use std::path::{Path, PathBuf};
+use std::sync::Mutex;
 use std::sync::atomic::{AtomicIsize, AtomicU32, Ordering};
 use std::time::SystemTime;
 
@@ -31,6 +35,19 @@ static COCKPIT_HWND: AtomicIsize = AtomicIsize::new(0);
 static COCKPIT_PID: AtomicU32 = AtomicU32::new(0);
 static THEME_ACCENT_HEX: AtomicU32 = AtomicU32::new(super::cursor_render::DEFAULT_CURSOR_ACCENT_HEX);
 static THEME_GLOW_HEX: AtomicU32 = AtomicU32::new(super::cursor_render::DEFAULT_CURSOR_GLOW_HEX);
+/// Serializes read-modify-write cycles on `pc_control_state.json` so low-level hooks (`Esc` / mouse takeover)
+/// can never be overwritten by a concurrent `begin_pc_action` or `set_cursor_target` save.
+static STATE_IO_LOCK: Mutex<()> = Mutex::new(());
+
+fn update_state<R>(f: impl FnOnce(&mut PcControlState) -> (bool, R)) -> R {
+    let _guard = STATE_IO_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+    let mut st = load_state();
+    let (dirty, ret) = f(&mut st);
+    if dirty {
+        save_state(&st);
+    }
+    ret
+}
 
 fn default_true() -> bool {
     true
@@ -233,10 +250,11 @@ pub fn load_state() -> PcControlState {
     load_state_from_path(&state_path())
 }
 
-#[cfg_attr(not(any(target_os = "macos", target_os = "linux", test)), allow(dead_code))]
+pub(super) type StateCache = Option<(Option<(Option<SystemTime>, u64, u64)>, PcControlState)>;
+
 pub(super) fn load_state_cached_from_path(
     path: &Path,
-    cache: &mut Option<(Option<(Option<SystemTime>, u64, u64)>, PcControlState)>,
+    cache: &mut StateCache,
 ) -> PcControlState {
     let stamp = std::fs::metadata(path).ok().map(|m| file_stamp(&m));
     if let Some((cached_stamp, cached_state)) = cache.as_ref()
@@ -253,10 +271,7 @@ pub(super) fn load_state_cached_from_path(
     state
 }
 
-#[cfg_attr(not(any(target_os = "macos", target_os = "linux", test)), allow(dead_code))]
-pub(super) fn load_state_cached(
-    cache: &mut Option<(Option<(Option<SystemTime>, u64, u64)>, PcControlState)>,
-) -> PcControlState {
+pub(super) fn load_state_cached(cache: &mut StateCache) -> PcControlState {
     load_state_cached_from_path(&state_path(), cache)
 }
 
@@ -324,11 +339,14 @@ pub fn set_cursor_preferences(
 
 /// Actualiza si Voz en Vivo está controlando/escuchando activamente para pulsar el halo del cursor.
 pub fn set_voice_cursor_pulse(active: bool) {
-    let mut st = load_state();
-    if st.voice_active != active {
-        st.voice_active = active;
-        save_state(&st);
-    }
+    update_state(|st| {
+        if st.voice_active != active {
+            st.voice_active = active;
+            (true, ())
+        } else {
+            (false, ())
+        }
+    });
 }
 
 /// Mueve el cursor animado de Cockpit al destino `(x, y)` (en coordenadas de pantalla top-left),
@@ -340,28 +358,33 @@ pub fn set_cursor_target(
     action_kind: &str,
     is_click: bool,
 ) {
-    let mut st = load_state();
-    if st.aborted {
+    let Some(label) = update_state(|st| {
+        if st.aborted || st.paused_by_user {
+            return (false, None);
+        }
+        st.active = true;
+        st.cursor_visible = st.custom_cursor_enabled;
+        st.cursor_x = x;
+        st.cursor_y = y;
+        st.target_rect = target_rect;
+        st.cursor_action = action_kind.chars().take(24).collect();
+        if is_click {
+            st.click_seq = st.click_seq.saturating_add(1);
+        }
+        st.updated_at_ms = now_ms();
+        (true, Some(st.action_label.clone()))
+    }) else {
         return;
-    }
-    st.active = true;
-    st.cursor_visible = st.custom_cursor_enabled;
-    st.cursor_x = x;
-    st.cursor_y = y;
-    st.target_rect = target_rect;
-    st.cursor_action = action_kind.chars().take(24).collect();
-    if is_click {
-        st.click_seq = st.click_seq.saturating_add(1);
-    }
-    st.updated_at_ms = now_ms();
-    save_state(&st);
+    };
 
     #[cfg(target_os = "windows")]
     {
         if !win_ffi::send_pulse_to_tray() {
-            win_wndproc::activate_local_overlay(0, &st.action_label);
+            win_wndproc::activate_local_overlay(0, &label);
         }
     }
+    #[cfg(not(target_os = "windows"))]
+    let _ = label;
 }
 
 /// Ejecuta una demostración corta del cursor con resplandor en pantalla (sin hacer clic real).
@@ -472,70 +495,82 @@ pub fn set_speed_preset(preset: u8) {
 
 /// Muestra una anotación visual (caja brillante + etiqueta corta + cursor guía) sin hacer clic.
 pub fn set_annotation(rect: [i32; 4], label: &str, ttl_ms: u64) {
-    let mut st = load_state();
-    if st.aborted {
+    let Some(action_label) = update_state(|st| {
+        if st.aborted {
+            return (false, None);
+        }
+        let now = now_ms();
+        let ttl = (ttl_ms.clamp(1_000, 15_000)) as i64;
+        let clean_lbl: String = label.trim().chars().take(48).collect();
+        st.active = true;
+        st.annotation_rect = Some(rect);
+        st.annotation_label = clean_lbl.clone();
+        st.annotation_expires_ms = now.saturating_add(ttl);
+        st.cursor_x = rect[0].saturating_add(rect[2] / 2);
+        st.cursor_y = rect[1].saturating_add(rect[3] / 2);
+        st.cursor_visible = st.custom_cursor_enabled;
+        st.cursor_action = "guide".into();
+        st.action_label = if clean_lbl.is_empty() {
+            "Guía · Elemento destacado".into()
+        } else {
+            format!("Guía · {clean_lbl}")
+        };
+        st.updated_at_ms = now;
+        (true, Some(st.action_label.clone()))
+    }) else {
         return;
-    }
-    let now = now_ms();
-    let ttl = (ttl_ms.clamp(1_000, 15_000)) as i64;
-    let clean_lbl: String = label.trim().chars().take(48).collect();
-    st.active = true;
-    st.annotation_rect = Some(rect);
-    st.annotation_label = clean_lbl.clone();
-    st.annotation_expires_ms = now.saturating_add(ttl);
-    st.cursor_x = rect[0].saturating_add(rect[2] / 2);
-    st.cursor_y = rect[1].saturating_add(rect[3] / 2);
-    st.cursor_visible = st.custom_cursor_enabled;
-    st.cursor_action = "guide".into();
-    st.action_label = if clean_lbl.is_empty() {
-        "Guía · Elemento destacado".into()
-    } else {
-        format!("Guía · {clean_lbl}")
     };
-    st.updated_at_ms = now;
-    save_state(&st);
 
     #[cfg(target_os = "windows")]
     {
         if !win_ffi::send_pulse_to_tray() {
-            win_wndproc::activate_local_overlay(0, &st.action_label);
+            win_wndproc::activate_local_overlay(0, &action_label);
         }
     }
+    #[cfg(not(target_os = "windows"))]
+    let _ = action_label;
 }
 
 /// Limpia cualquier anotación activa en pantalla.
 pub fn clear_annotation() {
-    let mut st = load_state();
-    if st.annotation_rect.is_some() || !st.annotation_label.is_empty() {
-        st.annotation_rect = None;
-        st.annotation_label.clear();
-        st.annotation_expires_ms = 0;
-        save_state(&st);
-    }
+    update_state(|st| {
+        if st.annotation_rect.is_some() || !st.annotation_label.is_empty() {
+            st.annotation_rect = None;
+            st.annotation_label.clear();
+            st.annotation_expires_ms = 0;
+            (true, ())
+        } else {
+            (false, ())
+        }
+    });
 }
 
 /// Pausa Control PC inmediatamente cuando el usuario toma el control físico del ratón/teclado.
 pub fn pause_pc_control_by_user(reason: &str) {
-    let mut st = load_state();
-    if !st.active || st.aborted || st.paused_by_user {
-        return;
-    }
-    st.paused_by_user = true;
-    st.pause_reason = Some(reason.to_string());
-    st.action_label = "Pausado · Control humano".into();
-    st.updated_at_ms = now_ms();
-    save_state(&st);
+    update_state(|st| {
+        if !st.active || st.aborted || st.paused_by_user {
+            return (false, ());
+        }
+        st.paused_by_user = true;
+        st.pause_reason = Some(reason.to_string());
+        st.action_label = "Pausado · Control humano".into();
+        st.updated_at_ms = now_ms();
+        (true, ())
+    });
 }
 
 /// Reanuda Control PC tras una pausa por intervención humana.
 pub fn resume_pc_control() {
-    let mut st = load_state();
-    if st.paused_by_user || st.pause_reason.is_some() {
-        st.paused_by_user = false;
-        st.pause_reason = None;
-        st.updated_at_ms = now_ms();
-        save_state(&st);
-    }
+    update_state(|st| {
+        if st.paused_by_user || st.pause_reason.is_some() {
+            st.paused_by_user = false;
+            st.pause_reason = None;
+            st.updated_at_ms = now_ms();
+            (true, ())
+        } else {
+            (false, ())
+        }
+    });
 }
 
 /// Comprueba rápidamente que el usuario no haya cancelado ni pausado Control PC.
@@ -562,14 +597,15 @@ pub fn check_not_aborted() -> Result<(), String> {
 
 /// Marca Control PC como abortado por el usuario y oculta el overlay inmediatamente.
 pub fn abort_pc_control(reason: &str) {
-    let mut st = load_state();
-    st.active = false;
-    st.cursor_visible = false;
-    st.target_rect = None;
-    st.aborted = true;
-    st.abort_reason = Some(reason.to_string());
-    st.updated_at_ms = now_ms();
-    save_state(&st);
+    update_state(|st| {
+        st.active = false;
+        st.cursor_visible = false;
+        st.target_rect = None;
+        st.aborted = true;
+        st.abort_reason = Some(reason.to_string());
+        st.updated_at_ms = now_ms();
+        (true, ())
+    });
 
     #[cfg(target_os = "windows")]
     {
@@ -580,29 +616,33 @@ pub fn abort_pc_control(reason: &str) {
 
 /// Limpia cualquier estado previo de aborto o pausa al iniciar un turno nuevo.
 pub fn clear_pc_control_abort() {
-    let mut st = load_state();
-    if st.aborted || st.abort_reason.is_some() || st.paused_by_user || st.pause_reason.is_some() {
-        st.aborted = false;
-        st.abort_reason = None;
-        st.paused_by_user = false;
-        st.pause_reason = None;
-        save_state(&st);
-    }
+    update_state(|st| {
+        if st.aborted || st.abort_reason.is_some() || st.paused_by_user || st.pause_reason.is_some() {
+            st.aborted = false;
+            st.abort_reason = None;
+            st.paused_by_user = false;
+            st.pause_reason = None;
+            (true, ())
+        } else {
+            (false, ())
+        }
+    });
 }
 
 /// Finaliza limpiamente el overlay de Control PC sin marcar error de aborto.
 pub fn notify_stop_pc_control(clear_abort: bool) {
-    let mut st = load_state();
-    let was_active = st.active;
-    st.active = false;
-    st.cursor_visible = false;
-    st.target_rect = None;
-    if clear_abort {
-        st.aborted = false;
-        st.abort_reason = None;
-    }
-    st.updated_at_ms = now_ms();
-    save_state(&st);
+    let was_active = update_state(|st| {
+        let prev = st.active;
+        st.active = false;
+        st.cursor_visible = false;
+        st.target_rect = None;
+        if clear_abort {
+            st.aborted = false;
+            st.abort_reason = None;
+        }
+        st.updated_at_ms = now_ms();
+        (true, prev)
+    });
 
     #[cfg(target_os = "windows")]
     {
@@ -621,33 +661,50 @@ use super::win_hook;
 
 /// Activa el overlay de Control PC y la exclusión de captura antes de ejecutar cualquier `pc_*`.
 pub fn begin_pc_action(action_label: &str) -> Result<(), String> {
-    let mut st = load_state();
-    if st.aborted {
-        let reason = st
-            .abort_reason
-            .unwrap_or_else(|| "Usuario presionó Escape".to_string());
-        return Err(format!(
-            "Control PC detenido por el usuario ({reason}). Detén cualquier herramienta pc_* y avisa al usuario."
-        ));
-    }
-    let now = now_ms();
-    let was_active = st.active && (now - st.updated_at_ms) < IDLE_TIMEOUT_MS;
-    st.active = true;
-    st.action_label = action_label.chars().take(72).collect();
-    st.updated_at_ms = now;
-    save_state(&st);
+    let (was_active, saved_label) = update_state(|st| {
+        if st.aborted {
+            let reason = st
+                .abort_reason
+                .clone()
+                .unwrap_or_else(|| "Usuario presionó Escape".to_string());
+            return (
+                false,
+                Err(format!(
+                    "Control PC detenido por el usuario ({reason}). Detén cualquier herramienta pc_* y avisa al usuario."
+                )),
+            );
+        }
+        if st.paused_by_user {
+            let reason = st
+                .pause_reason
+                .clone()
+                .unwrap_or_else(|| "Usuario movió el ratón".to_string());
+            return (
+                false,
+                Err(format!(
+                    "Control PC pausado por intervención humana ({reason}). Cede el control y espera a que el usuario indique continuar."
+                )),
+            );
+        }
+        let now = now_ms();
+        let prev = st.active && (now - st.updated_at_ms) < IDLE_TIMEOUT_MS;
+        st.active = true;
+        st.action_label = action_label.chars().take(72).collect();
+        st.updated_at_ms = now;
+        (true, Ok((prev, st.action_label.clone())))
+    })?;
 
     #[cfg(target_os = "windows")]
     {
         if !win_ffi::send_pulse_to_tray() {
-            win_wndproc::activate_local_overlay(0, &st.action_label);
+            win_wndproc::activate_local_overlay(0, &saved_label);
         }
         if !was_active {
             std::thread::sleep(std::time::Duration::from_millis(45));
         }
     }
     #[cfg(not(target_os = "windows"))]
-    let _ = was_active;
+    let _ = (was_active, saved_label);
 
     check_not_aborted()
 }

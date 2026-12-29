@@ -4,6 +4,46 @@
 use crate::readability::ui_px;
 use super::*;
 
+// Blends the theme canvas with the active pet's accent hue so the assistant chat
+// top scroll fade matches the pet's backdrop instead of the unrelated theme color.
+pub(super) fn blend_pet_scrim_color(
+    bg: gpui::Hsla,
+    pet_rgb: u32,
+    mono: bool,
+    is_dark: bool,
+) -> gpui::Hsla {
+    if mono {
+        return gpui::Hsla { alpha: 1.0, ..bg };
+    }
+    let h = bg.hue.into_positive_degrees() / 360.0;
+    let s = bg.saturation.clamp(0.0, 1.0);
+    let l = bg.lightness.clamp(0.0, 1.0);
+    let (br, bg_g, bb) = if s <= 1e-6 {
+        (l, l, l)
+    } else {
+        let q = if l < 0.5 { l * (1.0 + s) } else { l + s - l * s };
+        let p = 2.0 * l - q;
+        let ch = |mut t: f32| -> f32 {
+            if t < 0.0 { t += 1.0; }
+            if t > 1.0 { t -= 1.0; }
+            if t < 1.0 / 6.0 { p + (q - p) * 6.0 * t }
+            else if t < 0.5 { q }
+            else if t < 2.0 / 3.0 { p + (q - p) * (2.0 / 3.0 - t) * 6.0 }
+            else { p }
+        };
+        (ch(h + 1.0 / 3.0), ch(h), ch(h - 1.0 / 3.0))
+    };
+    let aura = rgb(pet_rgb);
+    let mix = if is_dark { 0.18 } else { 0.13 };
+    let blended = gpui::Rgba::new(
+        (br * (1.0 - mix) + aura.red * mix).clamp(0.0, 1.0),
+        (bg_g * (1.0 - mix) + aura.green * mix).clamp(0.0, 1.0),
+        (bb * (1.0 - mix) + aura.blue * mix).clamp(0.0, 1.0),
+        1.0,
+    );
+    gpui::rgb_to_hsla(blended)
+}
+
 // Taper the scrim in the gutters so scrolling leaves no line beside the glass.
 pub(super) fn chat_scrim(
     background: gpui::Hsla,
@@ -283,7 +323,7 @@ impl AgentCockpitApp {
         );
         let preset_state = desktop_pet::presets::current_presets(cx);
         let pending = !self.pending_approvals.is_empty();
-        let live_state = desktop_pet::state(Some(thread), pending);
+        let live_state = desktop_pet::live_state(cx, Some(thread), pending);
         let pet_pose = if live_state == "idle" {
             preset_state.visual_pose()
         } else {
@@ -336,46 +376,31 @@ impl AgentCockpitApp {
             .gap_1p5()
             .pb_2()
             .border_b_1()
-            .border_color(pal.hairline)
+            .border_color(primary.opacity(if is_dark { 0.18 } else { 0.14 }))
             .child(
                 div()
-                    .id("chat-pet-toggle-desktop")
-                    .cursor_pointer()
-                    .aria_label(pet_tip)
-                    .tooltip(move |window, cx| make_wrapped_tooltip(pet_tip.into(), window, cx))
-                    .on_click(cx.listener(move |this, _, w, cx| {
-                        this.toggle_companion(profile_id, Some(thread_id), w, cx);
-                    }))
-                    .size(ui_px(halo_outer))
                     .flex_shrink_0()
-                    .rounded_full()
-                    .bg(primary.opacity(if is_out {
-                        if is_dark { 0.22 } else { 0.18 }
-                    } else if is_dark {
-                        0.12
-                    } else {
-                        0.10
-                    }))
-                    .border_1()
-                    .border_color(primary.opacity(if is_out { 0.55 } else { 0.22 }))
-                    .flex()
-                    .items_center()
-                    .justify_center()
-                    .child(
-                        div()
-                            .size(ui_px(halo_inner))
-                            .rounded_full()
-                            .bg(secondary.opacity(if is_dark { 0.14 } else { 0.12 }))
-                            .flex()
-                            .items_center()
-                            .justify_center()
-                            .child(desktop_pet::tracking_with_pose(
-                                &pet_id,
-                                pet_pose,
-                                pal.monochrome,
-                                side,
-                            )),
-                    ),
+                    .child(desktop_pet::render_pet_nest(
+                        desktop_pet::NestRenderConfig {
+                            id: "chat-pet-toggle-desktop",
+                            profile_id,
+                            pet_id: &pet_id,
+                            pet_pose,
+                            monochrome: pal.monochrome,
+                            side,
+                            halo_outer,
+                            halo_inner,
+                            primary,
+                            secondary,
+                            is_dark,
+                            is_out,
+                            pet_tip,
+                        },
+                        cx.listener(move |this, _, w, cx| {
+                            this.toggle_companion(profile_id, Some(thread_id), w, cx);
+                        }),
+                        cx,
+                    )),
             )
             .child(
                 h_flex()
@@ -601,6 +626,25 @@ impl AgentCockpitApp {
                                 ))
                             })
                             .child(if let Some(thread) = active.filter(|thread| !thread.turns.is_empty()) {
+                                let pet_top_scrim = if personal
+                                    && self.chat_list_state.scroll_px_offset_for_scrollbar().y.abs() > px(4.)
+                                {
+                                    let is_dark = cx.theme().is_dark();
+                                    let scrim_col = blend_pet_scrim_color(
+                                        bg_opaque,
+                                        self.active_bot().accent_rgb_u32(),
+                                        pal.monochrome,
+                                        is_dark,
+                                    );
+                                    let scrim_alpha = if chat_translucent || self.has_wallpaper() {
+                                        0.72
+                                    } else {
+                                        0.94
+                                    };
+                                    Some(chat_scrim(scrim_col, scrim_alpha, 36., true))
+                                } else {
+                                    None
+                                };
                                 let feed = self.render_messages_feed(
                                     thread,
                                     left_gutter,
@@ -608,14 +652,17 @@ impl AgentCockpitApp {
                                     active_tasks_tid.is_some() || thread.is_assistant_bot,
                                     cx,
                                 );
+                                let wrapped_feed = div()
+                                    .relative()
+                                    .size_full()
+                                    .min_w_0()
+                                    .min_h_0()
+                                    .flex()
+                                    .flex_col()
+                                    .child(feed)
+                                    .when_some(pet_top_scrim, |el, scrim| el.child(scrim));
                                 if animate_dock_settle {
-                                    div()
-                                        .size_full()
-                                        .min_w_0()
-                                        .min_h_0()
-                                        .flex()
-                                        .flex_col()
-                                        .child(feed)
+                                    wrapped_feed
                                         .with_spring(
                                             ("chat-first-feed-in", anim_seq),
                                             gpui::SpringAnimation::new(dock_settle_spring())
@@ -628,7 +675,7 @@ impl AgentCockpitApp {
                                         )
                                         .into_any_element()
                                 } else {
-                                    feed.into_any_element()
+                                    wrapped_feed.into_any_element()
                                 }
                             } else {
                                 // Empty Chat (regular AND Assistant Chat): cleanly centered both
@@ -1327,5 +1374,21 @@ impl AgentCockpitApp {
                     ),
             )
     }
+}
 
+#[cfg(test)]
+mod scrim_tests {
+    use super::blend_pet_scrim_color;
+    use gpui::rgb;
+
+    #[test]
+    fn pet_scrim_shifts_toward_pet_accent_and_stays_opaque() {
+        let teal_bg = gpui::rgb_to_hsla(rgb(0x162426));
+        let coral_pet = 0xff8267;
+        let tinted = blend_pet_scrim_color(teal_bg, coral_pet, false, true);
+        let mono = blend_pet_scrim_color(teal_bg, coral_pet, true, true);
+        assert!((tinted.alpha - 1.0).abs() < 1e-4);
+        assert!((mono.alpha - 1.0).abs() < 1e-4);
+        assert_ne!(tinted.hue, mono.hue);
+    }
 }

@@ -1,4 +1,5 @@
 //! Panel derecho de herramientas y selector de vistas (estilo tarjeta flotante unificada).
+// cockpit-size: Right-panel switcher menu renders all tool panels, badges, and mode dispatch closures in one view.
 
 use crate::readability::ui_px;
 use super::*;
@@ -221,6 +222,9 @@ impl AgentCockpitApp {
                             .on_click(cx.listener(|this, _, _, cx| {
                                 this.right_panel_menu_open = false;
                                 this.right_panel_open = false;
+                                orchestrator_runtime::ui_sounds::play(
+                                    orchestrator_runtime::ui_sounds::SoundCue::PanelClose,
+                                );
                                 cx.notify();
                             })),
                     ),

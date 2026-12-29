@@ -1,4 +1,5 @@
 //! Implementación raíz `Render` de `AgentCockpitApp`: layout principal, redimensionado y atajos.
+// cockpit-size: Root GPUI Render composes glass chrome, panels, overlays, and keyboard dispatch over shared window state.
 
 use crate::readability::ui_px;
 use super::*;
@@ -556,7 +557,13 @@ impl Render for AgentCockpitApp {
                 .active_thread_ref()
                 .is_some_and(|t| !t.turns.is_empty());
         let chat_scrolled_up = has_chat_bottom_fade && self.chat_is_scrolled_up();
+        let active_is_assistant_bot = self
+            .active_thread_ref()
+            .is_some_and(|t| t.is_assistant_bot);
+        // Assistant chats keep the pet perched header above the scroll area and paint
+        // their own pet-tinted scrim directly beneath the pet instead of cutting the top aura.
         let chat_scrolled_from_top = has_chat_bottom_fade
+            && !active_is_assistant_bot
             && self.split_thread.is_none()
             && self.chat_list_state.scroll_px_offset_for_scrollbar().y.abs() > px(4.);
         let top_fade_alpha = if !chat_scrolled_from_top {

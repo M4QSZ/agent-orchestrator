@@ -4,6 +4,9 @@ impl AgentCockpitApp {
     /// Mueve un chat a la papelera (recuperable durante 15 días antes de purgarse).
     pub(in crate::app) fn delete_thread(&mut self, thread_id: ThreadId, cx: &mut Context<Self>) {
         self.trash_thread_without_snapshot(thread_id);
+        orchestrator_runtime::ui_sounds::play(
+            orchestrator_runtime::ui_sounds::SoundCue::ItemTrash,
+        );
         self.sync_tray_attention_badge();
         self.save_workspace_snapshot();
         cx.notify();
@@ -54,6 +57,11 @@ impl AgentCockpitApp {
         if let Some(t) = self.threads.iter_mut().find(|t| t.id == thread_id) {
             t.trashed_at = None;
             restored_dir = Some(t.working_dir.clone());
+        }
+        if restored_dir.is_some() {
+            orchestrator_runtime::ui_sounds::play(
+                orchestrator_runtime::ui_sounds::SoundCue::ItemRestore,
+            );
         }
         if let Some(dir) = restored_dir
             && !is_general_chat_dir(&dir)

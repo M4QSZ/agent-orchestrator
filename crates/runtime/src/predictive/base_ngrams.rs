@@ -398,21 +398,26 @@ pub fn predict_base_ngram(draft: &str, prefer_spanish: bool) -> Option<String> {
         let prev2_raw = prev2_orig.map(crate::predictive::spanish_grammar::strip_opening_punct);
         let p1 = fold_spanish(&prev1_low);
         let p2 = prev2_raw.map(|s| fold_spanish(&s.to_lowercase()));
-        let is_es = looks_spanish_pair(prev2_orig, prev1_orig);
-        let is_en = looks_english_pair(prev2_orig, prev1_orig);
+        let draft_is_es = crate::autocomplete_usage::detect_draft_prefer_spanish(
+            trimmed_start,
+            "",
+            prefer_spanish,
+        );
+        let is_es = draft_is_es || looks_spanish_pair(prev2_orig, prev1_orig);
+        let is_en = !draft_is_es && looks_english_pair(prev2_orig, prev1_orig);
         let is_homograph = matches!(p1.as_str(), "he" | "has");
         let (tri_banks, bi_banks): (&[&[(&str, &str, &str)]], &[&[(&str, &str)]]) =
-            if is_en && !is_es {
+            if is_en && !draft_is_es {
                 (&[BASE_TRIGRAMS_EN], &[BASE_BIGRAMS_EN])
-            } else if is_es && !is_en {
+            } else if is_es && draft_is_es {
                 (&[BASE_TRIGRAMS_ES], &[BASE_BIGRAMS_ES])
             } else if is_homograph {
-                if prefer_spanish {
+                if draft_is_es {
                     (&[BASE_TRIGRAMS_ES], &[BASE_BIGRAMS_ES])
                 } else {
                     (&[BASE_TRIGRAMS_EN], &[BASE_BIGRAMS_EN])
                 }
-            } else if prefer_spanish {
+            } else if draft_is_es {
                 (&[BASE_TRIGRAMS_ES], &[BASE_BIGRAMS_ES])
             } else {
                 (&[BASE_TRIGRAMS_EN], &[BASE_BIGRAMS_EN])
@@ -497,21 +502,26 @@ pub fn predict_base_ngram(draft: &str, prefer_spanish: bool) -> Option<String> {
     let p1 = fold_spanish(&prev1_low);
     let p2 = prev2_raw.map(|s| fold_spanish(&s.to_lowercase()));
     let partial_fold = fold_spanish(&partial.to_lowercase());
-    let is_es = looks_spanish_pair(prev2_orig, prev1_orig);
-    let is_en = looks_english_pair(prev2_orig, prev1_orig);
+    let draft_is_es = crate::autocomplete_usage::detect_draft_prefer_spanish(
+        trimmed_start,
+        "",
+        prefer_spanish,
+    );
+    let is_es = draft_is_es || looks_spanish_pair(prev2_orig, prev1_orig);
+    let is_en = !draft_is_es && looks_english_pair(prev2_orig, prev1_orig);
     let is_homograph = matches!(p1.as_str(), "he" | "has");
     let (tri_banks, bi_banks): (&[&[(&str, &str, &str)]], &[&[(&str, &str)]]) =
-        if is_en && !is_es {
+        if is_en && !draft_is_es {
             (&[BASE_TRIGRAMS_EN], &[BASE_BIGRAMS_EN])
-        } else if is_es && !is_en {
+        } else if is_es && draft_is_es {
             (&[BASE_TRIGRAMS_ES], &[BASE_BIGRAMS_ES])
         } else if is_homograph {
-            if prefer_spanish {
+            if draft_is_es {
                 (&[BASE_TRIGRAMS_ES], &[BASE_BIGRAMS_ES])
             } else {
                 (&[BASE_TRIGRAMS_EN], &[BASE_BIGRAMS_EN])
             }
-        } else if prefer_spanish {
+        } else if draft_is_es {
             (&[BASE_TRIGRAMS_ES], &[BASE_BIGRAMS_ES])
         } else {
             (&[BASE_TRIGRAMS_EN], &[BASE_BIGRAMS_EN])
@@ -607,6 +617,112 @@ pub fn predict_base_ngram(draft: &str, prefer_spanish: bool) -> Option<String> {
         }
     }
     None
+}
+
+/// Devuelve hasta `limit` continuaciones base (cold-start) ordenadas para ES o EN.
+/// Permite a `lm/mixer.rs` inyectar múltiples candidatos con probabilidad decreciente en vez de 1 solo.
+pub fn predict_base_ngram_candidates(draft: &str, prefer_spanish: bool, limit: usize) -> Vec<String> {
+    if limit == 0 {
+        return Vec::new();
+    }
+    let mut out: Vec<String> = Vec::with_capacity(limit);
+    if let Some(first) = predict_base_ngram(draft, prefer_spanish) {
+        out.push(first);
+    }
+    if out.len() >= limit {
+        return out;
+    }
+    let trimmed_start = draft.trim_start();
+    if trimmed_start.is_empty() {
+        return out;
+    }
+    let ends_with_space = draft.ends_with(char::is_whitespace);
+    let tokens: Vec<&str> = trimmed_start.split_whitespace().collect();
+    if tokens.is_empty() || (!ends_with_space && tokens.len() < 2) {
+        return out;
+    }
+    let draft_is_es = crate::autocomplete_usage::detect_draft_prefer_spanish(
+        trimmed_start,
+        "",
+        prefer_spanish,
+    );
+    let (prev2_orig, prev1_orig, partial_opt) = if ends_with_space {
+        (
+            (tokens.len() >= 2).then(|| tokens[tokens.len() - 2]),
+            *tokens.last().unwrap_or(&""),
+            None,
+        )
+    } else {
+        let partial = *tokens.last().unwrap_or(&"");
+        if partial.chars().count() < 2 || !partial.chars().all(char::is_alphabetic) {
+            return out;
+        }
+        (
+            (tokens.len() >= 3).then(|| tokens[tokens.len() - 3]),
+            tokens[tokens.len() - 2],
+            Some((partial, fold_spanish(&partial.to_lowercase()))),
+        )
+    };
+    let prev1_raw = crate::predictive::spanish_grammar::strip_opening_punct(prev1_orig);
+    let prev2_raw = prev2_orig.map(crate::predictive::spanish_grammar::strip_opening_punct);
+    let p1 = fold_spanish(&prev1_raw.to_lowercase());
+    let p2 = prev2_raw.map(|s| fold_spanish(&s.to_lowercase()));
+    let prior_tokens = if ends_with_space {
+        &tokens[..]
+    } else {
+        &tokens[..tokens.len().saturating_sub(1)]
+    };
+
+    let mut push_if_valid = |cont: &str| {
+        if out.len() >= limit {
+            return;
+        }
+        if !passes_grammar_guard(prev2_raw, prev1_raw, cont) {
+            return;
+        }
+        let first_w = cont.split_whitespace().next().unwrap_or("");
+        let tense_ok = if draft_is_es {
+            sentence_tense_coherence(prior_tokens, first_w) > -80
+        } else {
+            english_sentence_tense_coherence(prior_tokens, first_w) > -80
+        };
+        if !tense_ok {
+            return;
+        }
+        let cand = if let Some((partial, ref pfold)) = partial_opt {
+            let cf = fold_spanish(&cont.to_lowercase());
+            let pc = partial.chars().count();
+            if !cf.starts_with(pfold) || cont.chars().count() <= pc {
+                return;
+            }
+            cont.chars().skip(pc).collect::<String>()
+        } else {
+            cont.to_string()
+        };
+        if !cand.is_empty() && !out.iter().any(|x| x.eq_ignore_ascii_case(&cand)) {
+            out.push(cand);
+        }
+    };
+
+    if let Some(ref p2_k) = p2 {
+        let tris = if draft_is_es {
+            lookup_extended_trigram_candidates(p2_k, &p1)
+        } else {
+            lookup_en_extended_trigram_candidates(p2_k, &p1)
+        };
+        for c in tris {
+            push_if_valid(c);
+        }
+    }
+    let bis = if draft_is_es {
+        lookup_extended_bigram_candidates(&p1)
+    } else {
+        lookup_en_extended_bigram_candidates(&p1)
+    };
+    for c in bis {
+        push_if_valid(c);
+    }
+    out
 }
 
 /// Si `draft_before_word` + `completed_word` forma una frase obvia con continuación multi-palabra

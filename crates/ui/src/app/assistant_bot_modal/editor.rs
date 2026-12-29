@@ -65,10 +65,12 @@ impl AgentCockpitApp {
             .map(|g| settings_section(g, tile_bg, fpal.hairline))
             .child(
                 div()
-                    .size(ui_px(64.))
+                    .size(ui_px(74.))
                     .flex_shrink_0()
                     .rounded_full()
                     .bg(accent.opacity(if pal.is_dark { 0.14 } else { 0.10 }))
+                    .border_1()
+                    .border_color(accent.opacity(0.28))
                     .flex()
                     .items_center()
                     .justify_center()
@@ -77,10 +79,10 @@ impl AgentCockpitApp {
                             id,
                             preset_state.visual_pose(),
                             pal.monochrome,
-                            60.,
+                            64.,
                         )
                     } else {
-                        pet_art::icon(None, draft.accent_rgb_u32(), 32.)
+                        pet_art::icon(None, draft.accent_rgb_u32(), 34.)
                     }),
             )
             .child(

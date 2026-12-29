@@ -10,10 +10,15 @@ pub(super) mod chat_manager;
 #[cfg(any(test, target_os = "linux"))]
 pub(super) mod embedded;
 mod native;
+pub(super) mod nest_view;
 mod placement;
+pub(super) mod portal;
 pub(super) mod presets;
 mod stage;
+pub(super) mod status;
 pub(super) use art::{beta_raster, has_art, icon, picker, simple, tracking_with_pose};
+pub(super) use nest_view::{NestRenderConfig, render_pet_nest};
+pub(super) use status::live_state;
 
 pub(super) const MEMORY_ICON_SVG: &[u8] = br#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M12 5a3 3 0 1 0-5.997.125 4 4 0 0 0-2.526 5.77 4 4 0 0 0 .556 6.588A4 4 0 1 0 12 18Z"/><path d="M12 5a3 3 0 1 1 5.997.125 4 4 0 0 1 2.526 5.77 4 4 0 0 1-.556 6.588A4 4 0 1 1 12 18Z"/><path d="M15 13a4.5 4.5 0 0 1-3-4 4.5 4.5 0 0 1-3 4"/><path d="M12 18v-5"/></svg>"#;
 
@@ -33,6 +38,21 @@ pub(super) fn effective_pet_id(bot: &PersonalBotConfig) -> String {
         return beta.id();
     }
     simple::Simple::resolve(bot.pet_id(), bot.accent_rgb_u32()).id()
+}
+
+pub(super) fn play_sound_for_pet(
+    owner: &WeakEntity<AgentCockpitApp>,
+    thread: ThreadId,
+    pet_id: &str,
+    cue: orchestrator_runtime::ui_sounds::SoundCue,
+    cx: &gpui::App,
+) {
+    let profile_id = owner
+        .upgrade()
+        .and_then(|o| o.read(cx).bot_profile_id_for_thread(thread))
+        .unwrap_or(0);
+    let shape = simple::Simple::parse(pet_id).map(|p| p.shape);
+    orchestrator_runtime::ui_sounds::play_pet_shaped(cue, profile_id, shape);
 }
 
 // Icon-only or legacy profiles resolve to a smooth vector pet on the desktop.
@@ -60,6 +80,7 @@ fn icon_only_desktop_pet_only_changes_with_its_appearance() {
     assert!(simple::Simple::parse(&effective_pet_id(&bot)).is_some());
 }
 
+#[allow(dead_code)]
 pub(super) fn state(thread: Option<&ChatThread>, approval: bool) -> &'static str {
     if approval {
         return "permission";
@@ -148,16 +169,32 @@ pub(super) struct Binding {
     slot: usize,
 }
 
+pub(super) struct PetLiveVoiceSnap {
+    pub active: bool,
+    pub dive_in: bool,
+    pub state: orchestrator_runtime::live_voice::LiveVoiceState,
+    pub mic_active: bool,
+    pub output_transcript: String,
+    pub notice: Option<String>,
+    pub error: Option<String>,
+    pub pending_confirm: Option<String>,
+    pub paused_by_user: bool,
+}
+
 pub(super) struct DesktopPet {
     owner: WeakEntity<AgentCockpitApp>,
     main: gpui::AnyWindowHandle,
+    profile: u64,
     thread: ThreadId,
     pet: String,
     name: String,
     last_state: (&'static str, bool),
+    last_live_voice: (bool, orchestrator_runtime::live_voice::LiveVoiceState, usize),
     input: Entity<InputState>,
     notice: Option<String>,
     reviewing: Option<PendingApproval>,
+    voice_recorder: Option<orchestrator_runtime::voice::VoiceRecorder>,
+    voice_busy: bool,
     _slot: Option<placement::Slot>,
     preference: placement::Preference,
     stage: stage::Stage,
@@ -174,6 +211,9 @@ impl AgentCockpitApp {
         if let Err(error) = placement::Preference::new(Some(&data), "cockpit", profile).forget() {
             self.bot_notice = Some(error.to_string());
         }
+        if !cx.reduce_motion() {
+            portal::mark_arrived(profile, cx);
+        }
         cx.notify();
     }
 
@@ -188,7 +228,7 @@ impl AgentCockpitApp {
             .filter(|bot| bot.enabled && self.embedded_profiles.contains(&bot.profile_id))
             .map(|bot| {
                 let pet_id = effective_pet_id(bot);
-                let status = self
+                let thread_info = self
                     .threads
                     .iter()
                     .find(|th| {
@@ -198,8 +238,8 @@ impl AgentCockpitApp {
                                 .bot_for_thread(th.id)
                                 .is_some_and(|b| b.profile_id == bot.profile_id)
                     })
-                    .and_then(ChatThread::status);
-                (bot.profile_id, pet_id, status)
+                    .map(|th| (th.id, th.status(), th.is_running()));
+                (bot.profile_id, pet_id, thread_info)
             })
             .collect();
         if ids.is_empty() {
@@ -256,6 +296,7 @@ impl AgentCockpitApp {
     ) {
         #[cfg(target_os = "linux")]
         if self.embedded_profiles.contains(&profile) {
+            self.play_pet_profile_sound(profile, orchestrator_runtime::ui_sounds::SoundCue::PetHide);
             self.hide_embedded_pet(profile, cx);
             return;
         }
@@ -268,19 +309,60 @@ impl AgentCockpitApp {
             })
         });
         if let Some(tid) = existing_tid
-            && let Some(binding) = self.desktop_pets.remove(&tid)
+            && let Some(binding) = self.desktop_pets.get(&tid)
         {
             let handle = binding.handle;
-            let data = orchestrator_runtime::skills::app_data_dir();
-            if let Err(error) = placement::Preference::new(Some(&data), "cockpit", profile).forget() {
-                self.bot_notice = Some(error.to_string());
+            let view = binding.view.clone();
+            let already_returning = view
+                .upgrade()
+                .is_some_and(|pet| pet.read(cx).stage.is_returning());
+            if already_returning {
+                // Rapid click while flying home: reverse smoothly and pop right back out.
+                self.play_pet_profile_sound(profile, orchestrator_runtime::ui_sounds::SoundCue::PetAppear);
+                let nest_spawn = portal::nest_rect_in_window(profile, window, cx);
+                let data = orchestrator_runtime::skills::app_data_dir();
+                let _ = placement::Preference::new(Some(&data), "cockpit", profile).remember(false);
+                if !cx.reduce_motion() {
+                    portal::begin_launch(profile, cx);
+                }
+                let reduced = cx.reduce_motion();
+                window.defer(cx, move |main_w, cx| {
+                    let area = main_w.display(cx).map(|d| d.visible_bounds()).unwrap_or_else(|| main_w.bounds());
+                    let _ = cx.update_window(handle, |_, pet_w, cx| {
+                        let _ = view.update(cx, |pet, cx| {
+                            pet.cancel_return_and_relaunch(nest_spawn.map(|(_, r)| r), area, reduced, pet_w, cx);
+                        });
+                    });
+                });
+                cx.notify();
+                return;
+            }
+            self.play_pet_profile_sound(profile, orchestrator_runtime::ui_sounds::SoundCue::PetHide);
+            if cx.reduce_motion() {
+                self.desktop_pets.remove(&tid);
+                portal::clear_anim(profile, cx);
+                let data = orchestrator_runtime::skills::app_data_dir();
+                if let Err(error) = placement::Preference::new(Some(&data), "cockpit", profile).forget() {
+                    self.bot_notice = Some(error.to_string());
+                }
+                window.defer(cx, move |_, cx| {
+                    let _ = cx.update_window(handle, |_, window, _| window.remove_window());
+                });
+                cx.notify();
+                return;
             }
             window.defer(cx, move |_, cx| {
-                let _ = cx.update_window(handle, |_, window, _| window.remove_window());
+                let updated = cx.update_window(handle, |_, pet_w, cx| {
+                    let _ = view.update(cx, |pet, cx| pet.begin_return_to_nest(pet_w, cx));
+                });
+                if updated.is_err() {
+                    portal::mark_arrived(profile, cx);
+                }
             });
             cx.notify();
             return;
         }
+        self.play_pet_profile_sound(profile, orchestrator_runtime::ui_sounds::SoundCue::PetAppear);
         self.open_companion(profile, thread_id, window, cx);
     }
 
@@ -313,6 +395,19 @@ impl AgentCockpitApp {
         }
     }
 
+    pub(super) fn play_pet_profile_sound(
+        &self,
+        profile: u64,
+        cue: orchestrator_runtime::ui_sounds::SoundCue,
+    ) {
+        let shape = self
+            .assistant_bots
+            .iter()
+            .find(|bot| bot.profile_id == profile)
+            .and_then(|bot| simple::Simple::parse(&effective_pet_id(bot)).map(|p| p.shape));
+        orchestrator_runtime::ui_sounds::play_pet_shaped(cue, profile, shape);
+    }
+
     pub(super) fn toggle_pet_preset(
         &mut self,
         preset: presets::PetPreset,
@@ -321,6 +416,11 @@ impl AgentCockpitApp {
     ) {
         presets::toggle_global_preset(preset, cx);
         self.sync_pet_preset_instructions(target_thread, cx);
+        let profile = target_thread
+            .or(self.active_thread)
+            .and_then(|tid| self.bot_profile_id_for_thread(tid))
+            .unwrap_or(0);
+        self.play_pet_profile_sound(profile, orchestrator_runtime::ui_sounds::SoundCue::PetPreset);
         cx.notify();
     }
 
@@ -341,6 +441,9 @@ impl AgentCockpitApp {
                 if pref.saved().is_none() && let Err(error) = pref.remember(false) {
                     self.bot_notice = Some(error.to_string());
                 }
+                if !cx.reduce_motion() {
+                    portal::begin_launch(profile, cx);
+                }
             }
             self.embedded_pet.get_or_insert_with(Default::default);
             cx.notify();
@@ -357,6 +460,17 @@ impl AgentCockpitApp {
             });
             return;
         }
+        let animate_launch = restored.is_none() && !cx.reduce_motion();
+        let nest_spawn = animate_launch
+            .then(|| portal::nest_rect_in_window(profile, window, cx))
+            .flatten();
+        if animate_launch {
+            portal::begin_launch(profile, cx);
+            orchestrator_runtime::ui_sounds::play_pet(
+                orchestrator_runtime::ui_sounds::SoundCue::PetChirp,
+                profile,
+            );
+        }
         let owner = cx.entity();
         let main = window.window_handle();
         window.defer(cx, move |window, cx| {
@@ -371,7 +485,23 @@ impl AgentCockpitApp {
             let (slot, lease) = placement::reserve(Some(&data), fallback);
             let preference = placement::Preference::new(Some(&data), "cockpit", profile);
             let pinned = preference.saved().unwrap_or(false);
-            let options = stage::options(window, cx, slot);
+            let area = window
+                .display(cx)
+                .or_else(|| cx.displays().into_iter().next())
+                .map(|d| d.visible_bounds())
+                .unwrap_or_else(|| window.bounds());
+            let (spawn_override, launch_flight) = if let Some((_, nest_rect)) = nest_spawn {
+                let side = px(96.);
+                let from = stage::clamp_inside(
+                    gpui::Bounds::centered_at(nest_rect.center(), gpui::size(side, side)),
+                    area,
+                );
+                let to = portal::launch_target(nest_rect, area, side);
+                (Some(from), Some(portal::StageFlight::launch(from, to, false, 1.0)))
+            } else {
+                (None, None)
+            };
+            let options = stage::options_at(window, cx, slot, spawn_override);
             let mut view = None;
             let result = cx.open_window(options, |window, cx| {
                 native::setup(window);
@@ -383,9 +513,15 @@ impl AgentCockpitApp {
                         let app = owner.read(cx);
                         let pending = !app.pending_approvals.is_empty();
                         let thread = app.threads.iter().find(|t| t.id == this.thread && !t.is_trashed());
+                        let lv = (
+                            app.live_voice.is_active(),
+                            app.live_voice.state,
+                            app.live_voice.output_transcript.len(),
+                        );
                         // A collapsed pet does not render the streamed transcript.
                         if this.stage.open || this.reviewing.is_some() || thread.is_none()
-                            || this.last_state != (state(thread, pending), pending)
+                            || this.last_state != (live_state(cx, thread, pending), pending)
+                            || this.last_live_voice != lv
                             || app.bot_for_thread(this.thread).is_none_or(|bot|
                                 !bot.enabled || bot.display_name() != this.name || !same_desktop_pet(bot, &this.pet))
                         {
@@ -401,16 +537,20 @@ impl AgentCockpitApp {
                     DesktopPet {
                         owner: owner.downgrade(),
                         main,
+                        profile,
                         thread,
                         pet,
                         name,
                         last_state: ("idle", false),
+                        last_live_voice: (false, orchestrator_runtime::live_voice::LiveVoiceState::Disconnected, 0),
                         input,
                         notice: None,
                         reviewing: None,
+                        voice_recorder: None,
+                        voice_busy: false,
                         _slot: lease,
                         preference,
-                        stage: stage::Stage::restored(pinned),
+                        stage: stage::Stage::with_launch(pinned, launch_flight),
                     }
                 });
                 view = Some(panel.downgrade());
@@ -489,9 +629,9 @@ impl AgentCockpitApp {
             routing_reason: None,
         });
         if !enqueue {
-            orchestrator_runtime::ui_sounds::play_pet(
-                orchestrator_runtime::ui_sounds::SoundCue::PetChirp,
+            self.play_pet_profile_sound(
                 profile_id,
+                orchestrator_runtime::ui_sounds::SoundCue::PetChirp,
             );
             self.pop_and_run_next_queued(id, cx);
         }
@@ -502,16 +642,207 @@ impl AgentCockpitApp {
 }
 
 impl DesktopPet {
-    fn play_react_sound(&self, cx: &gpui::App) {
-        let profile_id = self
+    pub(super) fn step_portal_flight(
+        &mut self,
+        now: std::time::Instant,
+        w: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Option<u64> {
+        let flight = self.stage.flight?;
+        let sample = flight.sample_at(now);
+        self.stage.flight_visuals = Some((sample.scale, sample.opacity));
+        portal::place_flight(w, &sample, flight.global, cx);
+        if !sample.done {
+            self.stage.on_flight_tick();
+            cx.notify();
+            return Some(16);
+        }
+        self.stage.flight = None;
+        self.stage.flight_visuals = None;
+        match flight.kind {
+            portal::FlightKind::Launch => {
+                self.stage.finish_launch_hop(flight.going_right(), w, cx, now);
+                cx.notify();
+                Some(16)
+            }
+            portal::FlightKind::Return { profile, thread } => {
+                let _ = self.owner.update(cx, |app, cx| {
+                    app.desktop_pets.remove(&thread);
+                    cx.notify();
+                });
+                portal::mark_arrived(profile, cx);
+                orchestrator_runtime::ui_sounds::play_pet(
+                    orchestrator_runtime::ui_sounds::SoundCue::PetReact,
+                    profile,
+                );
+                w.remove_window();
+                Some(60)
+            }
+        }
+    }
+
+    pub(super) fn begin_return_to_nest(&mut self, w: &mut Window, cx: &mut Context<Self>) {
+        if self.stage.is_returning() {
+            return;
+        }
+        self.voice_recorder = None;
+        if let Err(error) = self.preference.forget() {
+            self.notice = Some(error.to_string());
+            cx.notify();
+            return;
+        }
+        if cx.reduce_motion() {
+            let thread = self.thread;
+            let _ = self.owner.update(cx, |app, cx| {
+                app.desktop_pets.remove(&thread);
+                cx.notify();
+            });
+            portal::clear_anim(self.profile, cx);
+            w.remove_window();
+            return;
+        }
+        portal::begin_return(self.profile, cx);
+        self.stage.begin_return_flight(self.profile, self.thread, w, self.main, cx);
+        w.blur(cx);
+        cx.notify();
+    }
+
+    pub(super) fn cancel_return_and_relaunch(
+        &mut self,
+        nest_rect: Option<gpui::Bounds<gpui::Pixels>>,
+        area: gpui::Bounds<gpui::Pixels>,
+        reduced: bool,
+        w: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.stage.flight = None;
+        self.stage.flight_visuals = None;
+        if !reduced && let Some(nest) = nest_rect {
+            let from = w.bounds();
+            let to = portal::launch_target(nest, area, px(96.));
+            self.stage.flight = Some(portal::StageFlight::launch(from, to, false, 1.0));
+        }
+        cx.notify();
+    }
+
+    pub(super) fn toggle_voice_recording(&mut self, w: &mut Window, cx: &mut Context<Self>) {
+        if self.voice_busy {
+            return;
+        }
+        if let Some(rec) = self.voice_recorder.take() {
+            self.voice_busy = true;
+            self.notice = None;
+            cx.notify();
+            let (proxy, fast_reflexes, pc_control) = self
+                .owner
+                .upgrade()
+                .map(|o| {
+                    let app = o.read(cx);
+                    (
+                        app.vpn_proxy().map(str::to_string),
+                        app.live_voice.config.voice_fast_reflexes,
+                        app.pc_control,
+                    )
+                })
+                .unwrap_or((None, false, false));
+            let task = cx.background_spawn(async move {
+                orchestrator_runtime::voice::stop_and_transcribe(rec, proxy.as_deref())
+            });
+            let input = self.input.clone();
+            cx.spawn_in(w, async move |weak, cx| {
+                let res = task.await;
+                let _ = weak.update_in(cx, |this, window, cx| {
+                    this.voice_busy = false;
+                    match res {
+                        Ok(text) => {
+                            let existing = input.read(cx).value().to_string();
+                            if existing.trim().is_empty()
+                                && fast_reflexes
+                                && let Some(reflex) = orchestrator_runtime::voice::execute_quick_voice_command(&text, pc_control)
+                            {
+                                this.notice = Some(match reflex {
+                                    Ok(msg) => format!("🎙 {text} → {msg}"),
+                                    Err(err) => err,
+                                });
+                                cx.notify();
+                                return;
+                            }
+                            let merged = if existing.trim().is_empty() {
+                                text
+                            } else if existing.ends_with(char::is_whitespace) {
+                                format!("{existing}{text}")
+                            } else {
+                                format!("{existing} {text}")
+                            };
+                            input.update(cx, |inp, cx| {
+                                inp.set_value(merged, window, cx);
+                                inp.focus(window, cx);
+                            });
+                        }
+                        Err(err) => {
+                            this.notice = Some(err);
+                        }
+                    }
+                    cx.notify();
+                });
+            })
+            .detach();
+            return;
+        }
+        match orchestrator_runtime::voice::VoiceRecorder::start() {
+            Ok(rec) => {
+                self.voice_recorder = Some(rec);
+                self.notice = None;
+            }
+            Err(err) => {
+                self.notice = Some(err);
+            }
+        }
+        cx.notify();
+    }
+
+    pub(super) fn toggle_live_voice(&mut self, cx: &mut Context<Self>) {
+        let thread = self.thread;
+        let opened_modal = self
             .owner
-            .upgrade()
-            .and_then(|o| o.read(cx).bot_profile_id_for_thread(self.thread))
-            .unwrap_or(0);
-        orchestrator_runtime::ui_sounds::play_pet(
-            orchestrator_runtime::ui_sounds::SoundCue::PetReact,
-            profile_id,
-        );
+            .update(cx, |app, cx| app.toggle_live_voice_for_thread(Some(thread), cx))
+            .unwrap_or(false);
+        if opened_modal {
+            let _ = cx.update_window(self.main, |_, window, _| window.activate());
+        }
+        cx.notify();
+    }
+
+    pub(super) fn toggle_dive_in(&mut self, cx: &mut Context<Self>) {
+        let thread = self.thread;
+        let opened_modal = self
+            .owner
+            .update(cx, |app, cx| app.toggle_dive_in_for_thread(Some(thread), cx))
+            .unwrap_or(false);
+        if opened_modal {
+            let _ = cx.update_window(self.main, |_, window, _| window.activate());
+        }
+        cx.notify();
+    }
+
+    pub(super) fn resume_dive_in(&mut self, cx: &mut Context<Self>) {
+        let _ = self
+            .owner
+            .update(cx, |app, cx| app.resume_dive_in_after_pause(cx));
+        cx.notify();
+    }
+
+    pub(super) fn toggle_live_voice_mic(&mut self, cx: &mut Context<Self>) {
+        let _ = self.owner.update(cx, |app, cx| app.toggle_live_voice_mic(cx));
+        cx.notify();
+    }
+
+    pub(super) fn play_sound(
+        &self,
+        cue: orchestrator_runtime::ui_sounds::SoundCue,
+        cx: &gpui::App,
+    ) {
+        play_sound_for_pet(&self.owner, self.thread, &self.pet, cue, cx);
     }
 
     fn visit(&mut self, cx: &mut Context<Self>) {
@@ -695,8 +1026,46 @@ impl Render for DesktopPet {
             self.reviewing = None;
         }
         let global = !app.pending_approvals.is_empty();
-        let action = state(thread, global);
-        self.last_state = (action, global);
+        let dive_in_on = app.live_voice.is_active() && app.live_voice.dive_in_active;
+        let pending_confirm = if dive_in_on {
+            orchestrator_runtime::pc_overlay::pending_confirmation().map(|g| g.summary)
+        } else {
+            None
+        };
+        let paused_by_user = if dive_in_on {
+            let ov = orchestrator_runtime::pc_overlay::load_state();
+            ov.paused_by_user || ov.aborted
+        } else {
+            false
+        };
+        let live_voice = PetLiveVoiceSnap {
+            active: app.live_voice.is_active(),
+            dive_in: app.live_voice.dive_in_active,
+            state: app.live_voice.state,
+            mic_active: app.live_voice.mic_active,
+            output_transcript: app.live_voice.output_transcript.clone(),
+            notice: app.live_voice.notice.clone(),
+            error: app.live_voice.error.clone(),
+            pending_confirm,
+            paused_by_user,
+        };
+        self.last_live_voice = (
+            live_voice.active,
+            live_voice.state,
+            live_voice.output_transcript.len(),
+        );
+        let raw_action = live_state(cx, thread, global);
+        let action = if !global && live_voice.active {
+            match live_voice.state {
+                orchestrator_runtime::live_voice::LiveVoiceState::Speaking => "greet",
+                orchestrator_runtime::live_voice::LiveVoiceState::Connecting
+                | orchestrator_runtime::live_voice::LiveVoiceState::ExecutingTool => "thinking",
+                _ => raw_action,
+            }
+        } else {
+            raw_action
+        };
+        self.last_state = (raw_action, global);
         let mono = app.theme_monochrome_accent;
         let accent = if mono {
             cx.theme().muted_foreground
@@ -713,6 +1082,7 @@ impl Render for DesktopPet {
                 global,
                 memory_count,
                 english,
+                &live_voice,
                 window,
                 cx,
             );
@@ -750,6 +1120,14 @@ impl Render for DesktopPet {
                 "Permiso global pendiente, independiente del chat.",
             )
             .into()
+        } else if live_voice.active && !live_voice.output_transcript.trim().is_empty() {
+            clip_chars(live_voice.output_transcript.trim(), 2400)
+        } else if live_voice.active
+            && let Some(note) = live_voice.notice.as_deref().filter(|s| !s.trim().is_empty())
+        {
+            clip_chars(note, 2400)
+        } else if let Some(err) = live_voice.error.as_deref().filter(|s| !s.trim().is_empty()) {
+            clip_chars(err, 2400)
         } else if let Some(status) = managed_status {
             if action == "thinking" {
                 status
@@ -767,6 +1145,7 @@ impl Render for DesktopPet {
             global,
             memory_count,
             english,
+            &live_voice,
             window,
             cx,
         )

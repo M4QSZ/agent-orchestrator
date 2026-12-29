@@ -210,6 +210,10 @@ impl AgentCockpitApp {
             }
         }
         self.spaces.active = id;
+        orchestrator_runtime::ui_sounds::play(
+            orchestrator_runtime::ui_sounds::SoundCue::SpaceSwitch,
+        );
+        orchestrator_runtime::ui_sounds::suppress_nav_for_ms(160);
         self.project_hub_dir = None;
         if !keep_modal {
             self.active_modal = None;

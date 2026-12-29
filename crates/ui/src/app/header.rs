@@ -1,4 +1,5 @@
 //! Barra superior de cabecera con acciones rápidas, paneles y barra de arrastre.
+// cockpit-size: Top titlebar layout couples drag-region geometry, window controls, breadcrumb pills, and panel toggles.
 
 use crate::readability::ui_px;
 use super::*;
@@ -179,6 +180,9 @@ impl AgentCockpitApp {
                                         .on_click(cx.listener(|this, _, _, cx| {
                                             this.sidebar_open = true;
                                             this.sidebar_auto_collapsed = false;
+                                            orchestrator_runtime::ui_sounds::play(
+                                                orchestrator_runtime::ui_sounds::SoundCue::PanelOpen,
+                                            );
                                             this.save_workspace_snapshot();
                                             cx.notify();
                                         })),
@@ -444,12 +448,18 @@ impl AgentCockpitApp {
                                         this.right_panel_open = false;
                                         this.right_panel_menu_open = false;
                                         this.native_browser.hide_all();
+                                        orchestrator_runtime::ui_sounds::play(
+                                            orchestrator_runtime::ui_sounds::SoundCue::PanelClose,
+                                        );
                                     } else {
                                         this.set_right_panel_mode(state::RightPanelMode::Menu);
                                         this.right_panel_open = true;
                                         this.right_panel_tab_seq =
                                             this.right_panel_tab_seq.wrapping_add(1);
                                         this.native_browser.hide_all();
+                                        orchestrator_runtime::ui_sounds::play(
+                                            orchestrator_runtime::ui_sounds::SoundCue::PanelOpen,
+                                        );
                                     }
                                     cx.notify();
                                 })),

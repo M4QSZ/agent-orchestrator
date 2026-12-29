@@ -57,3 +57,28 @@ fn suggests_word_corrections_while_typing_before_space() {
     let qeu_chips = suggest_word_corrections("qeu", 3, true, &[], &ignored, 3);
     assert_eq!(qeu_chips.first().map(|c| c.replacement.as_str()), Some("que"));
 }
+
+#[test]
+fn strict_es_en_isolation_and_distance2_symspell_autocorrect() {
+    let ignored = HashSet::new();
+    // In Spanish mode, English-only exact typos like `teh` or `wroking` must NOT autocorrect to English prose.
+    let teh_es = autocorrect_committed_word("mira teh ", 9, true, &[], &ignored);
+    assert!(
+        teh_es.as_ref().is_none_or(|m| m.replacement != "the"),
+        "Spanish mode must never autocorrect to English `the`: {teh_es:?}"
+    );
+    let wroking_es = autocorrect_committed_word("esto wroking ", 13, true, &[], &ignored);
+    assert!(
+        wroking_es.as_ref().is_none_or(|m| m.replacement != "working"),
+        "Spanish mode must never autocorrect to English `working`: {wroking_es:?}"
+    );
+
+    // SymSpell distance-2 auto-correction on long unambiguous Spanish & English typos.
+    let dist2_es = autocorrect_committed_word("revisa la confguracon ", 22, true, &[], &ignored)
+        .expect("expected distance-2 Spanish correction for confguracon");
+    assert_eq!(dist2_es.replacement, "configuración");
+
+    let dist2_en = autocorrect_committed_word("improve perfroance ", 19, false, &[], &ignored)
+        .expect("expected distance-2 English correction for perfroance");
+    assert_eq!(dist2_en.replacement, "performance");
+}

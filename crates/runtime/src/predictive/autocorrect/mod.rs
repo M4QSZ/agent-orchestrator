@@ -7,6 +7,7 @@
 //!   identificadores `camelCase` / `ALLCAPS`, comillas invertidas y palabras rechazadas.
 
 mod lexicon;
+mod symspell;
 #[cfg(test)]
 mod tests;
 
@@ -181,12 +182,13 @@ fn is_valid_known_word(folded: &str, extra_vocab: &[&str]) -> bool {
 }
 
 fn exact_typo_lookup(folded: &str, prefer_spanish: bool) -> Option<&'static str> {
-    let (first, second) = if prefer_spanish {
-        (lexicon::EXACT_TYPOS_ES, lexicon::EXACT_TYPOS_EN)
+    let primary = if prefer_spanish {
+        lexicon::EXACT_TYPOS_ES
     } else {
-        (lexicon::EXACT_TYPOS_EN, lexicon::EXACT_TYPOS_ES)
+        lexicon::EXACT_TYPOS_EN
     };
-    for table in [first, second] {
+    // Strict language isolation: check ONLY the active language + shared dev typos (never opposite-language prose).
+    for table in [primary, lexicon::EXACT_TYPOS_SHARED] {
         if let Some(&(_, fix)) = table.iter().find(|&&(k, _)| k == folded)
             && fold_spanish(fix) != folded
         {
@@ -218,9 +220,57 @@ fn is_inflection_pair(a: &str, b: &str) -> bool {
     same_stem_plural || same_stem_gender
 }
 
+fn extract_prev_word(before_token: &str) -> Option<&str> {
+    before_token
+        .split_whitespace()
+        .last()
+        .map(|w| w.trim_matches(|c: char| !c.is_alphabetic()))
+        .filter(|w| w.chars().count() >= 2)
+}
+
+/// Ajuste de coste por bigrama previo y concordancia gramatical para desambiguar candidatos cercanos.
+fn context_bigram_delta(prev_word: Option<&str>, candidate: &str, prefer_spanish: bool) -> f32 {
+    let Some(prev) = prev_word else {
+        return 0.0;
+    };
+    let mut delta = 0.0f32;
+    let g = crate::predictive::bilingual_grammar_score(None, prev, candidate);
+    if g <= -80 {
+        delta += 0.42;
+    } else if g >= 25 {
+        delta -= 0.14;
+    }
+    let cand_fold = fold_spanish(candidate);
+    let bigram_cands = if prefer_spanish {
+        crate::predictive::es_lexicon::lookup_extended_bigram_candidates(&fold_spanish(prev))
+    } else {
+        crate::predictive::en_lexicon::lookup_extended_bigram_candidates(&prev.to_ascii_lowercase())
+    };
+    if bigram_cands.iter().any(|c| {
+        c.split_whitespace()
+            .next()
+            .is_some_and(|first| fold_spanish(first) == cand_fold)
+    }) {
+        delta -= 0.24;
+    }
+    delta
+}
+
+fn upsert_ranked(ranked: &mut Vec<(String, f32)>, cand: &str, cost: f32) {
+    let cf = fold_spanish(cand);
+    if let Some(existing) = ranked.iter_mut().find(|(w, _)| fold_spanish(w) == cf) {
+        if cost < existing.1 {
+            *existing = (cand.to_string(), cost);
+        }
+    } else {
+        ranked.push((cand.to_string(), cost));
+    }
+}
+
 /// Rankea correcciones candidatas `(palabra, coste)` para una palabra potencialmente mal escrita.
 fn rank_corrections(
     token: &str,
+    prev_word: Option<&str>,
     prefer_spanish: bool,
     extra_vocab: &[&str],
     ignored: &HashSet<String>,
@@ -239,10 +289,11 @@ fn rank_corrections(
     }
     let char_len = folded.chars().count();
     // Para palabras de 3 letras solo aceptamos tabla exacta o transposición adyacente en diccionario.
-    let (primary, secondary) = if prefer_spanish {
-        (lexicon::COMMON_ES, lexicon::COMMON_EN)
+    // Strict ES/EN isolation: never scan the opposite language dictionary for corrections.
+    let primary = if prefer_spanish {
+        lexicon::COMMON_ES
     } else {
-        (lexicon::COMMON_EN, lexicon::COMMON_ES)
+        lexicon::COMMON_EN
     };
     let consider = |ranked: &mut Vec<(String, f32)>, cand: &str, lang_bias: f32| {
         let cf = fold_spanish(cand);
@@ -256,44 +307,45 @@ fn rank_corrections(
             if char_len <= 3 && cost > 0.60 {
                 return;
             }
-            cost += lang_bias;
-            if let Some(existing) = ranked.iter_mut().find(|(w, _)| fold_spanish(w) == cf) {
-                if cost < existing.1 {
-                    *existing = (cand.to_string(), cost);
-                }
-            } else {
-                ranked.push((cand.to_string(), cost));
-            }
+            cost = (cost + lang_bias + context_bigram_delta(prev_word, cand, prefer_spanish))
+                .max(0.15);
+            upsert_ranked(ranked, cand, cost);
         }
     };
     for &w in primary {
         consider(&mut ranked, w, 0.0);
     }
-    // Si el diccionario compacto no produjo un acierto claro, consultar el top-12k comprimido (ES o EN).
+    // Índice SymSpell O(1) estrictamente por idioma (distancia 1, y distancia 2 para palabras >= 6 chars).
     let best_so_far = ranked
         .iter()
         .map(|(_, c)| *c)
         .fold(f32::INFINITY, f32::min);
-    if char_len >= 4 && best_so_far > 0.70 {
-        let top_words = if prefer_spanish {
-            crate::predictive::es_lexicon::top_words_for_autocorrect()
-        } else {
-            crate::predictive::en_lexicon::top_words_for_autocorrect()
-        };
-        for (idx, w) in top_words.iter().enumerate() {
-            if w.len().abs_diff(folded.len()) > 3 {
+    if char_len >= 4 && best_so_far > 0.68 {
+        let max_dist = if char_len >= 6 { 2 } else { 1 };
+        for (cand, dist, rank) in symspell::lookup_symspell(&folded, prefer_spanish, max_dist, 14) {
+            let cf = fold_spanish(cand);
+            if cf == folded || is_inflection_pair(&folded, &cf) {
                 continue;
             }
-            // Ligero sesgo por frecuencia para preferir palabras cotidianas frente a términos raros.
-            let freq_bias = 0.03 + (idx as f32 / 120_000.0);
-            consider(&mut ranked, w.as_str(), freq_bias);
+            if dist == 1 {
+                let freq_bias = 0.02 + (rank as f32 / 120_000.0);
+                consider(&mut ranked, cand, freq_bias);
+            } else if dist == 2 && char_len >= 6 && rank < 8_000 {
+                let cost = (1.18
+                    + (rank as f32 / 40_000.0)
+                    + context_bigram_delta(prev_word, cand, prefer_spanish))
+                .max(0.85);
+                upsert_ranked(&mut ranked, cand, cost);
+            }
         }
     }
-    for &w in secondary {
-        consider(&mut ranked, w, 0.12);
-    }
     for &w in extra_vocab {
-        if w.chars().count() >= 4 && w.chars().all(char::is_alphabetic) && !is_likely_typo(w, 1) {
+        if w.chars().count() >= 4
+            && w.chars().all(char::is_alphabetic)
+            && !is_likely_typo(w, 1)
+            && !(prefer_spanish && crate::predictive::is_english_only_prose_word(w))
+            && !(!prefer_spanish && crate::predictive::is_spanish_only_prose_word(w))
+        {
             consider(&mut ranked, w, 0.05);
         }
     }
@@ -332,10 +384,11 @@ pub fn suggest_word_corrections(
     if should_skip_token(token, &before[..word_start]) {
         return Vec::new();
     }
-    let ranked = rank_corrections(token, prefer_spanish, extra_vocab, ignored);
+    let prev_word = extract_prev_word(&before[..word_start]);
+    let ranked = rank_corrections(token, prev_word, prefer_spanish, extra_vocab, ignored);
     ranked
         .into_iter()
-        .filter(|(_, cost)| *cost <= 1.25)
+        .filter(|(_, cost)| *cost <= 1.45)
         .take(limit)
         .map(|(cand, _)| {
             let fixed = preserve_case(token, &cand);
@@ -380,20 +433,28 @@ pub fn autocorrect_committed_word(
     if should_skip_token(token, &before_trigger[..word_start]) {
         return None;
     }
-    let ranked = rank_corrections(token, prefer_spanish, extra_vocab, ignored);
+    let prev_word = extract_prev_word(&before_trigger[..word_start]);
+    let ranked = rank_corrections(token, prev_word, prefer_spanish, extra_vocab, ignored);
     let (best, best_cost) = ranked.first()?;
-    // Solo autocorregir en automático si la confianza es alta (tabla exacta, transposición o tecla adyacente).
-    let max_auto_cost = if token.chars().count() <= 3 { 0.60 } else { 1.00 };
+    let token_chars = token.chars().count();
+    // Alta confianza para distancia 1; distancia 2 permitida solo en palabras largas (>= 6 chars) con ganador claro.
+    let max_auto_cost = if token_chars <= 3 {
+        0.60
+    } else if token_chars >= 6 {
+        1.38
+    } else {
+        1.00
+    };
     if *best_cost > max_auto_cost {
         return None;
     }
-    // Si hay un segundo candidato casi empatado en palabras cortas (<5), no adivinar automáticamente.
-    if let Some((_, second_cost)) = ranked.get(1)
-        && token.chars().count() < 5
-        && *best_cost > 0.35
-        && (*second_cost - *best_cost) < 0.15
-    {
-        return None;
+    if let Some((_, second_cost)) = ranked.get(1) {
+        if token_chars < 5 && *best_cost > 0.35 && (*second_cost - *best_cost) < 0.15 {
+            return None;
+        }
+        if *best_cost > 1.05 && (*second_cost - *best_cost) < 0.18 {
+            return None;
+        }
     }
     let replacement = preserve_case(token, best);
     if replacement == token {

@@ -90,6 +90,7 @@ pub fn load_store_in(base_dir: &Path, lang: Lang) -> Option<NgramStore> {
         trigrams: HashMap::new(),
         fourgrams: HashMap::new(),
         backfilled,
+        triggers: super::triggers::TriggerIndex::default(),
     };
     for id in 0..vocab_len {
         let k = take_str(&mut cur)?;

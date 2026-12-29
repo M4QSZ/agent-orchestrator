@@ -129,7 +129,7 @@ fn is_sentence_dot_boundary(text: &str, dot_idx: usize) -> bool {
 }
 
 /// Splits text into sentences on `\n`, `!`, `?`, `;`, and `.` only when `.` is a real sentence boundary.
-pub(super) fn split_sentences_preserving_dots(text: &str) -> Vec<&str> {
+pub(crate) fn split_sentences_preserving_dots(text: &str) -> Vec<&str> {
     let mut out = Vec::new();
     let mut start = 0usize;
     for (idx, ch) in text.char_indices() {
@@ -180,7 +180,9 @@ pub fn suggest_bilingual_continuation(
     if clause.is_empty() {
         return None;
     }
-    let effective_es = detect_draft_prefer_spanish(clause, last_ai_text, ui_prefer_spanish);
+    // Detect language on the FULL draft first (not only the short trailing clause after `,`),
+    // so a Spanish sentence never flips to English after a comma or shared technical term.
+    let effective_es = detect_draft_prefer_spanish(trimmed, last_ai_text, ui_prefer_spanish);
     // Strict language isolation: never fall back to the opposite language table.
     let tables: [&[(&str, &str)]; 2] = if is_non_dev_chat {
         if effective_es {

@@ -157,10 +157,11 @@ pub fn curated_fallback_suggestion(draft: &str, prefer_spanish: bool) -> Option<
         return None;
     }
     let effective_es = detect_draft_prefer_spanish(trimmed, "", prefer_spanish);
-    let lists: [&[&str]; 2] = if effective_es {
-        [CURATED_DEV_PHRASES_ES, CURATED_DEV_PHRASES_EN]
+    // Strict ES/EN isolation: never fall back to the opposite-language curated list.
+    let lists: [&[&str]; 1] = if effective_es {
+        [CURATED_DEV_PHRASES_ES]
     } else {
-        [CURATED_DEV_PHRASES_EN, CURATED_DEV_PHRASES_ES]
+        [CURATED_DEV_PHRASES_EN]
     };
     match_curated_in_lists(trimmed, trimmed_chars, &lists)
 }
@@ -173,10 +174,11 @@ pub fn curated_general_fallback_suggestion(draft: &str, prefer_spanish: bool) ->
         return None;
     }
     let effective_es = detect_draft_prefer_spanish(trimmed, "", prefer_spanish);
-    let lists: [&[&str]; 2] = if effective_es {
-        [CURATED_GENERAL_PHRASES_ES, CURATED_GENERAL_PHRASES_EN]
+    // Strict ES/EN isolation: never fall back to the opposite-language curated list.
+    let lists: [&[&str]; 1] = if effective_es {
+        [CURATED_GENERAL_PHRASES_ES]
     } else {
-        [CURATED_GENERAL_PHRASES_EN, CURATED_GENERAL_PHRASES_ES]
+        [CURATED_GENERAL_PHRASES_EN]
     };
     match_curated_in_lists(trimmed, trimmed_chars, &lists)
 }

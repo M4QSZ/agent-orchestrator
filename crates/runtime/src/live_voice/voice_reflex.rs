@@ -78,6 +78,15 @@ pub fn is_emergency_stop_utterance(raw: &str) -> bool {
     )
 }
 
+fn strip_folded_prefix(cleaned: &str, low: &str, prefix: &str) -> Option<String> {
+    if !low.starts_with(prefix) {
+        return None;
+    }
+    let prefix_chars = prefix.chars().count();
+    let rest: String = cleaned.chars().skip(prefix_chars).collect();
+    Some(rest.trim().to_string())
+}
+
 /// Attempts to map a short spoken command into an instant zero-LLM-latency [`VoiceReflex`].
 /// Returns `None` for complex multi-step or conversational utterances so the reasoning model handles them.
 pub fn parse_voice_reflex(raw: &str) -> Option<VoiceReflex> {
@@ -129,7 +138,7 @@ pub fn parse_voice_reflex(raw: &str) -> Option<VoiceReflex> {
             let k = if cfg!(target_os = "macos") { "cmd+]" } else { "alt+right" };
             Some((k.to_string(), "Forward"))
         }
-        "press enter" | "hit enter" | "enter" | "pulsa enter" | "enviar" => Some(("enter".into(), "Enter")),
+        "press enter" | "hit enter" | "enter" | "pulsa enter" => Some(("enter".into(), "Enter")),
         "press escape" | "escape" | "pulsa escape" => Some(("escape".into(), "Escape")),
         "next window" | "switch window" | "siguiente ventana" => {
             let k = if cfg!(target_os = "macos") { "cmd+tab" } else { "alt+tab" };
@@ -158,8 +167,9 @@ pub fn parse_voice_reflex(raw: &str) -> Option<VoiceReflex> {
 
     // 3. Direct app launch ("open <app>" / "abre <app>" — max 4 words so we don't catch essays).
     for prefix in ["open ", "launch ", "abre ", "abrir "] {
-        if let Some(rest) = low.strip_prefix(prefix) {
-            let target_raw = cleaned[prefix.len()..].trim();
+        if let Some(rest) = low.strip_prefix(prefix)
+            && let Some(target_raw) = strip_folded_prefix(&cleaned, &low, prefix)
+        {
             let words = target_raw.split_whitespace().count();
             if words >= 1
                 && words <= 4
@@ -169,7 +179,7 @@ pub fn parse_voice_reflex(raw: &str) -> Option<VoiceReflex> {
                 && !rest.starts_with("una ")
             {
                 return Some(VoiceReflex::LaunchApp {
-                    target: normalize_app_target(target_raw),
+                    target: normalize_app_target(&target_raw),
                 });
             }
         }
@@ -177,12 +187,11 @@ pub fn parse_voice_reflex(raw: &str) -> Option<VoiceReflex> {
 
     // 4. Direct window focus ("switch to <app>" / "focus <app>" / "cambia a <app>").
     for prefix in ["switch to ", "focus ", "go to ", "cambia a ", "cambiar a ", "ve a "] {
-        if low.starts_with(prefix) {
-            let query = cleaned[prefix.len()..].trim();
+        if let Some(query) = strip_folded_prefix(&cleaned, &low, prefix) {
             let words = query.split_whitespace().count();
             if words >= 1 && words <= 4 {
                 return Some(VoiceReflex::FocusWindow {
-                    query: normalize_app_target(query),
+                    query: normalize_app_target(&query),
                 });
             }
         }
@@ -199,26 +208,20 @@ pub fn parse_voice_reflex(raw: &str) -> Option<VoiceReflex> {
         "pulsa en ",
         "pulsa ",
     ] {
-        if low.starts_with(prefix) {
-            let target = cleaned[prefix.len()..].trim();
+        if let Some(target) = strip_folded_prefix(&cleaned, &low, prefix) {
             let words = target.split_whitespace().count();
             if words >= 1 && words <= 5 {
-                return Some(VoiceReflex::ClickTarget {
-                    target: target.to_string(),
-                });
+                return Some(VoiceReflex::ClickTarget { target });
             }
         }
     }
 
     // 6. Direct typing ("type <text>" / "escribe <text>").
     for prefix in ["type ", "write ", "escribe ", "escribir "] {
-        if low.starts_with(prefix) {
-            let text = cleaned[prefix.len()..].trim();
-            if !text.is_empty() {
-                return Some(VoiceReflex::TypeText {
-                    text: text.to_string(),
-                });
-            }
+        if let Some(text) = strip_folded_prefix(&cleaned, &low, prefix)
+            && !text.is_empty()
+        {
+            return Some(VoiceReflex::TypeText { text });
         }
     }
 
@@ -227,6 +230,9 @@ pub fn parse_voice_reflex(raw: &str) -> Option<VoiceReflex> {
 
 /// Executes a parsed [`VoiceReflex`] directly via Cockpit's low-latency OS layer (<20ms).
 pub fn execute_voice_reflex(reflex: &VoiceReflex) -> Result<String, String> {
+    if !matches!(reflex, VoiceReflex::Abort) {
+        crate::pc_overlay::check_not_aborted()?;
+    }
     match reflex {
         VoiceReflex::Abort => {
             crate::pc_overlay::abort_pc_control("Comando de voz: detener");

@@ -11,9 +11,13 @@ impl AgentCockpitApp {
         let sound_vol_now =
             orchestrator_runtime::ui_sounds::clamp_volume_pct(self.sound_volume_pct);
         let sound_micro_now = self.sound_micro_ui;
+        let sound_nav_now = self.sound_nav_ui;
+        let sound_pet_now = self.sound_pet_sfx;
         let sound_unfocused_now = self.sound_only_unfocused;
         let sound_title = crate::i18n::t("Sounds", "Sonidos");
         let micro_title = crate::i18n::t("Micro-interactions", "Micro-interacciones");
+        let nav_title = crate::i18n::t("Navigation & folders", "Navegación y carpetas");
+        let pet_title = crate::i18n::t("Desktop pets", "Mascotas de escritorio");
         let unfocused_title = crate::i18n::t("Unfocused alerts only", "Alertas sin foco");
 
         v_flex()
@@ -143,6 +147,94 @@ impl AgentCockpitApp {
                             this.save_workspace_snapshot();
                             cx.notify();
                         }))
+                        .into_any_element(),
+                    fg,
+                    muted,
+                ))
+                .child(settings_row(
+                    nav_title,
+                    Some(
+                        crate::i18n::t(
+                            "Chats, folders, panels, spaces, and tasks",
+                            "Chats, carpetas, paneles, espacios y tareas",
+                        )
+                        .into(),
+                    ),
+                    h_flex()
+                        .items_center()
+                        .gap_1p5()
+                        .child(
+                            Button::new("sound-test-nav-btn")
+                                .small()
+                                .ghost()
+                                .icon(LucideIconName::Play)
+                                .tooltip(crate::i18n::t("Test navigation cue", "Probar sonido de navegación"))
+                                .on_click(cx.listener(|this, _, _, _| {
+                                    orchestrator_runtime::ui_sounds::preview(
+                                        this.sound_pack,
+                                        orchestrator_runtime::ui_sounds::SoundCue::FolderExpand,
+                                    );
+                                })),
+                        )
+                        .child(
+                            settings_switch("sound-nav-ui", sound_nav_now, nav_title, is_dark)
+                                .on_click(cx.listener(|this, _, _, cx| {
+                                    this.sound_nav_ui = !this.sound_nav_ui;
+                                    this.sync_ui_sound_config();
+                                    if this.sound_nav_ui {
+                                        orchestrator_runtime::ui_sounds::preview(
+                                            this.sound_pack,
+                                            orchestrator_runtime::ui_sounds::SoundCue::FolderExpand,
+                                        );
+                                    }
+                                    this.save_workspace_snapshot();
+                                    cx.notify();
+                                })),
+                        )
+                        .into_any_element(),
+                    fg,
+                    muted,
+                ))
+                .child(settings_row(
+                    pet_title,
+                    Some(
+                        crate::i18n::t(
+                            "Purrs, snacks, grabs, greetings, and alerts",
+                            "Caricias, comida, arrastres, saludos y avisos",
+                        )
+                        .into(),
+                    ),
+                    h_flex()
+                        .items_center()
+                        .gap_1p5()
+                        .child(
+                            Button::new("sound-test-pet-btn")
+                                .small()
+                                .ghost()
+                                .icon(LucideIconName::Play)
+                                .tooltip(crate::i18n::t("Test pet cue", "Probar sonido de mascota"))
+                                .on_click(cx.listener(|this, _, _, _| {
+                                    orchestrator_runtime::ui_sounds::preview(
+                                        this.sound_pack,
+                                        orchestrator_runtime::ui_sounds::SoundCue::PetPurr,
+                                    );
+                                })),
+                        )
+                        .child(
+                            settings_switch("sound-pet-sfx", sound_pet_now, pet_title, is_dark)
+                                .on_click(cx.listener(|this, _, _, cx| {
+                                    this.sound_pet_sfx = !this.sound_pet_sfx;
+                                    this.sync_ui_sound_config();
+                                    if this.sound_pet_sfx {
+                                        orchestrator_runtime::ui_sounds::preview(
+                                            this.sound_pack,
+                                            orchestrator_runtime::ui_sounds::SoundCue::PetPurr,
+                                        );
+                                    }
+                                    this.save_workspace_snapshot();
+                                    cx.notify();
+                                })),
+                        )
                         .into_any_element(),
                     fg,
                     muted,

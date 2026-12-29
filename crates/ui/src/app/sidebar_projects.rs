@@ -223,6 +223,11 @@ impl AgentCockpitApp {
     pub(in crate::app) fn toggle_section_collapsed(&mut self, section_id: &str, cx: &mut Context<Self>) {
         if let Some(sec) = self.project_sections.iter_mut().find(|s| s.id == section_id) {
             sec.collapsed = !sec.collapsed;
+            orchestrator_runtime::ui_sounds::play(if sec.collapsed {
+                orchestrator_runtime::ui_sounds::SoundCue::FolderCollapse
+            } else {
+                orchestrator_runtime::ui_sounds::SoundCue::FolderExpand
+            });
             self.save_workspace_snapshot();
             cx.notify();
         }
@@ -252,6 +257,9 @@ impl AgentCockpitApp {
             dragged_section_id,
             target_section_id,
         ) {
+            orchestrator_runtime::ui_sounds::play(
+                orchestrator_runtime::ui_sounds::SoundCue::ItemDrop,
+            );
             self.save_workspace_snapshot();
             cx.notify();
         }
@@ -284,6 +292,43 @@ impl AgentCockpitApp {
         }
     }
 
+    pub(in crate::app) fn toggle_project_folder(
+        &mut self,
+        folder: PathBuf,
+        count: usize,
+        cx: &mut Context<Self>,
+    ) {
+        if count == 0 {
+            let changed = self.working_dir != folder || self.collapsed_folders.contains(&folder);
+            if self.working_dir != folder {
+                self.working_dir = folder.clone();
+                self.refresh_workspace_entries(cx);
+            }
+            self.collapsed_folders.remove(&folder);
+            if changed {
+                orchestrator_runtime::ui_sounds::play(
+                    orchestrator_runtime::ui_sounds::SoundCue::FolderExpand,
+                );
+            }
+        } else if self.collapsed_folders.contains(&folder) {
+            self.collapsed_folders.remove(&folder);
+            if self.working_dir != folder {
+                self.working_dir = folder.clone();
+                self.refresh_workspace_entries(cx);
+            }
+            orchestrator_runtime::ui_sounds::play(
+                orchestrator_runtime::ui_sounds::SoundCue::FolderExpand,
+            );
+        } else {
+            self.collapsed_folders.insert(folder);
+            orchestrator_runtime::ui_sounds::play(
+                orchestrator_runtime::ui_sounds::SoundCue::FolderCollapse,
+            );
+        }
+        self.save_workspace_snapshot();
+        cx.notify();
+    }
+
     pub(in crate::app) fn assign_project_to_section(
         &mut self,
         folder: &Path,
@@ -293,6 +338,9 @@ impl AgentCockpitApp {
         self.sync_open_projects_from_threads();
         let key = folder.display().to_string();
         assign_project_path_in_sections(&mut self.project_sections, &key, section_id);
+        orchestrator_runtime::ui_sounds::play(
+            orchestrator_runtime::ui_sounds::SoundCue::ItemDrop,
+        );
         self.save_workspace_snapshot();
         cx.notify();
     }
@@ -336,6 +384,9 @@ impl AgentCockpitApp {
             dragged,
             target,
         ) {
+            orchestrator_runtime::ui_sounds::play(
+                orchestrator_runtime::ui_sounds::SoundCue::ItemDrop,
+            );
             self.save_workspace_snapshot();
             cx.notify();
         }

@@ -825,6 +825,7 @@ impl AgentCockpitApp {
                         {
                             if self.bot_for_thread(t_id).is_some() {
                                 desktop_pet::chat_manager::clear_pet_notice(cx, t_id);
+                                desktop_pet::status::record_outcome(cx, t_id, !turn_ok, is_active);
                             }
                             self.notify_desktop_turn_outcome(
                                 t_id,
@@ -849,6 +850,7 @@ impl AgentCockpitApp {
                             );
                         }
                         self.save_workspace_snapshot_durable();
+                        self.sync_live_voice_context(cx);
                     }
                     return is_active;
                 }

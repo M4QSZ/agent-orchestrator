@@ -329,6 +329,11 @@ impl AgentCockpitApp {
             t.archived = false;
             t.archived_at = None;
         }
+        if next_completed {
+            orchestrator_runtime::ui_sounds::play(
+                orchestrator_runtime::ui_sounds::SoundCue::ItemComplete,
+            );
+        }
         self.remember_todo(index, Some(original), Some(self.todos[index].clone()), reopened, cx);
         self.sync_tray_attention_badge();
         self.save_workspace_snapshot();

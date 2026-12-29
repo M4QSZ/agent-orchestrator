@@ -99,6 +99,9 @@ impl AgentCockpitApp {
     pub(in crate::app) fn toggle_pin_thread(&mut self, thread_id: ThreadId, cx: &mut Context<Self>) {
         if let Some(t) = self.threads.iter_mut().find(|t| t.id == thread_id) {
             t.pinned = !t.pinned;
+            orchestrator_runtime::ui_sounds::play(
+                orchestrator_runtime::ui_sounds::SoundCue::ItemPin,
+            );
             self.save_workspace_snapshot();
             cx.notify();
         }
@@ -152,6 +155,11 @@ impl AgentCockpitApp {
                     .map(|t| t.id);
             }
         }
+        orchestrator_runtime::ui_sounds::play(if archived {
+            orchestrator_runtime::ui_sounds::SoundCue::ItemTrash
+        } else {
+            orchestrator_runtime::ui_sounds::SoundCue::ItemRestore
+        });
         self.save_workspace_snapshot();
         cx.notify();
     }
@@ -242,6 +250,9 @@ impl AgentCockpitApp {
                 return;
             }
             if reorder_thread_in_vec(&mut self.threads, dragged_id, target_id) {
+                orchestrator_runtime::ui_sounds::play(
+                    orchestrator_runtime::ui_sounds::SoundCue::ItemDrop,
+                );
                 self.save_workspace_snapshot();
                 cx.notify();
             }
@@ -288,6 +299,9 @@ impl AgentCockpitApp {
             changed = true;
         }
         if changed {
+            orchestrator_runtime::ui_sounds::play(
+                orchestrator_runtime::ui_sounds::SoundCue::ItemDrop,
+            );
             self.save_workspace_snapshot();
             cx.notify();
         }

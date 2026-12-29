@@ -19,7 +19,7 @@ mod symbols;
 mod tests;
 
 pub use blast::{blast_radius, cochange_neighbors, impacted_tests_hint};
-pub use graph::graph_query;
+pub use graph::{graph_call_path, graph_explore, graph_query};
 pub use highlight::{HighlightSpan, HighlightState, TokenKind, highlight_code_line, highlight_code_line_stateful};
 pub use repomap::build_or_load_repomap;
 pub use session_snapshot::{

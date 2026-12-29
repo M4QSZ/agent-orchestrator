@@ -60,6 +60,9 @@ pub fn start_session(
     crate::pc_overlay::set_guide_only(cfg.guide_only);
     crate::pc_overlay::set_dry_run(cfg.dry_run);
     screen_stream::set_custom_blackout_apps(cfg.privacy_blackout_apps.clone());
+    if ctx.pc_control_enabled {
+        crate::pc_overlay::clear_pc_control_abort();
+    }
 
     let openai_key = if cfg.backend == LiveVoiceBackend::OpenAiRealtime {
         Some(openai_realtime::resolve_openai_key(&cfg)?)
@@ -115,6 +118,16 @@ pub fn start_session(
     Ok(LiveVoiceHandle { cmd_tx, events: ev_rx })
 }
 
+struct OverlayCleanupGuard(bool);
+impl Drop for OverlayCleanupGuard {
+    fn drop(&mut self) {
+        crate::pc_overlay::set_voice_cursor_pulse(false);
+        if self.0 {
+            crate::pc_overlay::notify_stop_pc_control(false);
+        }
+    }
+}
+
 async fn run_session_loop(
     mut cfg: LiveVoiceConfig,
     byok_key: Option<String>,
@@ -156,7 +169,8 @@ async fn run_session_loop(
     };
 
     let (mic_tx, mic_rx) = flume::bounded::<Vec<u8>>(64);
-    let initial_mic_on = cfg.mode == LiveVoiceMode::Continuous;
+    let initial_mic_on = initial_ctx.auto_open_mic || cfg.mode == LiveVoiceMode::Continuous;
+    let _overlay_cleanup = OverlayCleanupGuard(initial_ctx.pc_control_enabled);
     let audio = match AudioEngine::start(mic_tx, initial_mic_on, cfg.speaker_echo_guard) {
         Ok(engine) => engine,
         Err(err) => {
@@ -278,7 +292,6 @@ async fn run_session_loop(
     if let Some((lic, sid, started)) = managed_session_info.take() {
         crate::license::report_managed_voice_usage(&lic, &sid, started.elapsed().as_secs());
     }
-    crate::pc_overlay::set_voice_cursor_pulse(false);
     audio.clear_playback();
     let _ = ev_tx.send(LiveVoiceEvent::StateChanged(LiveVoiceState::Disconnected));
 }

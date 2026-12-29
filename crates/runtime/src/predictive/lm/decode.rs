@@ -10,6 +10,7 @@ use crate::autocomplete_usage::fold_spanish;
 use crate::predictive::spanish_grammar::{
     bilingual_grammar_score, english_sentence_tense_coherence, sentence_tense_coherence,
 };
+use crate::predictive::{is_english_only_prose_word, is_spanish_only_prose_word};
 
 const MIN_FIRST_STEP_PROB: f32 = 0.055;
 const MIN_CHAIN_CUM_PROB: f32 = 0.025;
@@ -37,10 +38,29 @@ pub fn prob_to_pipeline_score(prob: f32, from_personal_or_cache: bool, word_coun
     (base + norm * span).round() as i32 + len_bonus
 }
 
-/// Predice completado de palabra o continuación de 1..4 palabras desde `store` + `cache`.
+/// Predice completado de palabra o continuación de 1..6 palabras desde `store` + `cache`.
 pub fn decode_draft(
     store_es: &NgramStore,
     store_en: &NgramStore,
+    cache: Option<&SessionCache>,
+    current_line: &str,
+    default_prefer_spanish: bool,
+) -> Option<LmPrediction> {
+    decode_draft_in_project(
+        store_es,
+        store_en,
+        None,
+        cache,
+        current_line,
+        default_prefer_spanish,
+    )
+}
+
+/// Variante consciente del proyecto activo (`project_store` interpolado con `store` + `cache`).
+pub fn decode_draft_in_project(
+    store_es: &NgramStore,
+    store_en: &NgramStore,
+    project_store: Option<&NgramStore>,
     cache: Option<&SessionCache>,
     current_line: &str,
     default_prefer_spanish: bool,
@@ -65,6 +85,7 @@ pub fn decode_draft(
         let ctx_displays: Vec<String> = tokens.iter().map(|(_, d)| d.clone()).collect();
         let (words, prob, personal_or_cache) = beam_continue(
             store,
+            project_store,
             cache,
             &ctx_keys,
             &ctx_displays,
@@ -106,6 +127,7 @@ pub fn decode_draft(
 
     let cands = mixed_next_candidates(
         store,
+        project_store,
         cache,
         &ctx_keys,
         Some(&partial_folded),
@@ -119,6 +141,12 @@ pub fn decode_draft(
     let ctx_refs: Vec<&str> = ctx_displays.iter().map(String::as_str).collect();
     let best = cands.into_iter().find(|c| {
         if c.prob < MIN_FIRST_STEP_PROB * 0.6 {
+            return false;
+        }
+        if lang == Lang::Es && is_english_only_prose_word(&c.display) {
+            return false;
+        }
+        if lang == Lang::En && is_spanish_only_prose_word(&c.display) {
             return false;
         }
         if let Some(p1) = prev1_disp
@@ -148,8 +176,16 @@ pub fn decode_draft(
     let mut total_prob = best.prob;
     let mut full_suffix = word_suffix;
     let mut word_count = 1usize;
-    if let Some((rest, rest_p, _)) =
-        beam_continue(store, cache, &next_ctx, &next_disp, None, lang, 4)
+    if let Some((rest, rest_p, _)) = beam_continue(
+        store,
+        project_store,
+        cache,
+        &next_ctx,
+        &next_disp,
+        None,
+        lang,
+        4,
+    )
         && (best.prob * rest_p >= MIN_CHAIN_CUM_PROB * 0.65
             || ((best.from_personal || best.from_cache) && rest_p >= CONFIDENT_STEP_PROB * 0.6))
     {
@@ -169,8 +205,10 @@ pub fn decode_draft(
     })
 }
 
+#[allow(clippy::too_many_arguments)]
 fn beam_continue(
     store: &NgramStore,
+    project_store: Option<&NgramStore>,
     cache: Option<&SessionCache>,
     ctx_keys: &[String],
     ctx_displays: &[String],
@@ -187,7 +225,16 @@ fn beam_continue(
 
     for step in 0..max_steps {
         let raw_opt = if step == 0 { raw_first_draft } else { None };
-        let cands = mixed_next_candidates(store, cache, &cur_keys, None, raw_opt, lang, 5);
+        let cands = mixed_next_candidates(
+            store,
+            project_store,
+            cache,
+            &cur_keys,
+            None,
+            raw_opt,
+            lang,
+            5,
+        );
         let prev1 = cur_disp.last().map(String::as_str);
         let prev2 = cur_disp.len().checked_sub(2).map(|i| cur_disp[i].as_str());
         let cur_refs: Vec<&str> = cur_disp.iter().map(String::as_str).collect();
@@ -204,6 +251,12 @@ fn beam_continue(
                 MIN_CHAIN_CUM_PROB / cum_prob.max(1e-4)
             };
             if c.prob < min_p || used.contains(&c.key) {
+                return false;
+            }
+            if lang == Lang::Es && is_english_only_prose_word(&c.display) {
+                return false;
+            }
+            if lang == Lang::En && is_spanish_only_prose_word(&c.display) {
                 return false;
             }
             if let Some(p1) = prev1

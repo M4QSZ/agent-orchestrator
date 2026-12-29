@@ -339,6 +339,10 @@ impl AgentCockpitApp {
             }
         }
         self.active_thread = Some(tid);
+        orchestrator_runtime::ui_sounds::play(
+            orchestrator_runtime::ui_sounds::SoundCue::ChatSwitch,
+        );
+        desktop_pet::status::acknowledge(cx, tid);
         self.media_view = None;
         self.media_visible_limit = media_panel::MEDIA_PAGE_SIZE;
         self.media_favorites_only = false;
@@ -437,6 +441,9 @@ impl AgentCockpitApp {
             self.attach_notice = Some(unavailable_project(crate::i18n::current()).into());
         }
         self.active_thread = None;
+        orchestrator_runtime::ui_sounds::play(
+            orchestrator_runtime::ui_sounds::SoundCue::ChatCreate,
+        );
         self.composer_dock_anim_at = None;
         self.welcome_scroll.set_offset(gpui::point(px(0.), px(0.)));
         let cur_dir = self.working_dir.clone();
@@ -460,6 +467,9 @@ impl AgentCockpitApp {
             self.attach_notice = Some(unavailable_project(crate::i18n::current()).into());
         }
         self.active_thread = None;
+        orchestrator_runtime::ui_sounds::play(
+            orchestrator_runtime::ui_sounds::SoundCue::ChatCreate,
+        );
         self.composer_dock_anim_at = None;
         self.welcome_scroll.set_offset(gpui::point(px(0.), px(0.)));
         self.apply_project_defaults_for_new_chat(&dir);

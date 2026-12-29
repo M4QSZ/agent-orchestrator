@@ -1,4 +1,5 @@
 //! Intérprete de comandos `/slash` y fusión de hilos restaurados en la interfaz.
+// cockpit-size: Central slash command dispatcher handles all chat commands against unified AgentCockpitApp state transitions.
 
 use super::*;
 
@@ -133,16 +134,69 @@ impl AgentCockpitApp {
             }
             "sound" => {
                 let raw = args.trim().to_ascii_lowercase();
+                let mut parts = raw.split_whitespace();
+                let head = parts.next().unwrap_or("");
+                let tail = parts.next().unwrap_or("");
                 if raw.is_empty() {
                     let st = if self.sound_enabled { "ON" } else { "OFF" };
+                    let nav = if self.sound_nav_ui { "ON" } else { "OFF" };
+                    let pets = if self.sound_pet_sfx { "ON" } else { "OFF" };
                     let vol = orchestrator_runtime::ui_sounds::clamp_volume_pct(self.sound_volume_pct);
                     self.command_result(
                         format!(
-                            "Sonidos: {st} · estilo: {} · volumen: {vol}%\nUso: /sound [on|off|subtle|tactile|synth|test|20..100]",
+                            "Sonidos: {st} · estilo: {} · vol: {vol}% · nav: {nav} · mascotas: {pets}\nUso: /sound [on|off|subtle|tactile|synth|nav on|off|pets on|off|test [ui|pet]|20..100]",
                             self.sound_pack.id()
                         ),
                         cx,
                     );
+                } else if matches!(head, "nav" | "ui" | "navegacion" | "navegación") {
+                    let next = match tail {
+                        "on" | "si" | "sí" | "1" => Some(true),
+                        "off" | "no" | "0" => Some(false),
+                        "" => Some(!self.sound_nav_ui),
+                        _ => None,
+                    };
+                    if let Some(enabled) = next {
+                        self.sound_nav_ui = enabled;
+                        self.sync_ui_sound_config();
+                        if enabled {
+                            orchestrator_runtime::ui_sounds::preview(
+                                self.sound_pack,
+                                orchestrator_runtime::ui_sounds::SoundCue::FolderExpand,
+                            );
+                        }
+                        self.save_workspace_snapshot();
+                        self.command_result(
+                            format!("Sonidos de navegación: {}.", if enabled { "ON" } else { "OFF" }),
+                            cx,
+                        );
+                    } else {
+                        self.command_result("Uso: /sound nav [on|off]".into(), cx);
+                    }
+                } else if matches!(head, "pets" | "pet" | "mascotas" | "mascota") {
+                    let next = match tail {
+                        "on" | "si" | "sí" | "1" => Some(true),
+                        "off" | "no" | "0" => Some(false),
+                        "" => Some(!self.sound_pet_sfx),
+                        _ => None,
+                    };
+                    if let Some(enabled) = next {
+                        self.sound_pet_sfx = enabled;
+                        self.sync_ui_sound_config();
+                        if enabled {
+                            orchestrator_runtime::ui_sounds::preview(
+                                self.sound_pack,
+                                orchestrator_runtime::ui_sounds::SoundCue::PetPurr,
+                            );
+                        }
+                        self.save_workspace_snapshot();
+                        self.command_result(
+                            format!("Sonidos de mascotas: {}.", if enabled { "ON" } else { "OFF" }),
+                            cx,
+                        );
+                    } else {
+                        self.command_result("Uso: /sound pets [on|off]".into(), cx);
+                    }
                 } else if matches!(raw.as_str(), "on" | "si" | "sí" | "1" | "activar") {
                     self.sound_enabled = true;
                     self.sync_ui_sound_config();
@@ -157,12 +211,16 @@ impl AgentCockpitApp {
                     self.sync_ui_sound_config();
                     self.save_workspace_snapshot();
                     self.command_result("Sonidos de Cockpit silenciados.".into(), cx);
-                } else if raw == "test" || raw == "probar" {
-                    orchestrator_runtime::ui_sounds::preview(
-                        self.sound_pack,
-                        orchestrator_runtime::ui_sounds::SoundCue::TurnComplete,
-                    );
-                    self.command_result(format!("Vista previa: {}.", self.sound_pack.id()), cx);
+                } else if head == "test" || head == "probar" {
+                    let cue = match tail {
+                        "ui" | "nav" | "carpeta" => orchestrator_runtime::ui_sounds::SoundCue::FolderExpand,
+                        "pet" | "pets" | "mascota" | "mascotas" => {
+                            orchestrator_runtime::ui_sounds::SoundCue::PetPurr
+                        }
+                        _ => orchestrator_runtime::ui_sounds::SoundCue::TurnComplete,
+                    };
+                    orchestrator_runtime::ui_sounds::preview(self.sound_pack, cue);
+                    self.command_result(format!("Vista previa ({}): {cue:?}.", self.sound_pack.id()), cx);
                 } else if let Some(pack) = orchestrator_runtime::ui_sounds::SoundPack::parse(&raw) {
                     self.sound_pack = pack;
                     self.sync_ui_sound_config();
@@ -184,7 +242,7 @@ impl AgentCockpitApp {
                     self.command_result(format!("Volumen de sonidos ajustado a {clamped}%."), cx);
                 } else {
                     self.command_result(
-                        "Uso: /sound [on|off|subtle|tactile|synth|test|20..100]".into(),
+                        "Uso: /sound [on|off|subtle|tactile|synth|nav on|off|pets on|off|test [ui|pet]|20..100]".into(),
                         cx,
                     );
                 }

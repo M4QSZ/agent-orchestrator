@@ -259,7 +259,7 @@ impl AgentCockpitApp {
                                         .on_click(cx.listener(|this, _, _, cx| {
                                             this.pc_control = !this.pc_control;
                                             this.persist_bridges();
-                                            this.sync_live_voice_context();
+                                            this.sync_live_voice_context(cx);
                                             this.save_workspace_snapshot();
                                             cx.notify();
                                         })),
@@ -498,18 +498,18 @@ impl AgentCockpitApp {
                                         h_flex()
                                             .items_center()
                                             .gap_1p5()
-                                            .child(if live_voice_on {
+                                            .child(if live_voice_on && self.live_voice.dive_in_active {
                                                 settings_danger_button(
                                                     "cc-start-voice",
                                                     crate::i18n::tr(
                                                         lang,
-                                                        "Stop Live Voice",
-                                                        "Detener Voz",
+                                                        "Stop Dive In",
+                                                        "Detener Dive In",
                                                     ),
                                                     is_dark,
                                                 )
                                                 .on_click(cx.listener(|this, _, _, cx| {
-                                                    this.toggle_live_voice(cx);
+                                                    let _ = this.toggle_dive_in_for_thread(None, cx);
                                                 }))
                                                 .into_any_element()
                                             } else {
@@ -521,11 +521,11 @@ impl AgentCockpitApp {
                                                     .icon(LucideIconName::Mic)
                                                     .label(crate::i18n::tr(
                                                         lang,
-                                                        "Start Live Voice",
-                                                        "Iniciar Voz",
+                                                        "Start Dive In",
+                                                        "Iniciar Dive In",
                                                     ))
                                                     .on_click(cx.listener(|this, _, _, cx| {
-                                                        this.toggle_live_voice(cx);
+                                                        let _ = this.toggle_dive_in_for_thread(None, cx);
                                                     }))
                                                     .into_any_element()
                                             })
@@ -568,7 +568,7 @@ impl AgentCockpitApp {
                                     let _ = live_voice::save_config(&this.live_voice.config);
                                     if let Some(ref h) = this.live_voice.handle {
                                         h.send(LiveVoiceCommand::SetComputerControl(
-                                            next && this.pc_control,
+                                            next && this.pc_control && this.live_voice.dive_in_active,
                                         ));
                                     }
                                     cx.notify();
@@ -587,9 +587,12 @@ impl AgentCockpitApp {
                                     is_dark,
                                 )
                                 .on_click(cx.listener(|this, _, _, cx| {
-                                    this.live_voice.config.voice_fast_reflexes =
-                                        !this.live_voice.config.voice_fast_reflexes;
+                                    let next = !this.live_voice.config.voice_fast_reflexes;
+                                    this.live_voice.config.voice_fast_reflexes = next;
                                     let _ = live_voice::save_config(&this.live_voice.config);
+                                    if let Some(ref h) = this.live_voice.handle {
+                                        h.send(LiveVoiceCommand::SetFastReflexes(next));
+                                    }
                                     cx.notify();
                                 }))
                                 .into_any_element(),

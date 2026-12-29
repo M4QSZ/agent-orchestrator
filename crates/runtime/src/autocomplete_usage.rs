@@ -31,7 +31,9 @@ mod vocab_data;
 mod words;
 
 pub use completion::complete_word_in_context;
-use continuation::split_sentences_preserving_dots;
+pub(crate) fn split_sentences_preserving_dots(text: &str) -> Vec<&str> {
+    continuation::split_sentences_preserving_dots(text)
+}
 pub use continuation::suggest_bilingual_continuation;
 pub use curated::{curated_fallback_suggestion, curated_general_fallback_suggestion};
 pub use filter::{contains_secret_or_pii, extract_clean_phrase, is_synthetic_internal_prompt};
@@ -227,6 +229,7 @@ impl AutocompleteUsage {
         if lm.migrate_from_usage_if_empty(&usage, true) > 0 {
             lm.save_in(base_dir);
         }
+        lm.seed_project_stores(&usage.phrases, true);
         usage.lm = std::sync::Arc::new(std::sync::RwLock::new(lm));
         usage
     }
@@ -266,6 +269,23 @@ impl AutocompleteUsage {
         last_ai_markdown: &str,
         prefer_spanish: bool,
     ) -> Option<crate::predictive::lm::LmPrediction> {
+        self.predict_bilingual_lm_in_project(
+            current_line,
+            "",
+            thread_user_phrases,
+            last_ai_markdown,
+            prefer_spanish,
+        )
+    }
+
+    pub fn predict_bilingual_lm_in_project(
+        &self,
+        current_line: &str,
+        active_project_dir: &str,
+        thread_user_phrases: &[String],
+        last_ai_markdown: &str,
+        prefer_spanish: bool,
+    ) -> Option<crate::predictive::lm::LmPrediction> {
         let lang = crate::predictive::lm::detect_sentence_lang(current_line, prefer_spanish);
         let cache = crate::predictive::lm::SessionCache::cached_for_turn(
             thread_user_phrases,
@@ -273,7 +293,7 @@ impl AutocompleteUsage {
             lang,
         );
         let guard = self.lm.read().ok()?;
-        guard.predict(current_line, cache.as_deref(), prefer_spanish)
+        guard.predict_in_project(current_line, active_project_dir, cache.as_deref(), prefer_spanish)
     }
 
     /// Limpia contaminación heredada (prompts sintéticos, secretos/PII, residuos en n-gramas,

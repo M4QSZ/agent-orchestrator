@@ -113,6 +113,9 @@ pub(super) fn draw_glass(
     let happy = matches!(state, BetaState::Done | BetaState::Pet | BetaState::Greet | BetaState::HopSync);
     let parts = if blink && !matches!(state, BetaState::Error | BetaState::Dizzy | BetaState::Sleep) {
         blink_strokes(cy, gx, gy, happy)
+    } else if happy {
+        // Alternate open eyes and joyful crescents across frames instead of freezing on `^^`.
+        build_eyes(pet.eyes, BetaState::Idle, cy)
     } else {
         build_eyes(pet.eyes, state, cy)
     };
@@ -125,7 +128,7 @@ pub(super) fn draw_glass(
     for part in parts {
         match part {
             EyePart::Cutout(cmds) => {
-                let (ox, oy) = if pet.eyes == BetaEyes::Visor { (gx * 0.45, gy * 0.45) } else { (gx, gy) };
+                let (ox, oy) = if pet.eyes == BetaEyes::Visor { (gx * 0.5, gy * 0.5) } else { (gx, gy) };
                 if let Some(p) = build_path(&cmds, ox, oy) {
                     if pet.eyes == BetaEyes::Visor {
                         fill_path(canvas, &p, Color::from_rgba8(5, 7, 8, 224));
@@ -139,7 +142,7 @@ pub(super) fn draw_glass(
                 }
             }
             EyePart::AccentGlint { cx, cy, r } => {
-                if let Some(p) = circle_path((cx + gx * 1.2) * SCALE, (cy + gy) * SCALE, r * 1.2 * SCALE) {
+                if let Some(p) = circle_path((cx + gx * 1.4) * SCALE, (cy + gy * 1.1) * SCALE, r * 1.2 * SCALE) {
                     stroke_path(canvas, &p, halo_inner, 4.5);
                     fill_path(canvas, &p, core_solid);
                 }
@@ -245,21 +248,38 @@ pub(super) fn draw_flat(
     let accent = rgb_color(pet.color, 1.0);
     let cy = pet.shape.eye_center_y();
     let happy = matches!(state, BetaState::Done | BetaState::Pet | BetaState::Greet | BetaState::HopSync);
+    if happy || matches!(state, BetaState::Creative | BetaState::Basic) {
+        let blush = Color::from_rgba(1.0, 0.42, 0.58, if happy { 0.34 } else { 0.22 }).unwrap();
+        let mut paint = Paint { blend_mode: BlendMode::SourceAtop, ..Default::default() };
+        paint.set_color(blush);
+        for sx in [-1.0_f32, 1.0] {
+            let bx = (32.0 + sx * 14.5 + gx * 0.45) * SCALE;
+            let by = (cy + 6.2 + gy * 0.45) * SCALE;
+            if let Some(rect) = tiny_skia::Rect::from_xywh(bx - 5.2, by - 2.8, 10.4, 5.6)
+                && let Some(oval) = PathBuilder::from_oval(rect)
+            {
+                canvas.fill_path(&oval, &paint, FillRule::Winding, Transform::identity(), None);
+            }
+        }
+    }
     let parts = if blink && !matches!(state, BetaState::Error | BetaState::Dizzy | BetaState::Sleep) {
         blink_strokes(cy, gx, gy, happy)
+    } else if happy {
+        // Alternate open eyes and joyful crescents across frames instead of freezing on `^^`.
+        build_eyes(pet.eyes, BetaState::Idle, cy)
     } else {
         build_eyes(pet.eyes, state, cy)
     };
     for part in parts {
         match part {
             EyePart::Cutout(cmds) => {
-                let (ox, oy) = if pet.eyes == BetaEyes::Visor { (gx * 0.45, gy * 0.45) } else { (gx, gy) };
+                let (ox, oy) = if pet.eyes == BetaEyes::Visor { (gx * 0.5, gy * 0.5) } else { (gx, gy) };
                 if let Some(p) = build_path(&cmds, ox, oy) {
                     fill_path(canvas, &p, neg);
                 }
             }
             EyePart::AccentGlint { cx, cy, r } => {
-                if let Some(p) = circle_path((cx + gx * 1.2) * SCALE, (cy + gy) * SCALE, r * SCALE) {
+                if let Some(p) = circle_path((cx + gx * 1.4) * SCALE, (cy + gy * 1.1) * SCALE, r * SCALE) {
                     fill_path(canvas, &p, accent);
                 }
             }
@@ -269,6 +289,20 @@ pub(super) fn draw_flat(
                     stroke_path(canvas, &p, neg, width * SCALE);
                 }
             }
+        }
+    }
+    if state == BetaState::Coding {
+        // Crisp horizontal coder visor glint clipped cleanly to the flat silhouette.
+        let mut scan = Paint { blend_mode: BlendMode::SourceAtop, ..Default::default() };
+        scan.set_color(Color::from_rgba(1.0, 1.0, 1.0, 0.22).unwrap());
+        if let Some(rect) = tiny_skia::Rect::from_xywh(
+            (18.0 + gx * 0.6) * SCALE,
+            (cy - 1.2 + gy * 0.5) * SCALE,
+            28.0 * SCALE,
+            2.4 * SCALE,
+        ) && let Some(band) = PathBuilder::from_oval(rect)
+        {
+            canvas.fill_path(&band, &scan, FillRule::Winding, Transform::identity(), None);
         }
     }
 }

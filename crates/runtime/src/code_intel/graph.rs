@@ -2,10 +2,12 @@
 //! resolución real de imports/módulos (Rust, TS/JS, Python, Go, Kotlin/Java, C/C++, Luau)
 //! + aristas `cochange` desde Git, persistido en caché de usuario (nunca ensucia el repo).
 //!
-//! Expone 3 consultas compactas de alto ROI para `fs_graph`:
+//! Expone 5 consultas compactas de alto ROI para `fs_graph`:
 //! - `hubs`: archivos columna vertebral por fan-in/fan-out real + co-cambios.
 //! - `path(from, to)`: camino estructural más corto entre 2 archivos/módulos.
 //! - `neighbors(file, depth: 1..=2)`: dependencias salientes, entrantes y co-cambios.
+//! - `explore(symbol, depth: 1..=2)`: paquete único (definición + fuente + calls + callers + grafo).
+//! - `call_path(from, to)`: cadena de llamadas más corta entre 2 símbolos.
 
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet, VecDeque};
 use std::path::{Component, Path, PathBuf};
@@ -21,6 +23,12 @@ use super::symbols::fnv1a64;
 mod imports;
 mod queries;
 mod rust_imports;
+mod sym_call_path;
+mod sym_explore;
+mod sym_extract;
+mod sym_graph;
+#[cfg(test)]
+mod sym_tests;
 
 use imports::{
     extract_c_cpp_includes,
@@ -32,6 +40,8 @@ use imports::{
 };
 pub use queries::graph_query;
 use rust_imports::extract_rust_imports;
+pub use sym_call_path::graph_call_path;
+pub use sym_explore::graph_explore;
 
 const GRAPH_CACHE_VERSION: &str = "v1";
 const MAX_GRAPH_FILES: usize = 3_000;

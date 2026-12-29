@@ -681,40 +681,28 @@ impl AgentCockpitApp {
             .min_w_0()
             .items_center()
             .gap_3p5()
-            // Centered animated Pet hero with layered concentric per-pet aura halo!
-            .child(
-                div()
-                    .id("assistant-hero-pet")
-                    .cursor_pointer()
-                    .aria_label(pet_tip)
-                    .tooltip(move |window, cx| make_wrapped_tooltip(pet_tip.into(), window, cx))
-                    .on_click(cx.listener(move |this, _, w, cx| {
-                        this.toggle_companion(profile_id, this.active_thread, w, cx);
-                    }))
-                    .size(ui_px(halo_outer))
-                    .rounded_full()
-                    .bg(primary.opacity(if is_dark { 0.12 } else { 0.11 }))
-                    .border_1()
-                    .border_color(primary.opacity(if is_dark { 0.24 } else { 0.20 }))
-                    .flex()
-                    .items_center()
-                    .justify_center()
-                    .child(
-                        div()
-                            .size(ui_px(halo_inner))
-                            .rounded_full()
-                            .bg(secondary.opacity(if is_dark { 0.14 } else { 0.13 }))
-                            .flex()
-                            .items_center()
-                            .justify_center()
-                            .child(desktop_pet::tracking_with_pose(
-                                &pet_id,
-                                preset_state.visual_pose(),
-                                pal.monochrome,
-                                pet_side,
-                            )),
-                    ),
-            )
+            // Centered animated Pet hero with layered concentric per-pet aura halo & launch/return nest!
+            .child(desktop_pet::render_pet_nest(
+                desktop_pet::NestRenderConfig {
+                    id: "assistant-hero-pet",
+                    profile_id,
+                    pet_id: &pet_id,
+                    pet_pose: preset_state.visual_pose(),
+                    monochrome: pal.monochrome,
+                    side: pet_side,
+                    halo_outer,
+                    halo_inner,
+                    primary,
+                    secondary,
+                    is_dark,
+                    is_out,
+                    pet_tip,
+                },
+                cx.listener(move |this, _, w, cx| {
+                    this.toggle_companion(profile_id, this.active_thread, w, cx);
+                }),
+                cx,
+            ))
             // Plus Jakarta Sans greeting headline with accent-colored pet name + role tagline.
             .child(
                 v_flex()

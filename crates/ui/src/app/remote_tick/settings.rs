@@ -130,6 +130,14 @@ impl AgentCockpitApp {
                 self.sound_micro_ui = v;
                 sound_dirty = true;
             }
+            if let Some(v) = patch.sound_nav_ui {
+                self.sound_nav_ui = v;
+                sound_dirty = true;
+            }
+            if let Some(v) = patch.sound_pet_sfx {
+                self.sound_pet_sfx = v;
+                sound_dirty = true;
+            }
             if sound_dirty {
                 self.sync_ui_sound_config();
             }
@@ -225,7 +233,7 @@ impl AgentCockpitApp {
         if pc_dirty {
             let st = self.bridge_state.clone();
             let pc = self.pc_control;
-            self.sync_live_voice_context();
+            self.sync_live_voice_context(cx);
             std::thread::spawn(move || {
                 let _ = bridges::save_state_with_pc(&st, pc);
             });

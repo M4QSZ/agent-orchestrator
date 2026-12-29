@@ -5,8 +5,8 @@ use std::sync::atomic::Ordering;
 use std::sync::Mutex;
 
 use super::state::{
-    abort_pc_control, load_state, now_ms, CURSOR_WINDOW_CLASS, GLOW_WINDOW_CLASS, IDLE_TIMEOUT_MS,
-    PILL_WINDOW_CLASS, TARGET_WINDOW_CLASS,
+    abort_pc_control, load_state_cached, now_ms, StateCache, CURSOR_WINDOW_CLASS, GLOW_WINDOW_CLASS,
+    IDLE_TIMEOUT_MS, PILL_WINDOW_CLASS, TARGET_WINDOW_CLASS,
 };
 use super::win_cursor::CursorSurface;
 use super::win_ffi::{
@@ -30,6 +30,7 @@ use super::win_pill::PillSurface;
 use super::win_target::TargetSurface;
 
 thread_local! {
+    static STATE_CACHE: std::cell::RefCell<StateCache> = const { std::cell::RefCell::new(None) };
     static SURFACE: std::cell::RefCell<Option<GlowSurface>> = const { std::cell::RefCell::new(None) };
     static PILL_SURFACE: std::cell::RefCell<Option<PillSurface>> = const { std::cell::RefCell::new(None) };
     static CURSOR_SURFACE: std::cell::RefCell<Option<CursorSurface>> = const { std::cell::RefCell::new(None) };
@@ -41,7 +42,7 @@ unsafe fn update_and_show_target(phase: f32) {
     if target_hwnd == 0 {
         return;
     }
-    let st = load_state();
+    let st = STATE_CACHE.with_borrow_mut(load_state_cached);
     let now = now_ms();
     unsafe {
         if st.active
@@ -76,7 +77,7 @@ unsafe fn update_and_show_cursor(phase: f32) {
     if cursor_hwnd == 0 {
         return;
     }
-    let st = load_state();
+    let st = STATE_CACHE.with_borrow_mut(load_state_cached);
     unsafe {
         if st.active && !st.aborted && st.custom_cursor_enabled && st.cursor_visible {
             CURSOR_SURFACE.with(|cell| {

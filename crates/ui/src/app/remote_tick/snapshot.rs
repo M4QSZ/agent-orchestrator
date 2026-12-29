@@ -526,7 +526,7 @@ impl AgentCockpitApp {
                                         .position(|b| b.profile_id == bot.profile_id),
                                     pet_id: bot.pet_id().map(str::to_string),
                                     accent_rgb: bot.accent_rgb_u32(),
-                                    pet_state: desktop_pet::state(Some(thread), false),
+                                    pet_state: desktop_pet::live_state(cx, Some(thread), false),
                                 });
                             let queued = thread.queued_prompts.len()
                                 + pending.get(&thread.id).copied().unwrap_or_default();

@@ -1018,3 +1018,75 @@ fn predicts_slash_commands_cli_filenames_through_articles_and_multiword_phrases_
     let es_phrase = run_pipe("sin embargo ", true).unwrap_or_default();
     assert!(es_phrase.contains(' '), "expected multi-word ES phrase, got {es_phrase:?}");
 }
+
+#[test]
+fn spanish_draft_never_leaks_english_and_predicts_live_conversation_files_and_symbols() {
+    let now = 1_800_000_000u64;
+    let mut usage = orchestrator_runtime::autocomplete_usage::AutocompleteUsage::default();
+    // Seed English phrases & habits in history to try to poison Spanish drafts.
+    for _ in 0..4 {
+        usage.record_phrase_at("config changes working in this folder", "/proj/app", now - 20);
+        usage.record_phrase_at("no, instead check the missing files", "/proj/app", now - 10);
+    }
+
+    let turn_idx = orchestrator_runtime::predictive::TurnPredictionIndex::build(
+        &orchestrator_runtime::predictive::TurnPredictionInput {
+            last_ai_markdown: "I updated the module.\n```rust\npub fn compute_ghost_rank() {}\n```\nWould you like me to apply these changes? 1. Keep strict mode 2. Relax gate".into(),
+            tool_activities: vec![(
+                "fs_patch".into(),
+                "crates/runtime/src/predictive/lang_guard.rs (1 hunk)".into(),
+            )],
+            prefer_spanish_ui: true,
+            ..Default::default()
+        },
+    );
+
+    let empty_prior = HashSet::new();
+    let run_es = |line: &str| {
+        let ctx = ContextualAutocompleteInput {
+            trimmed: line.trim_start(),
+            prefer_spanish: true,
+            has_ai_turn: true,
+            last_ai_markdown: "I updated the module. Would you like me to apply these changes?",
+            has_error: false,
+            next_plan_step: None,
+            modified_files: &[],
+            analyzed_files: &[],
+            project_label: Some("app"),
+            prior_user_folded: &empty_prior,
+        };
+        predict_ghost_suggestion_pipeline(&GhostPredictionInput {
+            current_line: line,
+            trimmed: line.trim_start(),
+            usage: &usage,
+            active_project_dir: "/proj/app",
+            now_secs: now,
+            thread_user_phrases: &[],
+            workspace_files: &[],
+            contextual: &ctx,
+            turn_index: Some(&turn_idx),
+            entity_index: None,
+        })
+    };
+
+    // 1. Strict Spanish isolation even with English AI reply + English user history.
+    if let Some(sfx) = run_es("no, ") {
+        assert!(
+            !sfx.contains("instead") && !sfx.contains("missing") && !sfx.contains("files"),
+            "English leaked into Spanish draft `no, `: {sfx:?}"
+        );
+    }
+    if let Some(sfx) = run_es("revisa la config") {
+        assert!(
+            !sfx.starts_with("uration") && !sfx.contains("working") && !sfx.contains("changes"),
+            "English leaked into Spanish partial `config`: {sfx:?}"
+        );
+    }
+
+    // 2. Real-time conversation file from live `tool_activities` predicted immediately!
+    assert_eq!(run_es("revisa el archivo ").as_deref(), Some("lang_guard.rs"));
+    assert_eq!(run_es("abre lang_").as_deref(), Some("guard.rs"));
+
+    // 3. Real-time conversation symbol from fenced code block predicted after symbol cue!
+    assert_eq!(run_es("revisa la función ").as_deref(), Some("compute_ghost_rank"));
+}

@@ -1,29 +1,34 @@
-//! 100% Local Offline `$0` Dive In backend (inspired by Opensky & OpenDive).
-//!
-//! Pipeline: `cpal` 16 kHz mic buffer -> local `whisper-cli` (whisper.cpp) STT ->
-//! `<10ms` deterministic EN/ES `voice_reflex` -> local Ollama `/api/chat` with Dive In tools.
-//! Works with zero cloud API keys; also accepts direct `SendText` even if Whisper is absent.
+//! Local Whisper and Ollama voice sessions. Text input also works without a microphone.
 
-use std::path::PathBuf;
 use std::process::Command;
 use std::sync::{Arc, Mutex};
-use std::time::Duration;
 
+use anyhow::Context;
+use futures_util::StreamExt;
 use serde_json::{Value, json};
+use tokio::task::spawn_blocking;
 
 use super::audio::AudioEngine;
+use super::openai_realtime::{instructions, start_reflex, voice_functions};
 use super::protocol::LiveToolCall;
 use super::tools::{RecentReflexCache, spawn_live_tool};
-use super::voice_reflex::{execute_voice_reflex, parse_voice_reflex};
 use super::{
     LiveVoiceCommand, LiveVoiceConfig, LiveVoiceContext, LiveVoiceEvent, LiveVoiceMode,
     LiveVoiceState,
 };
+use crate::pc_overlay;
 
 pub fn default_ollama_url() -> String {
     format!("http://{}:11434", std::net::Ipv4Addr::LOCALHOST)
 }
 pub const DEFAULT_OLLAMA_MODEL: &str = "qwen2.5:7b";
+
+fn nonempty<'a>(value: &'a str, fallback: &'a str) -> &'a str {
+    match value.trim() {
+        "" => fallback,
+        text => text,
+    }
+}
 
 /// Encodes raw 16 kHz mono 16-bit signed LE PCM samples into a standard 44-byte RIFF/WAV file.
 pub fn encode_pcm16_16k_wav(pcm: &[u8]) -> Vec<u8> {
@@ -55,21 +60,12 @@ pub fn transcribe_with_local_whisper(
     if pcm16_16k.len() < 3_200 {
         return Ok(String::new());
     }
-    let bin = if whisper_bin.trim().is_empty() {
-        "whisper-cli"
-    } else {
-        whisper_bin.trim()
-    };
-    let tmp = std::env::temp_dir().join(format!(
-        "cockpit_whisper_{}_{}.wav",
-        std::process::id(),
-        chrono::Utc::now().timestamp_millis()
-    ));
-    std::fs::write(&tmp, encode_pcm16_16k_wav(pcm16_16k))
+    let bin = nonempty(whisper_bin, "whisper-cli");
+    let tmp = tempfile::NamedTempFile::with_suffix(".wav").map_err(|e| e.to_string())?;
+    std::fs::write(tmp.path(), encode_pcm16_16k_wav(pcm16_16k))
         .map_err(|e| format!("Failed to write temp WAV: {e}"))?;
-
     let mut cmd = Command::new(bin);
-    cmd.args(["-f", &tmp.to_string_lossy(), "-nt", "-l", "auto"]);
+    cmd.arg("-f").arg(tmp.path()).args(["-nt", "-l", "auto"]);
     if !whisper_model.trim().is_empty() {
         cmd.args(["-m", whisper_model.trim()]);
     }
@@ -78,12 +74,7 @@ pub fn transcribe_with_local_whisper(
         use std::os::windows::process::CommandExt;
         cmd.creation_flags(0x0800_0000);
     }
-    let out = cmd.output();
-    let _ = std::fs::remove_file(&tmp);
-
-    let out = out.map_err(|e| {
-        format!("Local Whisper (`{bin}`) not found or failed: {e}. Install whisper.cpp or use text input.")
-    })?;
+    let out = cmd.output().map_err(|e| format!("{bin} failed: {e}"))?;
     if !out.status.success() {
         let stderr = String::from_utf8_lossy(&out.stderr);
         return Err(format!("Local Whisper failed: {}", stderr.trim()));
@@ -91,99 +82,113 @@ pub fn transcribe_with_local_whisper(
     Ok(String::from_utf8_lossy(&out.stdout).trim().to_string())
 }
 
-/// Builds an Ollama `/api/chat` request with Dive In desktop tools.
-pub fn build_ollama_chat_payload(model: &str, user_text: &str) -> Value {
+pub fn build_ollama_chat_payload(model: &str, user_text: &str, dive_in_enabled: bool) -> Value {
+    let tools: Vec<_> = voice_functions(dive_in_enabled)
+        .into_iter()
+        .map(|function| json!({"type": "function", "function": function}))
+        .collect();
     json!({
         "model": model,
         "stream": false,
         "messages": [
-            {
-                "role": "system",
-                "content": "You are Cockpit Dive In Mode (local offline). Reply concisely in the user's language (English or Spanish). Call desktop tools when the user asks to inspect, click, type, or open apps."
-            },
-            { "role": "user", "content": user_text }
+            {"role": "system", "content": instructions(dive_in_enabled)},
+            {"role": "user", "content": user_text}
         ],
-        "tools": [
-            {
-                "type": "function",
-                "function": {
-                    "name": "pc_inspect_screen",
-                    "description": "Read active windows and UIA/OCR controls (#1, #2...).",
-                    "parameters": { "type": "object", "properties": { "window": { "type": "string" } } }
-                }
-            },
-            {
-                "type": "function",
-                "function": {
-                    "name": "pc_act",
-                    "description": "Click/type on a UI element by '#id' or name.",
-                    "parameters": {
-                        "type": "object",
-                        "properties": { "target": { "type": "string" }, "action": { "type": "string" }, "text": { "type": "string" } },
-                        "required": ["target"]
-                    }
-                }
-            },
-            {
-                "type": "function",
-                "function": {
-                    "name": "pc_launch_app",
-                    "description": "Open an app or URL.",
-                    "parameters": { "type": "object", "properties": { "target": { "type": "string" } }, "required": ["target"] }
-                }
-            },
-            {
-                "type": "function",
-                "function": {
-                    "name": "pc_keyboard",
-                    "description": "Type text or press hotkeys.",
-                    "parameters": { "type": "object", "properties": { "text": { "type": "string" }, "keys": { "type": "string" } } }
-                }
-            },
-            {
-                "type": "function",
-                "function": {
-                    "name": "dispatch_to_cockpit",
-                    "description": "Send a coding task to Cockpit.",
-                    "parameters": { "type": "object", "properties": { "prompt": { "type": "string" } }, "required": ["prompt"] }
-                }
-            }
-        ]
+        "tools": tools
     })
 }
 
-fn query_ollama(url: &str, model: &str, text: &str) -> Result<(String, Vec<LiveToolCall>), String> {
-    let default_base = default_ollama_url();
-    let base = if url.trim().is_empty() { default_base.as_str() } else { url.trim() };
-    let mdl = if model.trim().is_empty() { DEFAULT_OLLAMA_MODEL } else { model.trim() };
-    let endpoint = format!("{}/api/chat", base.trim_end_matches('/'));
-    let body = build_ollama_chat_payload(mdl, text);
+async fn query_ollama(endpoint: String, body: Value) -> anyhow::Result<Value> {
+    spawn_blocking(move || {
+        let response = ureq::post(&endpoint)
+            .timeout(std::time::Duration::from_secs(30))
+            .set("Content-Type", "application/json")
+            .send_string(&body.to_string())?;
+        let mut json: Value = serde_json::from_str(&response.into_string()?)?;
+        anyhow::ensure!(json["message"].is_object(), "Missing Ollama message");
+        Ok(json["message"].take())
+    })
+    .await?
+}
 
-    let resp = ureq::post(&endpoint)
-        .timeout(Duration::from_secs(30))
-        .set("Content-Type", "application/json")
-        .send_string(&body.to_string())
-        .map_err(|e| format!("Ollama request failed ({endpoint}): {e}"))?;
-    let raw = resp.into_string().map_err(|e| format!("Ollama read failed: {e}"))?;
-    let val: Value = serde_json::from_str(&raw).map_err(|e| format!("Invalid Ollama JSON: {e}"))?;
-    let msg = val.get("message").cloned().unwrap_or(Value::Null);
-    let reply = msg.get("content").and_then(Value::as_str).unwrap_or("").trim().to_string();
-    let mut calls = Vec::new();
-    if let Some(arr) = msg.get("tool_calls").and_then(Value::as_array) {
-        for (idx, tc) in arr.iter().enumerate() {
-            if let Some(func) = tc.get("function")
-                && let Some(name) = func.get("name").and_then(Value::as_str)
-            {
-                let args = func.get("arguments").cloned().unwrap_or_else(|| json!({}));
-                calls.push(LiveToolCall {
-                    id: format!("ollama-{idx}"),
-                    name: name.to_string(),
-                    args,
-                });
-            }
+async fn ollama_turn(
+    endpoint: &str,
+    model: &str,
+    text: String,
+    ctx: &Arc<Mutex<LiveVoiceContext>>,
+    cache: &Arc<RecentReflexCache>,
+    events: &flume::Sender<LiveVoiceEvent>,
+) -> anyhow::Result<()> {
+    let _ = events.send(LiveVoiceEvent::StateChanged(LiveVoiceState::ExecutingTool));
+    let (video_tx, _video_rx) = flume::bounded(1);
+    let mut history = Vec::new();
+    for round in 0..8 {
+        let enabled = ctx.lock().is_ok_and(|g| g.pc_control_enabled);
+        let mut body = build_ollama_chat_payload(model, &text, enabled);
+        if let Some(messages) = body["messages"].as_array_mut() {
+            messages.extend(history.iter().cloned());
+        }
+        let msg = query_ollama(endpoint.to_owned(), body).await?;
+        let reply = msg["content"].as_str().unwrap_or_default().trim();
+        if !reply.is_empty() {
+            let _ = events.send(LiveVoiceEvent::OutputTranscript(reply.into()));
+        }
+        let Some(calls) = msg["tool_calls"].as_array().filter(|c| !c.is_empty()) else {
+            return Ok(());
+        };
+        history.push(msg.clone());
+        for (index, entry) in calls.iter().enumerate() {
+            let function = &entry["function"];
+            let name = function["name"]
+                .as_str()
+                .context("Missing Ollama tool name")?;
+            let call = LiveToolCall {
+                id: format!("ollama-{round}-{index}"),
+                name: name.into(),
+                args: function["arguments"].clone(),
+            };
+            let (tool_tx, tool_rx) = flume::bounded(1);
+            spawn_live_tool(
+                call,
+                ctx.clone(),
+                cache.clone(),
+                video_tx.clone(),
+                tool_tx,
+                events.clone(),
+            );
+            let (_, tool, result) = tool_rx.recv_async().await?;
+            history.push(json!({"role":"tool", "tool_name":tool, "content":result.to_string()}));
         }
     }
-    Ok((reply, calls))
+    anyhow::bail!("Ollama exceeded the tool round limit")
+}
+
+#[derive(Default)]
+pub(super) struct Utterance {
+    pcm: Vec<u8>,
+    silence: usize,
+}
+
+impl Utterance {
+    pub(super) fn push(&mut self, bytes: &[u8], mode: LiveVoiceMode) -> bool {
+        const BYTES_PER_SECOND: usize = 32_000;
+        if mode == LiveVoiceMode::Continuous {
+            let energy: f64 = bytes
+                .chunks_exact(2)
+                .map(|b| f64::from(i16::from_le_bytes([b[0], b[1]])).powi(2))
+                .sum();
+            let rms = (energy / (bytes.len() / 2).max(1) as f64).sqrt();
+            if rms >= 500.0 {
+                self.silence = 0;
+            } else if self.pcm.is_empty() {
+                return false;
+            } else {
+                self.silence += bytes.len();
+            }
+        }
+        self.pcm.extend_from_slice(bytes);
+        self.silence >= BYTES_PER_SECOND * 9 / 10 || self.pcm.len() >= BYTES_PER_SECOND * 20
+    }
 }
 
 pub(super) async fn run_local_offline_session(
@@ -192,102 +197,106 @@ pub(super) async fn run_local_offline_session(
     cmd_rx: flume::Receiver<LiveVoiceCommand>,
     ev_tx: flume::Sender<LiveVoiceEvent>,
 ) {
-    let (mic_tx, mic_rx) = flume::bounded::<Vec<u8>>(64);
-    let initial_mic_on = cfg.mode == LiveVoiceMode::Continuous;
+    let (mic_tx, mic_rx) = flume::bounded(64);
+    let initial_mic_on = initial_ctx.auto_open_mic || cfg.mode == LiveVoiceMode::Continuous;
     let audio = AudioEngine::start(mic_tx, initial_mic_on, cfg.speaker_echo_guard).ok();
     let shared_ctx = Arc::new(Mutex::new(initial_ctx));
-    let reflex_cache = Arc::new(RecentReflexCache::new());
-    let (tool_tx, _tool_rx) = flume::unbounded::<(String, String, Value)>();
-    let (video_tx, _video_rx) = flume::bounded::<Vec<u8>>(4);
-    let mut mic_buf: Vec<u8> = Vec::new();
+    let cache = Arc::new(RecentReflexCache::new());
     let mut mic_active = initial_mic_on;
-
+    let mut utterance = Utterance::default();
+    let default_base = default_ollama_url();
+    let base = nonempty(&cfg.ollama_url, &default_base);
+    let endpoint = format!("{}/api/chat", base.trim_end_matches('/'));
+    let model = nonempty(&cfg.ollama_model, DEFAULT_OLLAMA_MODEL);
+    // One job per stage at a time. The command loop keeps polling both while the mic is live.
+    let (pcm_tx, pcm_rx) = flume::bounded::<Vec<u8>>(4);
+    let transcripts = pcm_rx.stream().then(|pcm| {
+        let bin = cfg.whisper_bin.clone();
+        let path = cfg.whisper_model.clone();
+        spawn_blocking(move || transcribe_with_local_whisper(&bin, &path, &pcm))
+    });
+    let (turn_tx, turn_rx) = flume::bounded(8);
+    let turns = turn_rx
+        .stream()
+        .then(|text| ollama_turn(&endpoint, model, text, &shared_ctx, &cache, &ev_tx));
+    tokio::pin!(transcripts, turns);
     let _ = ev_tx.send(LiveVoiceEvent::Notice(format!(
-        "Local Offline Dive In ready (Ollama: {})",
-        if cfg.ollama_model.trim().is_empty() { DEFAULT_OLLAMA_MODEL } else { cfg.ollama_model.trim() }
+        "Local Offline ready (Ollama: {model})"
     )));
     let _ = ev_tx.send(LiveVoiceEvent::StateChanged(LiveVoiceState::Listening));
 
-    let handle_utterance = |text: String,
-                            cfg: &LiveVoiceConfig,
-                            shared_ctx: &Arc<Mutex<LiveVoiceContext>>,
-                            reflex_cache: &Arc<RecentReflexCache>,
-                            video_tx: &flume::Sender<Vec<u8>>,
-                            tool_tx: &flume::Sender<(String, String, Value)>,
-                            ev_tx: &flume::Sender<LiveVoiceEvent>| {
-        let trimmed = text.trim().to_string();
-        if trimmed.is_empty() {
-            return;
-        }
-        let _ = ev_tx.send(LiveVoiceEvent::InputTranscript(trimmed.clone()));
-        if cfg.voice_fast_reflexes && cfg.voice_computer_control && !cfg.guide_only
-            && let Some(reflex) = parse_voice_reflex(&trimmed)
-        {
-            reflex_cache.record(&reflex);
-            match execute_voice_reflex(&reflex) {
-                Ok(msg) => { let _ = ev_tx.send(LiveVoiceEvent::Notice(format!("⚡ {msg}"))); }
-                Err(e) => { let _ = ev_tx.send(LiveVoiceEvent::Error(e)); }
-            }
-            return;
-        }
-        let _ = ev_tx.send(LiveVoiceEvent::StateChanged(LiveVoiceState::ExecutingTool));
-        match query_ollama(&cfg.ollama_url, &cfg.ollama_model, &trimmed) {
-            Ok((reply, calls)) => {
-                if !reply.is_empty() {
-                    let _ = ev_tx.send(LiveVoiceEvent::OutputTranscript(reply));
-                }
-                for call in calls {
-                    spawn_live_tool(call, shared_ctx.clone(), reflex_cache.clone(), video_tx.clone(), tool_tx.clone(), ev_tx.clone());
-                }
-            }
-            Err(e) => { let _ = ev_tx.send(LiveVoiceEvent::Error(e)); }
-        }
-        let _ = ev_tx.send(LiveVoiceEvent::StateChanged(LiveVoiceState::Listening));
-    };
-
     loop {
+        let mut flush = false;
+        let mut input = None;
         tokio::select! {
             cmd = cmd_rx.recv_async() => match cmd {
                 Ok(LiveVoiceCommand::Stop) | Err(_) => break,
                 Ok(LiveVoiceCommand::SetMicActive(on)) => {
                     mic_active = on;
-                    if let Some(ref a) = audio { a.set_mic_enabled(on); }
-                    if !on && !mic_buf.is_empty() {
-                        let pcm = std::mem::take(&mut mic_buf);
-                        match transcribe_with_local_whisper(&cfg.whisper_bin, &cfg.whisper_model, &pcm) {
-                            Ok(txt) => handle_utterance(txt, &cfg, &shared_ctx, &reflex_cache, &video_tx, &tool_tx, &ev_tx),
-                            Err(e) => { let _ = ev_tx.send(LiveVoiceEvent::Error(e)); }
-                        }
-                    }
+                    if let Some(a) = &audio { a.set_mic_enabled(on); }
+                    flush = !on;
                 }
-                Ok(LiveVoiceCommand::SendText(txt)) => {
-                    handle_utterance(txt, &cfg, &shared_ctx, &reflex_cache, &video_tx, &tool_tx, &ev_tx);
+                Ok(LiveVoiceCommand::SetMode(mode)) => {
+                    cfg.mode = mode;
+                    mic_active = mode == LiveVoiceMode::Continuous;
+                    if let Some(a) = &audio { a.set_mic_enabled(mic_active); }
+                    flush = true;
                 }
-                Ok(LiveVoiceCommand::SetMode(m)) => { cfg.mode = m; mic_active = m == LiveVoiceMode::Continuous; }
-                Ok(LiveVoiceCommand::SetComputerControl(on)) => cfg.voice_computer_control = on,
+                Ok(LiveVoiceCommand::SetComputerControl(on)) => {
+                    cfg.voice_computer_control = on;
+                    if let Ok(mut ctx) = shared_ctx.lock() { ctx.pc_control_enabled = on; }
+                }
+                Ok(LiveVoiceCommand::UpdateContext(next)) => {
+                    if let Ok(mut ctx) = shared_ctx.lock() { *ctx = *next; }
+                }
+                Ok(LiveVoiceCommand::ResumePcControl) => {
+                    pc_overlay::clear_pc_control_abort();
+                    pc_overlay::resume_pc_control();
+                }
+                Ok(LiveVoiceCommand::SetFastReflexes(on)) => cfg.voice_fast_reflexes = on,
                 Ok(LiveVoiceCommand::SetScreenVision(on)) => cfg.screen_vision_enabled = on,
-                Ok(LiveVoiceCommand::SetGuideOnly(on)) => { cfg.guide_only = on; crate::pc_overlay::set_guide_only(on); }
-                Ok(LiveVoiceCommand::SetDryRun(on)) => { cfg.dry_run = on; crate::pc_overlay::set_dry_run(on); }
-                Ok(LiveVoiceCommand::SetBlackoutApps(apps)) => {
-                    cfg.privacy_blackout_apps = apps.clone();
-                    super::screen_stream::set_custom_blackout_apps(apps);
+                Ok(LiveVoiceCommand::SetGuideOnly(on)) => {
+                    cfg.guide_only = on;
+                    pc_overlay::set_guide_only(on);
                 }
-                Ok(LiveVoiceCommand::UpdateContext { thread_id, working_dir, pc_control_enabled }) => {
-                    if let Ok(mut g) = shared_ctx.lock() {
-                        g.thread_id = thread_id;
-                        g.working_dir = working_dir;
-                        g.pc_control_enabled = pc_control_enabled;
-                    }
+                Ok(LiveVoiceCommand::SetDryRun(on)) => {
+                    cfg.dry_run = on;
+                    pc_overlay::set_dry_run(on);
                 }
-                Ok(LiveVoiceCommand::SetSpeakerMuted(_)) | Ok(LiveVoiceCommand::SetEchoGuard(_)) => {}
+                Ok(LiveVoiceCommand::SetBlackoutApps(apps)) => super::screen_stream::set_custom_blackout_apps(apps),
+                Ok(LiveVoiceCommand::SetSpeakerMuted(m)) => if let Some(a) = &audio { a.set_speaker_muted(m); },
+                Ok(LiveVoiceCommand::SetEchoGuard(g)) => if let Some(a) = &audio { a.set_echo_guard(g); },
+                Ok(LiveVoiceCommand::SendText(txt)) => input = Some(txt),
             },
-            pcm = mic_rx.recv_async() => {
-                if let Ok(bytes) = pcm && mic_active && mic_buf.len() < 16000 * 2 * 20 {
-                    mic_buf.extend_from_slice(&bytes);
+            Ok(bytes) = mic_rx.recv_async() => {
+                flush = mic_active && utterance.push(&bytes, cfg.mode);
+            }
+            Some(result) = transcripts.next() => match result.map_err(|e| e.to_string()).and_then(|r| r) {
+                Ok(text) => input = Some(text),
+                Err(e) => { let _ = ev_tx.send(LiveVoiceEvent::Error(e)); }
+            },
+            Some(result) = turns.next() => {
+                if let Err(e) = result {
+                    let _ = ev_tx.send(LiveVoiceEvent::Error(format!("Ollama: {e}")));
                 }
+                let _ = ev_tx.send(LiveVoiceEvent::StateChanged(LiveVoiceState::Listening));
+            }
+        }
+        if flush
+            && !utterance.pcm.is_empty()
+            && pcm_tx.try_send(std::mem::take(&mut utterance).pcm).is_err()
+        {
+            let _ = ev_tx.send(LiveVoiceEvent::Error("Whisper queue full".into()));
+        }
+        if let Some(text) = input.as_deref().map(str::trim).filter(|s| !s.is_empty()) {
+            let _ = ev_tx.send(LiveVoiceEvent::InputTranscript(text.into()));
+            let enabled = shared_ctx.lock().is_ok_and(|g| g.pc_control_enabled);
+            if !start_reflex(text, &cfg, enabled, &cache, &ev_tx)
+                && turn_tx.try_send(text.to_owned()).is_err()
+            {
+                let _ = ev_tx.send(LiveVoiceEvent::Error("Ollama queue full".into()));
             }
         }
     }
-    let _ = PathBuf::new();
     let _ = ev_tx.send(LiveVoiceEvent::StateChanged(LiveVoiceState::Disconnected));
 }

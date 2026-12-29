@@ -1,4 +1,5 @@
 //! Popovers de permisos de ejecución y optimización estructurada de prompts.
+// cockpit-size: Composer popovers group chat context actions, permissions selector, and prompt optimizer menus sharing theme helpers.
 
 use crate::readability::ui_px;
 use super::*;
@@ -9,14 +10,16 @@ pub(super) enum ChatContextAction {
     Mention,
     Skills,
     Rules,
+    DiveIn,
     Colab,
 }
 
-pub(super) const CHAT_CONTEXT_ACTIONS: [ChatContextAction; 5] = [
+pub(super) const CHAT_CONTEXT_ACTIONS: [ChatContextAction; 6] = [
     ChatContextAction::Attach,
     ChatContextAction::Mention,
     ChatContextAction::Skills,
     ChatContextAction::Rules,
+    ChatContextAction::DiveIn,
     ChatContextAction::Colab,
 ];
 
@@ -42,6 +45,10 @@ fn chat_context_action_spec(
             Some(LucideIconName::Pin),
             crate::i18n::tr(lang, "Chat rules", "Reglas del chat"),
         ),
+        ChatContextAction::DiveIn => (
+            Some(LucideIconName::Monitor),
+            crate::i18n::tr(lang, "Dive In Mode", "Modo Dive In"),
+        ),
         ChatContextAction::Colab => (
             None,
             crate::i18n::tr(lang, "Google Colab GPU", "Google Colab GPU"),
@@ -54,6 +61,7 @@ impl AgentCockpitApp {
         use crate::i18n::t;
         let lang = self.ui_language;
         let view = cx.entity().clone();
+        let dive_in_on = self.live_voice.is_active() && self.live_voice.dive_in_active;
         let tip = t("AI tools", "Herramientas de IA");
         style_menu_popover(
             Popover::new("chat-actions").anchor(Anchor::BottomLeft),
@@ -73,12 +81,14 @@ impl AgentCockpitApp {
         .content(move |_, window, pop_cx| {
             let hover = crate::theme::current_palette().row_hover;
             let muted = pop_cx.theme().muted_foreground;
+            let primary = pop_cx.theme().primary;
             v_flex()
                 .w(clamped_popover_w(240., window))
                 .gap(ui_px(2.))
                 .children(CHAT_CONTEXT_ACTIONS.into_iter().enumerate().map(|(ix, action)| {
                     let (icon, label) = chat_context_action_spec(action, lang);
                     let owner = view.clone();
+                    let is_dive_active = action == ChatContextAction::DiveIn && dive_in_on;
                     let glyph = match (action, icon) {
                         (ChatContextAction::Colab, _) => {
                             colab_ui::colab_brand_icon(15., pop_cx.theme().is_dark())
@@ -86,7 +96,7 @@ impl AgentCockpitApp {
                         }
                         (_, Some(icon)) => Icon::new(icon)
                             .size(ui_px(15.))
-                            .text_color(muted)
+                            .text_color(if is_dive_active { primary } else { muted })
                             .into_any_element(),
                         (_, None) => div().text_color(muted).child("@").into_any_element(),
                     };
@@ -95,7 +105,20 @@ impl AgentCockpitApp {
                         .rounded(crate::theme::radius::control())
                         .cursor_pointer().hover(move |s| s.bg(hover))
                         .child(h_flex().w(ui_px(18.)).justify_center().child(glyph))
-                        .child(div().text_xs().child(label))
+                        .child(div().flex_1().text_xs().child(label))
+                        .when(is_dive_active, |row| {
+                            row.child(
+                                div()
+                                    .px_1p5()
+                                    .py(ui_px(1.))
+                                    .rounded_full()
+                                    .bg(primary.opacity(0.18))
+                                    .text_size(ui_px(9.5))
+                                    .font_weight(gpui::FontWeight::SEMIBOLD)
+                                    .text_color(primary)
+                                    .child("ON"),
+                            )
+                        })
                         .on_click(pop_cx.listener(move |pop, _, window, cx| {
                             pop.dismiss(window, cx);
                             owner.update(cx, |this, cx| {
@@ -104,6 +127,9 @@ impl AgentCockpitApp {
                                     ChatContextAction::Mention => this.trigger_mention(window, cx),
                                     ChatContextAction::Rules => this.open_chat_rules_modal(true, window, cx),
                                     ChatContextAction::Skills => this.open_skill_picker(window, cx),
+                                    ChatContextAction::DiveIn => {
+                                        let _ = this.toggle_dive_in_for_thread(None, cx);
+                                    }
                                     ChatContextAction::Colab => {
                                         this.modal_standalone = true;
                                         this.active_modal = Some(ActiveModal::Colab);
@@ -184,7 +210,7 @@ impl AgentCockpitApp {
                                     }
                                     ChatContextAction::Rules => this.open_chat_rules_modal(true, window, cx),
                                     ChatContextAction::Skills => this.open_skill_picker(window, cx),
-                                    ChatContextAction::Colab => {}
+                                    ChatContextAction::DiveIn | ChatContextAction::Colab => {}
                                 }
                                 cx.notify();
                             });
@@ -546,7 +572,7 @@ mod tests {
     }
 
     #[test]
-    fn chat_actions_popover_has_strictly_five_context_actions_including_colab_without_compare() {
+    fn chat_actions_popover_has_strictly_six_context_actions_including_dive_in_and_colab_without_compare() {
         assert_eq!(
             CHAT_CONTEXT_ACTIONS,
             [
@@ -554,6 +580,7 @@ mod tests {
                 ChatContextAction::Mention,
                 ChatContextAction::Skills,
                 ChatContextAction::Rules,
+                ChatContextAction::DiveIn,
                 ChatContextAction::Colab,
             ]
         );

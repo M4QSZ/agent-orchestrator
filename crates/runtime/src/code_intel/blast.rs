@@ -25,6 +25,7 @@ fn skip_blast_dir(name: &str) -> bool {
             | "vendor"
             | ".venv"
             | "__pycache__"
+            | ".cockpit-worktrees"
     )
 }
 
@@ -119,7 +120,10 @@ pub fn blast_radius(root: &Path, symbol: &str, max_refs: usize) -> String {
         {
             for entry in rd.flatten() {
                 let p = entry.path();
-                if p.is_dir() && skip_blast_dir(&entry.file_name().to_string_lossy()) {
+                if p.is_dir()
+                    && (skip_blast_dir(&entry.file_name().to_string_lossy())
+                        || (p != root && p.join(".git").is_dir()))
+                {
                     continue;
                 }
                 stack.push(p);

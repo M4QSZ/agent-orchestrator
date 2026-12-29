@@ -93,6 +93,7 @@ impl AgentCockpitApp {
             orchestrator_runtime::ui_sounds::SoundCue::MessageSent,
         );
         self.dispatch_turn_with(trimmed, model, kind, slot, staged, eff_override, auto_reason, cx);
+        self.sync_live_voice_context(cx);
         if self.active_thread.is_some() {
             self.code_quotes.clear();
         } else if let Some(text) = original {

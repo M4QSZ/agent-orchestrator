@@ -195,12 +195,23 @@ pub(super) fn collect_fast_context_files(
         let name = entry.file_name().to_string_lossy().into_owned();
         if matches!(
             name.as_str(),
-            ".git" | "target" | "node_modules" | "__pycache__" | ".venv" | "dist" | "build" | ".cockpit"
+            ".git"
+                | "target"
+                | "node_modules"
+                | "__pycache__"
+                | ".venv"
+                | "dist"
+                | "build"
+                | ".cockpit"
+                | ".cockpit-worktrees"
         ) {
             continue;
         }
         let path = entry.path();
         if path.is_dir() {
+            if path.join(".git").is_dir() {
+                continue;
+            }
             collect_fast_context_files(&path, depth + 1, exts, out);
         } else if path.is_file() && !crate::hooks::is_sensitive_path(&path) {
             if exts.is_empty() && should_skip_fs_search_file(&path) {
@@ -242,6 +253,23 @@ mod tests {
         assert_ne!(res.get("isError").and_then(Value::as_bool), Some(true));
         let text = res["content"][0]["text"].as_str().unwrap_or("");
         assert!(text.contains("unique_kitsu_marker"), "unexpected output: {text}");
+    }
+
+    #[test]
+    fn skips_nested_standalone_git_repos_so_parent_files_are_not_starved() {
+        let dir = tempfile::tempdir().unwrap();
+        let nested_repo = dir.path().join("AAA_nested_repo");
+        std::fs::create_dir_all(nested_repo.join(".git")).unwrap();
+        std::fs::write(nested_repo.join("inner.rs"), "pub fn parent_target_sym() {}\n").unwrap();
+        std::fs::write(dir.path().join("zzz_parent.rs"), "pub fn parent_target_sym() {}\n").unwrap();
+
+        let res = handle_fs_fast_context(&json!({
+            "path": dir.path().to_string_lossy(),
+            "queries": ["parent_target_sym"]
+        }));
+        let text = res["content"][0]["text"].as_str().unwrap_or("");
+        assert!(text.contains("zzz_parent.rs"), "parent file missing: {text}");
+        assert!(!text.contains("AAA_nested_repo"), "nested git repo should be skipped: {text}");
     }
 }
 

@@ -1,4 +1,5 @@
 //! Barra de copiado rápido por turno y tarjeta de diagnóstico de fallos.
+// cockpit-size: Turn copy bar, prompt split popover, and failure diagnostic card share turn state and clipboard handlers.
 
 use crate::readability::ui_px;
 use super::*;
@@ -66,6 +67,9 @@ impl AgentCockpitApp {
                             .map(|tu| tu.markdown_text.trim().to_string())
                         {
                             cx.write_to_clipboard(gpui::ClipboardItem::new_string(full));
+                            orchestrator_runtime::ui_sounds::play(
+                                orchestrator_runtime::ui_sounds::SoundCue::CopyTick,
+                            );
                             this.copied_turn = Some((turn_id, std::time::Instant::now()));
                             cx.notify();
                         }

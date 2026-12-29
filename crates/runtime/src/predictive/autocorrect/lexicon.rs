@@ -5,6 +5,19 @@
 use std::collections::HashSet;
 use std::sync::OnceLock;
 
+/// Typos compartidos de préstamos dev válidos en ambos idiomas (ES y EN).
+pub(super) const EXACT_TYPOS_SHARED: &[(&str, &str)] = &[
+    ("buts", "bugs"),
+    ("bgs", "bugs"),
+    ("comit", "commit"),
+    ("brnach", "branch"),
+    ("bulid", "build"),
+    ("deubg", "debug"),
+    ("eror", "error"),
+    ("errro", "error"),
+    ("errror", "error"),
+];
+
 /// Transposiciones y typos muy frecuentes e inequívocos `(folded_typo, correction_es_or_en)`.
 pub(super) const EXACT_TYPOS_ES: &[(&str, &str)] = &[
     ("qeu", "que"),

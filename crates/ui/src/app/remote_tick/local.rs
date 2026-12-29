@@ -124,6 +124,9 @@ impl AgentCockpitApp {
                 });
             }
             self.record_pet_managed_dispatch(&req, cx);
+            if self.bot_for_thread(req.thread_id).is_some() {
+                self.sync_pet_preset_instructions(Some(req.thread_id), cx);
+            }
             let is_busy = self
                 .threads
                 .iter()
@@ -159,6 +162,7 @@ impl AgentCockpitApp {
                 self.remote_profile = None;
             }
         }
+        self.sync_live_voice_context(cx);
         cx.notify();
     }
 }

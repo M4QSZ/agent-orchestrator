@@ -13,7 +13,6 @@ pub(super) fn execute_pc_act(args: &Value, ev_tx: &flume::Sender<LiveVoiceEvent>
     let text = args.get("text").and_then(Value::as_str);
     let window = args.get("window").and_then(Value::as_str);
     let confirm = args.get("confirm").and_then(Value::as_bool).unwrap_or(false);
-    crate::pc_overlay::clear_pc_control_abort();
     match pc_control::act_on_ui_control_with_confirm(window, target, None, action, text, confirm) {
         Ok(msg) => {
             let _ = ev_tx.send(LiveVoiceEvent::ToolDispatched {
@@ -32,7 +31,6 @@ pub(super) fn execute_pc_keyboard(args: &Value, ev_tx: &flume::Sender<LiveVoiceE
     if text.is_none() && keys.is_none() {
         return json!({ "ok": false, "error": "Provide `text` or `keys`." });
     }
-    crate::pc_overlay::clear_pc_control_abort();
     match pc_control::keyboard_action(text, keys) {
         Ok(()) => {
             let summary = keys
@@ -59,7 +57,6 @@ pub(super) fn execute_pc_mouse(args: &Value, ev_tx: &flume::Sender<LiveVoiceEven
     let x = args.get("x").and_then(Value::as_i64).unwrap_or(0) as i32;
     let y = args.get("y").and_then(Value::as_i64).unwrap_or(0) as i32;
     let delta = args.get("scroll_delta").and_then(Value::as_i64).unwrap_or(-4) as i32;
-    crate::pc_overlay::clear_pc_control_abort();
     match pc_control::mouse_action(act, x, y, None, None, delta) {
         Ok(()) => {
             let _ = ev_tx.send(LiveVoiceEvent::ToolDispatched {
@@ -81,7 +78,6 @@ pub(super) fn execute_pc_focus_window(args: &Value, ev_tx: &flume::Sender<LiveVo
     if title.is_empty() {
         return json!({ "ok": false, "error": "Missing `title`." });
     }
-    crate::pc_overlay::clear_pc_control_abort();
     match pc_control::focus_window(title) {
         Ok(msg) => {
             let _ = ev_tx.send(LiveVoiceEvent::ToolDispatched {

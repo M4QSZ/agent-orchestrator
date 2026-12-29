@@ -924,6 +924,8 @@ impl AgentCockpitApp {
             sound_volume_pct,
             sound_only_unfocused,
             sound_micro_ui,
+            sound_nav_ui,
+            sound_pet_sfx,
             theme_gpu_blur,
             theme_wallpaper_path,
             ui_language,
@@ -947,6 +949,8 @@ impl AgentCockpitApp {
             volume_pct: sound_volume_pct,
             only_unfocused: sound_only_unfocused,
             micro_ui: sound_micro_ui,
+            nav_ui: sound_nav_ui,
+            pet_sfx: sound_pet_sfx,
         });
         #[cfg(target_os = "windows")]
         crate::windows_shell::set_gpu_blur_enabled(theme_gpu_blur);
@@ -1180,6 +1184,8 @@ impl AgentCockpitApp {
             sound_volume_pct,
             sound_only_unfocused,
             sound_micro_ui,
+            sound_nav_ui,
+            sound_pet_sfx,
             theme_gpu_blur,
             theme_wallpaper_path,
             theme_wallpaper_revision: 0,

@@ -65,6 +65,43 @@ impl AgentCockpitApp {
         }
         let repo_commands = self.workspace_entity_index.repo_commands.clone();
 
+        let mut tool_activities: Vec<(String, String)> = Vec::new();
+        let mut attachment_paths: Vec<String> = Vec::new();
+        let mut recent_user_texts: Vec<String> = Vec::new();
+        for att in self.attachments.iter().take(12) {
+            let p = att.path.to_string_lossy().to_string();
+            if !p.is_empty() && !attachment_paths.contains(&p) {
+                attachment_paths.push(p);
+            }
+        }
+        if let Some(th) = active_th {
+            for turn in th.turns.iter().rev().filter(|t| !t.is_user).take(4) {
+                for (name, summary) in turn.tools.iter().rev().take(12) {
+                    tool_activities.push((name.clone(), summary.clone()));
+                    if tool_activities.len() >= 32 {
+                        break;
+                    }
+                }
+                if tool_activities.len() >= 32 {
+                    break;
+                }
+            }
+            tool_activities.reverse();
+            for turn in th.turns.iter().rev().filter(|t| t.is_user).take(6) {
+                for att in turn.attachments.iter().take(6) {
+                    let p = att.path.to_string_lossy().to_string();
+                    if !p.is_empty() && !attachment_paths.contains(&p) && attachment_paths.len() < 16
+                    {
+                        attachment_paths.push(p);
+                    }
+                }
+                let snippet: String = turn.user_text.chars().take(800).collect();
+                if !snippet.trim().is_empty() {
+                    recent_user_texts.push(snippet);
+                }
+            }
+        }
+
         let input = orchestrator_runtime::predictive::TurnPredictionInput {
             last_ai_markdown: last_ai_markdown.to_string(),
             modified_files: modified_files.to_vec(),
@@ -81,6 +118,9 @@ impl AgentCockpitApp {
             bridge_names,
             model_names,
             repo_commands,
+            tool_activities,
+            attachment_paths,
+            recent_user_texts,
         };
         let built = std::sync::Arc::new(
             orchestrator_runtime::predictive::TurnPredictionIndex::build(&input),
@@ -350,6 +390,29 @@ impl AgentCockpitApp {
             .embedded_terminal
             .as_ref()
             .map_or(0, |t| t.revision());
+        let tools_len: usize = active_th
+            .map(|th| {
+                th.turns
+                    .iter()
+                    .rev()
+                    .filter(|t| !t.is_user)
+                    .take(4)
+                    .map(|t| t.tools.len())
+                    .sum()
+            })
+            .unwrap_or(0);
+        let attachments_len: usize = self.attachments.len()
+            + active_th
+                .map(|th| {
+                    th.turns
+                        .iter()
+                        .rev()
+                        .filter(|t| t.is_user)
+                        .take(4)
+                        .map(|t| t.attachments.len())
+                        .sum::<usize>()
+                })
+                .unwrap_or(0);
         let pred_key = PredictionIndexKey {
             thread_id: active_th.map(|t| t.id),
             turn_count: active_th.map_or(0, |t| t.turns.len()),
@@ -363,6 +426,8 @@ impl AgentCockpitApp {
             last_ai_len: last_ai_text.len(),
             modified_files_len: recent_mod_files.len(),
             analyzed_files_len: recent_analyzed_files.len(),
+            tools_len,
+            attachments_len,
             has_error,
             diff_seq: self.diff_seq,
             terminal_rev: term_rev,
@@ -392,7 +457,7 @@ impl AgentCockpitApp {
         };
         let prefer_spanish = orchestrator_runtime::autocomplete_usage::detect_draft_prefer_spanish(
             trimmed,
-            last_ai_text,
+            "",
             self.ui_language != crate::i18n::UiLanguage::En,
         );
 

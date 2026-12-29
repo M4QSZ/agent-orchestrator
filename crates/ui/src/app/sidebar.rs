@@ -1,4 +1,5 @@
 //! Barra lateral izquierda con proyectos agrupados, hilos fijados y recientes.
+// cockpit-size: Main sidebar view shares scroll handles, hover state, drag targets, and collapsible section renderers.
 
 use crate::readability::ui_px;
 use super::*;
@@ -353,6 +354,9 @@ impl AgentCockpitApp {
                                     .on_click(cx.listener(|this, _, _, cx| {
                                         this.sidebar_open = false;
                                         this.sidebar_auto_collapsed = false;
+                                        orchestrator_runtime::ui_sounds::play(
+                                            orchestrator_runtime::ui_sounds::SoundCue::PanelClose,
+                                        );
                                         this.save_workspace_snapshot();
                                         cx.notify();
                                     })),
@@ -1082,6 +1086,13 @@ impl AgentCockpitApp {
                                                         .hover(move |s| s.bg(row_hover_bg))
                                                         .on_click(cx.listener(|this, _, _, cx| {
                                                             this.recents_collapsed = !this.recents_collapsed;
+                                                            orchestrator_runtime::ui_sounds::play(
+                                                                if this.recents_collapsed {
+                                                                    orchestrator_runtime::ui_sounds::SoundCue::FolderCollapse
+                                                                } else {
+                                                                    orchestrator_runtime::ui_sounds::SoundCue::FolderExpand
+                                                                },
+                                                            );
                                                             this.save_workspace_snapshot();
                                                             cx.notify();
                                                         }))
@@ -1200,6 +1211,13 @@ impl AgentCockpitApp {
                                                     .hover(move |s| s.bg(row_hover_bg))
                                                     .on_click(cx.listener(|this, _, _, cx| {
                                                         this.sidebar_more_open = !this.sidebar_more_open;
+                                                        orchestrator_runtime::ui_sounds::play(
+                                                            if this.sidebar_more_open {
+                                                                orchestrator_runtime::ui_sounds::SoundCue::FolderExpand
+                                                            } else {
+                                                                orchestrator_runtime::ui_sounds::SoundCue::FolderCollapse
+                                                            },
+                                                        );
                                                         this.save_workspace_snapshot();
                                                         cx.notify();
                                                     }))
@@ -1241,6 +1259,13 @@ impl AgentCockpitApp {
                                                                 .hover(move |s| s.bg(row_hover_bg))
                                                                 .on_click(cx.listener(|this, _, _, cx| {
                                                                     this.sidebar_archived_open = !this.sidebar_archived_open;
+                                                                    orchestrator_runtime::ui_sounds::play(
+                                                                        if this.sidebar_archived_open {
+                                                                            orchestrator_runtime::ui_sounds::SoundCue::FolderExpand
+                                                                        } else {
+                                                                            orchestrator_runtime::ui_sounds::SoundCue::FolderCollapse
+                                                                        },
+                                                                    );
                                                                     this.save_workspace_snapshot();
                                                                     cx.notify();
                                                                 }))

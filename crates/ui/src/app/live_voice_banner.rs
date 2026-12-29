@@ -1,4 +1,5 @@
-//! Panel acoplado de Voz en Vivo sobre el compositor (header con temporizador, controles circulares y transcripción expandible).
+//! Panel acoplado de Voz en Vivo sobre el compositor (header con temporizador y controles circulares).
+// cockpit-size: Docked voice header keeps bilingual AccessKit status region, animations, and toolbar controls cohesive in one module.
 
 use crate::readability::ui_px;
 use super::*;
@@ -96,10 +97,10 @@ impl AgentCockpitApp {
         let ptt = self.live_voice.config.mode == LiveVoiceMode::PushToTalk;
         let mic_on = self.live_voice.mic_active;
         let speaker_muted = self.live_voice.speaker_muted;
-        let vision_on = self.live_voice.config.screen_vision_enabled;
-        let guide_on = self.live_voice.config.guide_only;
         let collapsed = self.live_voice.collapsed;
         let elapsed = self.live_voice.elapsed_label();
+        let dive_badge = self.render_dive_in_badge(cx);
+        let dive_inline_gate = self.render_dive_in_inline_gates(cx);
 
         let (status_suffix, dot_hsla, animate_dots) = match st {
             LiveVoiceState::Connecting => (
@@ -346,6 +347,7 @@ impl AgentCockpitApp {
                                     .text_color(fg)
                                     .child("Cockpit"),
                             )
+                            .when_some(dive_badge, |row, badge| row.child(badge))
                             .when_some(elapsed, |row, clk| {
                                 row.child(
                                     div()
@@ -469,57 +471,6 @@ impl AgentCockpitApp {
                                                 .text_color(if speaker_muted { err_hsla } else { fg }),
                                         ),
                                 )
-                                .child(
-                                    Button::new("lv-hud-vision")
-                                        .xsmall()
-                                        .rounded_full()
-                                        .when(vision_on, |b| b.primary())
-                                        .when(!vision_on, |b| b.ghost())
-                                        .label(if vision_on {
-                                            crate::i18n::tr(lang, "Vision", "Visión")
-                                        } else {
-                                            crate::i18n::tr(lang, "Audio", "Audio")
-                                        })
-                                        .on_click(cx.listener(|this, _, _, cx| {
-                                            let next = !this.live_voice.config.screen_vision_enabled;
-                                            this.live_voice.config.screen_vision_enabled = next;
-                                            let _ = orchestrator_runtime::live_voice::save_config(
-                                                &this.live_voice.config,
-                                            );
-                                            if let Some(ref h) = this.live_voice.handle {
-                                                h.send(
-                                                    orchestrator_runtime::live_voice::LiveVoiceCommand::SetScreenVision(next),
-                                                );
-                                            }
-                                            cx.notify();
-                                        })),
-                                )
-                                .child(
-                                    Button::new("lv-hud-guide")
-                                        .xsmall()
-                                        .rounded_full()
-                                        .when(guide_on, |b| b.primary())
-                                        .when(!guide_on, |b| b.ghost())
-                                        .label(if guide_on {
-                                            crate::i18n::tr(lang, "Guide", "Guía")
-                                        } else {
-                                            crate::i18n::tr(lang, "Act", "Actuar")
-                                        })
-                                        .on_click(cx.listener(|this, _, _, cx| {
-                                            let next = !this.live_voice.config.guide_only;
-                                            this.live_voice.config.guide_only = next;
-                                            let _ = orchestrator_runtime::live_voice::save_config(
-                                                &this.live_voice.config,
-                                            );
-                                            orchestrator_runtime::pc_overlay::set_guide_only(next);
-                                            if let Some(ref h) = this.live_voice.handle {
-                                                h.send(
-                                                    orchestrator_runtime::live_voice::LiveVoiceCommand::SetGuideOnly(next),
-                                                );
-                                            }
-                                            cx.notify();
-                                        })),
-                                )
                             })
                             .child(
                                 // Voice & audio settings pill
@@ -623,149 +574,15 @@ impl AgentCockpitApp {
                             ),
                     ),
             )
+            .when_some(dive_inline_gate, |drawer, bar| drawer.child(bar))
             .when(!collapsed, |drawer| {
-                let err_opt = self.live_voice.error.clone();
-                let out_txt = self.live_voice.output_transcript.trim().to_string();
-                let in_txt = self.live_voice.input_transcript.trim().to_string();
-                let notice_opt = self.live_voice.notice.clone();
-                let placeholder = if st == LiveVoiceState::Connecting {
-                    crate::i18n::tr(
-                        lang,
-                        "Connecting to Gemini Live…",
-                        "Conectando con Gemini Live…",
-                    )
-                } else if ptt && !mic_on {
-                    crate::i18n::tr(
-                        lang,
-                        "Click the microphone to speak…",
-                        "Pulsa el micrófono para hablar…",
-                    )
-                } else {
-                    crate::i18n::tr(
-                        lang,
-                        "Listening… speak naturally",
-                        "Escuchando… habla con naturalidad",
-                    )
-                };
-
-                drawer.child(
-                    div()
-                        .id("lv-transcript-scroll")
-                        .w_full()
-                        .min_h(ui_px(116.))
-                        .max_h(ui_px(196.))
-                        .overflow_y_scroll()
-                        .px_4()
-                        .pt_3p5()
-                        .pb_4()
-                        .child(
-                            v_flex()
-                                .w_full()
-                                .min_w_0()
-                                .gap_2p5()
-                                .when_some(err_opt.clone(), |col, err| {
-                                    col.child(
-                                        div()
-                                            .w_full()
-                                            .text_size(ui_px(13.))
-                                            .line_height(ui_px(20.))
-                                            .text_color(err_hsla)
-                                            .whitespace_normal()
-                                            .child(err),
-                                    )
-                                })
-                                .when(err_opt.is_none() && !out_txt.is_empty(), |col| {
-                                    let (greeting, body) = split_live_greeting(&out_txt);
-                                    col.when_some(greeting.map(str::to_string), |c, lead| {
-                                        c.child(
-                                            div()
-                                                .w_full()
-                                                .text_size(ui_px(14.5))
-                                                .line_height(ui_px(20.))
-                                                .font_weight(gpui::FontWeight::SEMIBOLD)
-                                                .text_color(fg)
-                                                .whitespace_normal()
-                                                .child(lead),
-                                        )
-                                    })
-                                    .when(!body.is_empty(), |c| {
-                                        c.child(
-                                            div()
-                                                .w_full()
-                                                .text_size(ui_px(13.5))
-                                                .line_height(ui_px(21.))
-                                                .text_color(body_fg)
-                                                .whitespace_normal()
-                                                .child(body.to_string()),
-                                        )
-                                    })
-                                })
-                                .when(err_opt.is_none() && !in_txt.is_empty(), |col| {
-                                    let prefix = crate::i18n::tr(lang, "You: ", "Tú: ");
-                                    col.child(
-                                        div()
-                                            .w_full()
-                                            .text_size(if out_txt.is_empty() { ui_px(13.5) } else { ui_px(11.5) })
-                                            .line_height(if out_txt.is_empty() { ui_px(20.) } else { ui_px(17.) })
-                                            .text_color(caption_muted)
-                                            .whitespace_normal()
-                                            .child(format!("{prefix}{in_txt}")),
-                                    )
-                                })
-                                .when_some(notice_opt.clone(), |col, msg| {
-                                    col.child(
-                                        div()
-                                            .w_full()
-                                            .text_size(ui_px(12.))
-                                            .line_height(ui_px(18.))
-                                            .text_color(cx.theme().primary)
-                                            .whitespace_normal()
-                                            .child(msg),
-                                    )
-                                })
-                                .when(
-                                    err_opt.is_none()
-                                        && out_txt.is_empty()
-                                        && in_txt.is_empty()
-                                        && notice_opt.is_none(),
-                                    |col| {
-                                        col.child(
-                                            div()
-                                                .w_full()
-                                                .text_size(ui_px(13.5))
-                                                .line_height(ui_px(20.))
-                                                .text_color(caption_muted)
-                                                .whitespace_normal()
-                                                .child(placeholder),
-                                        )
-                                    },
-                                ),
-                        ),
-                )
+                drawer.child(self.render_live_voice_transcript_drawer(
+                    fg,
+                    body_fg,
+                    caption_muted,
+                    err_hsla,
+                    cx,
+                ))
             })
     }
-}
-
-/// Splits a short opening greeting (e.g. `"¡Hola!"` or first short line) so the transcript matches a crisp headline + body layout.
-fn split_live_greeting(text: &str) -> (Option<&str>, &str) {
-    let trimmed = text.trim();
-    if let Some((first, rest)) = trimmed.split_once('\n') {
-        let f = first.trim();
-        let r = rest.trim();
-        if !f.is_empty() && !r.is_empty() && f.chars().count() <= 42 {
-            return (Some(f), r);
-        }
-    }
-    for (idx, ch) in trimmed.char_indices() {
-        if matches!(ch, '!' | '?' | '.') {
-            let end = idx + ch.len_utf8();
-            let head = trimmed[..end].trim();
-            let tail = trimmed[end..].trim();
-            if !tail.is_empty() && head.chars().count() <= 32 {
-                return (Some(head), tail);
-            }
-            break;
-        }
-    }
-    (None, trimmed)
 }

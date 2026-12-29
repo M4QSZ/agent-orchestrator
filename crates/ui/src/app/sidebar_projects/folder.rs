@@ -174,23 +174,7 @@ impl AgentCockpitApp {
                         if ev.click_count() >= 2 {
                             return;
                         }
-                        if count == 0 {
-                            if this.working_dir != f_toggle {
-                                this.working_dir = f_toggle.clone();
-                                this.refresh_workspace_entries(cx);
-                            }
-                            this.collapsed_folders.remove(&f_toggle);
-                        } else if this.collapsed_folders.contains(&f_toggle) {
-                            this.collapsed_folders.remove(&f_toggle);
-                            if this.working_dir != f_toggle {
-                                this.working_dir = f_toggle.clone();
-                                this.refresh_workspace_entries(cx);
-                            }
-                        } else {
-                            this.collapsed_folders.insert(f_toggle.clone());
-                        }
-                        this.save_workspace_snapshot();
-                        cx.notify();
+                        this.toggle_project_folder(f_toggle.clone(), count, cx);
                     }))
                     .child(
                         h_flex()

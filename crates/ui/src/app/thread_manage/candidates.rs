@@ -102,52 +102,72 @@ pub(super) fn build_contextual_ghost_candidates(
     let ai_low = ai_sample.to_lowercase();
     let effective_es = orchestrator_runtime::autocomplete_usage::detect_draft_prefer_spanish(
         ctx.trimmed,
-        &ai_sample,
+        "",
         ctx.prefer_spanish,
     );
-    let es_bonus: i32 = if effective_es { 12 } else { 0 };
-    let en_bonus: i32 = if !effective_es { 12 } else { 0 };
+    let lang_bonus: i32 = 12;
 
     let mut candidates: Vec<(i32, String)> = Vec::new();
+    let fits_lang = |phrase: &str| {
+        if effective_es {
+            !orchestrator_runtime::autocomplete_usage::is_likely_english_prose(phrase)
+        } else {
+            !orchestrator_runtime::autocomplete_usage::is_likely_spanish_prose(phrase)
+        }
+    };
 
     if ctx.has_ai_turn {
         // 1. Direct reply candidates derived from assistant's questions & offered options.
-        //    Reuse pre-computed `TurnPredictionIndex::reply_questions` when available (zero re-parse).
+        //    Strict ES/EN isolation: emit ONLY candidates matching `effective_es`.
         if let Some(tidx) = turn_index {
             if !tidx.reply_questions.is_empty() {
                 let has_numbered = tidx
                     .reply_questions
                     .iter()
                     .any(|(_, r)| r.starts_with("opción 1:") || r.starts_with("option 1:"));
-                candidates.extend(tidx.reply_questions.iter().cloned());
-                if has_numbered {
-                    candidates.push((258 + es_bonus, "vamos con la opción 1".into()));
-                    candidates.push((256 + es_bonus, "vamos con la opción 2".into()));
-                    candidates.push((255 + es_bonus, "aplica ambas opciones".into()));
-                    candidates.push((258 + en_bonus, "go with option 1".into()));
-                    candidates.push((256 + en_bonus, "go with option 2".into()));
-                    candidates.push((255 + en_bonus, "apply both options".into()));
+                candidates.extend(
+                    tidx.reply_questions
+                        .iter()
+                        .filter(|(_, r)| fits_lang(r))
+                        .cloned(),
+                );
+                if effective_es {
+                    if has_numbered {
+                        candidates.push((258 + lang_bonus, "vamos con la opción 1".into()));
+                        candidates.push((256 + lang_bonus, "vamos con la opción 2".into()));
+                        candidates.push((255 + lang_bonus, "aplica ambas opciones".into()));
+                    }
+                    candidates.push((252 + lang_bonus, "sí, hazlo por favor".into()));
+                    candidates.push((250 + lang_bonus, "sí, adelante y verifica".into()));
+                    candidates.push((248 + lang_bonus, "no, mejor ".into()));
+                } else {
+                    if has_numbered {
+                        candidates.push((258 + lang_bonus, "go with option 1".into()));
+                        candidates.push((256 + lang_bonus, "go with option 2".into()));
+                        candidates.push((255 + lang_bonus, "apply both options".into()));
+                    }
+                    candidates.push((252 + lang_bonus, "yes, go ahead".into()));
+                    candidates.push((250 + lang_bonus, "yes, apply it and verify".into()));
+                    candidates.push((248 + lang_bonus, "no, instead ".into()));
                 }
-                candidates.push((252 + es_bonus, "sí, hazlo por favor".into()));
-                candidates.push((250 + es_bonus, "sí, adelante y verifica".into()));
-                candidates.push((248 + es_bonus, "no, mejor ".into()));
-                candidates.push((252 + en_bonus, "yes, go ahead".into()));
-                candidates.push((250 + en_bonus, "yes, apply it and verify".into()));
-                candidates.push((248 + en_bonus, "no, instead ".into()));
             } else if ai_sample.contains('?') {
-                candidates.push((252 + es_bonus, "sí, hazlo por favor".into()));
-                candidates.push((250 + es_bonus, "sí, adelante y verifica".into()));
-                candidates.push((248 + es_bonus, "no, mejor ".into()));
-                candidates.push((252 + en_bonus, "yes, go ahead".into()));
-                candidates.push((250 + en_bonus, "yes, apply it and verify".into()));
-                candidates.push((248 + en_bonus, "no, instead ".into()));
+                if effective_es {
+                    candidates.push((252 + lang_bonus, "sí, hazlo por favor".into()));
+                    candidates.push((250 + lang_bonus, "sí, adelante y verifica".into()));
+                    candidates.push((248 + lang_bonus, "no, mejor ".into()));
+                } else {
+                    candidates.push((252 + lang_bonus, "yes, go ahead".into()));
+                    candidates.push((250 + lang_bonus, "yes, apply it and verify".into()));
+                    candidates.push((248 + lang_bonus, "no, instead ".into()));
+                }
             }
         } else {
-            candidates.extend(extract_reply_questions_and_options(
-                ctx.last_ai_markdown,
-                es_bonus,
-                en_bonus,
-            ));
+            let (es_b, en_b) = if effective_es { (lang_bonus, 0) } else { (0, lang_bonus) };
+            candidates.extend(
+                extract_reply_questions_and_options(ctx.last_ai_markdown, es_b, en_b)
+                    .into_iter()
+                    .filter(|(_, r)| fits_lang(r)),
+            );
         }
 
         // 1b. Proposed plan / options confirmation.
@@ -165,8 +185,11 @@ pub(super) fn build_contextual_ghost_candidates(
         .iter()
         .any(|kw| ai_low.contains(kw));
         if proposed_plan {
-            candidates.push((254 + es_bonus, "sí, aplica los cambios".into()));
-            candidates.push((254 + en_bonus, "yes, apply the changes".into()));
+            if effective_es {
+                candidates.push((254 + lang_bonus, "sí, aplica los cambios".into()));
+            } else {
+                candidates.push((254 + lang_bonus, "yes, apply the changes".into()));
+            }
         }
 
         // 2. Error recovery follow-ups (explicit error turn, terminal build/test failure via
@@ -184,34 +207,39 @@ pub(super) fn build_contextual_ghost_candidates(
         .iter()
         .any(|kw| ai_low.contains(kw));
         if ctx.has_error || turn_index.is_some_and(|t| t.has_error) || ai_mentions_error {
-            for p in [
-                "corrige este error y vuelve a verificar",
-                "arregla los errores y verifica",
-                "explica por qué ocurrió este error",
-                "intenta resolverlo con otro enfoque",
-                "muéstrame la causa raíz del error",
-            ] {
-                candidates.push((240 + es_bonus, p.to_string()));
-            }
-            for p in [
-                "fix this error and verify again",
-                "fix the errors and verify",
-                "explain why this error happened",
-                "try solving it with another approach",
-                "show me the root cause of the error",
-            ] {
-                candidates.push((240 + en_bonus, p.to_string()));
+            let err_phrases: &[&str] = if effective_es {
+                &[
+                    "corrige este error y vuelve a verificar",
+                    "arregla los errores y verifica",
+                    "explica por qué ocurrió este error",
+                    "intenta resolverlo con otro enfoque",
+                    "muéstrame la causa raíz del error",
+                ]
+            } else {
+                &[
+                    "fix this error and verify again",
+                    "fix the errors and verify",
+                    "explain why this error happened",
+                    "try solving it with another approach",
+                    "show me the root cause of the error",
+                ]
+            };
+            for &p in err_phrases {
+                candidates.push((240 + lang_bonus, p.to_string()));
             }
         }
 
         // 3. Unfinished task plan next step.
         if let Some(step) = ctx.next_plan_step {
-            candidates.push((236 + es_bonus, format!("continúa con: {step}")));
-            candidates.push((234 + es_bonus, format!("haz el siguiente paso: {step}")));
-            candidates.push((230 + es_bonus, "termina los pasos pendientes".into()));
-            candidates.push((236 + en_bonus, format!("continue with: {step}")));
-            candidates.push((234 + en_bonus, format!("do the next step: {step}")));
-            candidates.push((230 + en_bonus, "finish the remaining steps".into()));
+            if effective_es {
+                candidates.push((236 + lang_bonus, format!("continúa con: {step}")));
+                candidates.push((234 + lang_bonus, format!("haz el siguiente paso: {step}")));
+                candidates.push((230 + lang_bonus, "termina los pasos pendientes".into()));
+            } else {
+                candidates.push((236 + lang_bonus, format!("continue with: {step}")));
+                candidates.push((234 + lang_bonus, format!("do the next step: {step}")));
+                candidates.push((230 + lang_bonus, "finish the remaining steps".into()));
+            }
         }
 
         // 4. Modified / diff files in the active chat.
@@ -222,48 +250,52 @@ pub(super) fn build_contextual_ghost_candidates(
             .or_else(|| turn_index.and_then(|t| t.recent_files.first().map(String::as_str)));
         if let Some(first_mod) = primary_mod {
             let fname = first_mod.rsplit('/').next().unwrap_or(first_mod);
-            for p in [
-                format!("revisa los cambios en {fname}"),
-                format!("ajusta {fname} para que "),
-                format!("muéstrame el diff de {fname}"),
-                format!("revierte los cambios en {fname}"),
-                "corre los tests y sube los cambios".to_string(),
-                "corre los tests para verificar los cambios".to_string(),
-                "haz commit y push de estos cambios".to_string(),
-                "compila e instala para probarlo".to_string(),
-            ] {
-                candidates.push((225 + es_bonus, p));
-            }
-            for p in [
-                format!("review the changes in {fname}"),
-                format!("adjust {fname} so that "),
-                format!("show me the diff for {fname}"),
-                format!("revert the changes in {fname}"),
-                "run the tests and push the changes".to_string(),
-                "run the tests to verify these changes".to_string(),
-                "commit and push these changes".to_string(),
-                "build and test the changes".to_string(),
-            ] {
-                candidates.push((225 + en_bonus, p));
+            let mod_phrases = if effective_es {
+                [
+                    format!("revisa los cambios en {fname}"),
+                    format!("ajusta {fname} para que "),
+                    format!("muéstrame el diff de {fname}"),
+                    format!("revierte los cambios en {fname}"),
+                    "corre los tests y sube los cambios".to_string(),
+                    "corre los tests para verificar los cambios".to_string(),
+                    "haz commit y push de estos cambios".to_string(),
+                    "compila e instala para probarlo".to_string(),
+                ]
+            } else {
+                [
+                    format!("review the changes in {fname}"),
+                    format!("adjust {fname} so that "),
+                    format!("show me the diff for {fname}"),
+                    format!("revert the changes in {fname}"),
+                    "run the tests and push the changes".to_string(),
+                    "run the tests to verify these changes".to_string(),
+                    "commit and push these changes".to_string(),
+                    "build and test the changes".to_string(),
+                ]
+            };
+            for p in mod_phrases {
+                candidates.push((225 + lang_bonus, p));
             }
         } else if let Some(first_an) = ctx.analyzed_files.first() {
             // 5. Analyzed files (research/inspection turn without edits yet).
             let fname = first_an.rsplit('/').next().unwrap_or(first_an);
-            for p in [
-                format!("aplica los cambios en {fname}"),
-                format!("explica cómo funciona {fname}"),
-                format!("busca problemas en {fname}"),
-                format!("refactoriza {fname} para "),
-            ] {
-                candidates.push((212 + es_bonus, p));
-            }
-            for p in [
-                format!("apply the changes in {fname}"),
-                format!("explain how {fname} works"),
-                format!("check {fname} for issues"),
-                format!("refactor {fname} to "),
-            ] {
-                candidates.push((212 + en_bonus, p));
+            let an_phrases = if effective_es {
+                [
+                    format!("aplica los cambios en {fname}"),
+                    format!("explica cómo funciona {fname}"),
+                    format!("busca problemas en {fname}"),
+                    format!("refactoriza {fname} para "),
+                ]
+            } else {
+                [
+                    format!("apply the changes in {fname}"),
+                    format!("explain how {fname} works"),
+                    format!("check {fname} for issues"),
+                    format!("refactor {fname} to "),
+                ]
+            };
+            for p in an_phrases {
+                candidates.push((212 + lang_bonus, p));
             }
         }
 
@@ -275,20 +307,22 @@ pub(super) fn build_contextual_ghost_candidates(
         .iter()
         .any(|kw| ai_low.contains(kw));
         if ui_topic {
-            for p in [
-                "ajusta el diseño para que sea más coherente",
-                "cambia el estilo y el espaciado de ",
-                "hazlo más limpio y minimalista",
-                "quita los elementos que sobran en ",
-            ] {
-                candidates.push((202 + es_bonus, p.to_string()));
-            }
-            for p in [
-                "adjust the layout for better visual coherence",
-                "refine the spacing and style of ",
-                "make it cleaner and more minimal",
-            ] {
-                candidates.push((202 + en_bonus, p.to_string()));
+            let ui_phrases: &[&str] = if effective_es {
+                &[
+                    "ajusta el diseño para que sea más coherente",
+                    "cambia el estilo y el espaciado de ",
+                    "hazlo más limpio y minimalista",
+                    "quita los elementos que sobran en ",
+                ]
+            } else {
+                &[
+                    "adjust the layout for better visual coherence",
+                    "refine the spacing and style of ",
+                    "make it cleaner and more minimal",
+                ]
+            };
+            for &p in ui_phrases {
+                candidates.push((202 + lang_bonus, p.to_string()));
             }
         }
 
@@ -298,91 +332,99 @@ pub(super) fn build_contextual_ghost_candidates(
         .iter()
         .any(|kw| ai_low.contains(kw));
         if git_topic {
-            for p in [
-                "haz commit y push al PR",
-                "verifica que pasen todos los tests",
-                "actualiza el pull request con estos cambios",
-                "compila en release e instala la app",
-            ] {
-                candidates.push((202 + es_bonus, p.to_string()));
-            }
-            for p in [
-                "commit and push to the PR",
-                "verify all tests pass",
-                "update the pull request with these changes",
-                "build release and install the app",
-            ] {
-                candidates.push((202 + en_bonus, p.to_string()));
+            let git_phrases: &[&str] = if effective_es {
+                &[
+                    "haz commit y push al PR",
+                    "verifica que pasen todos los tests",
+                    "actualiza el pull request con estos cambios",
+                    "compila en release e instala la app",
+                ]
+            } else {
+                &[
+                    "commit and push to the PR",
+                    "verify all tests pass",
+                    "update the pull request with these changes",
+                    "build release and install the app",
+                ]
+            };
+            for &p in git_phrases {
+                candidates.push((202 + lang_bonus, p.to_string()));
             }
         }
 
         // 7. General next-step follow-ups appropriate for any assistant response.
-        for p in [
-            "resume esto en 3 puntos clave",
-            "profundiza más en ",
-            "dame un ejemplo concreto",
-            "hazlo más corto y directo",
-            "aplica esto directamente",
-            "qué alternativas tenemos para ",
-            "optimiza esto para que ",
-            "explícame paso a paso ",
-            "agrega también ",
-            "elimina ",
-            "cambia ",
-        ] {
-            candidates.push((175 + es_bonus, p.to_string()));
-        }
-        for p in [
-            "summarize this in 3 key points",
-            "go deeper into ",
-            "give me a concrete example",
-            "make it shorter and more direct",
-            "apply this directly",
-            "what alternatives do we have for ",
-            "optimize this so that ",
-            "explain step by step ",
-            "also add ",
-            "remove ",
-        ] {
-            candidates.push((175 + en_bonus, p.to_string()));
+        let general_phrases: &[&str] = if effective_es {
+            &[
+                "resume esto en 3 puntos clave",
+                "profundiza más en ",
+                "dame un ejemplo concreto",
+                "hazlo más corto y directo",
+                "aplica esto directamente",
+                "qué alternativas tenemos para ",
+                "optimiza esto para que ",
+                "explícame paso a paso ",
+                "agrega también ",
+                "elimina ",
+                "cambia ",
+            ]
+        } else {
+            &[
+                "summarize this in 3 key points",
+                "go deeper into ",
+                "give me a concrete example",
+                "make it shorter and more direct",
+                "apply this directly",
+                "what alternatives do we have for ",
+                "optimize this so that ",
+                "explain step by step ",
+                "also add ",
+                "remove ",
+            ]
+        };
+        for &p in general_phrases {
+            candidates.push((175 + lang_bonus, p.to_string()));
         }
     } else if let Some(proj) = ctx.project_label {
         // Brand-new chat inside a project.
-        for p in [
-            format!("analiza la estructura de {proj}"),
-            format!("busca en {proj} dónde se maneja "),
-            format!("revisa los cambios pendientes en {proj}"),
-            "ayúdame a implementar ".to_string(),
-            "optimiza el rendimiento de ".to_string(),
-        ] {
-            candidates.push((182 + es_bonus, p));
-        }
-        for p in [
-            format!("analyze the structure of {proj}"),
-            format!("search {proj} for where "),
-            format!("review pending changes in {proj}"),
-            "help me implement ".to_string(),
-            "optimize performance of ".to_string(),
-        ] {
-            candidates.push((182 + en_bonus, p));
+        let proj_phrases = if effective_es {
+            [
+                format!("analiza la estructura de {proj}"),
+                format!("busca en {proj} dónde se maneja "),
+                format!("revisa los cambios pendientes en {proj}"),
+                "ayúdame a implementar ".to_string(),
+                "optimiza el rendimiento de ".to_string(),
+            ]
+        } else {
+            [
+                format!("analyze the structure of {proj}"),
+                format!("search {proj} for where "),
+                format!("review pending changes in {proj}"),
+                "help me implement ".to_string(),
+                "optimize performance of ".to_string(),
+            ]
+        };
+        for p in proj_phrases {
+            candidates.push((182 + lang_bonus, p));
         }
     } else {
         // Brand-new general / personal assistant chat.
-        for p in [
-            "ayúdame a redactar ",
-            "resume este texto: ",
-            "explícame de forma sencilla ",
-            "haz un plan paso a paso para ",
-        ] {
-            candidates.push((172 + es_bonus, p.to_string()));
-        }
-        for p in [
-            "help me draft ",
-            "summarize this text: ",
-            "explain simply ",
-            "make a step-by-step plan for ",
-        ] {
-            candidates.push((172 + en_bonus, p.to_string()));
+        let starter_phrases: &[&str] = if effective_es {
+            &[
+                "ayúdame a redactar ",
+                "resume este texto: ",
+                "explícame de forma sencilla ",
+                "haz un plan paso a paso para ",
+            ]
+        } else {
+            &[
+                "help me draft ",
+                "summarize this text: ",
+                "explain simply ",
+                "make a step-by-step plan for ",
+            ]
+        };
+        for &p in starter_phrases {
+            candidates.push((172 + lang_bonus, p.to_string()));
         }
     }
 

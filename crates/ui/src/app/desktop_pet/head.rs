@@ -111,9 +111,14 @@ pub(crate) fn tracking(id: &str, mono: bool, side: f32) -> AnyElement {
     tracking_with_pose(id, None, mono, side)
 }
 
+fn is_ambient_preset_pose(pose: &str) -> bool {
+    matches!(pose, "coding" | "creative" | "basic")
+}
+
 /// Renders an animated vector pet that either displays a live expressive state
 /// (e.g. `thinking`, `done`, `coding`, `creative`, `basic`) or smoothly tracks
-/// the pointer with natural double-blinking when idle.
+/// the pointer with natural double-blinking when idle. Ambient preset poses
+/// yield smoothly to pointer tracking whenever the cursor moves around the pet.
 pub(crate) fn tracking_with_pose(
     id: &str,
     pose_override: Option<&'static str>,
@@ -121,10 +126,11 @@ pub(crate) fn tracking_with_pose(
     side: f32,
 ) -> AnyElement {
     let id = id.to_owned();
+    let allow_tracking = pose_override.is_none_or(is_ambient_preset_pose);
     canvas(
         move |bounds, w, cx| {
             let reduced = cx.reduce_motion();
-            let looking = if reduced || pose_override.is_some() {
+            let looking = if reduced || !allow_tracking {
                 4
             } else {
                 gaze(w.mouse_position(), bounds.center())
@@ -132,7 +138,11 @@ pub(crate) fn tracking_with_pose(
             let pose = if reduced {
                 "paused"
             } else if let Some(active_pose) = pose_override {
-                active_pose
+                if is_ambient_preset_pose(active_pose) && looking != 4 {
+                    LOOK[looking]
+                } else {
+                    active_pose
+                }
             } else {
                 LOOK[looking]
             };
@@ -188,7 +198,7 @@ pub(crate) fn tracking_with_pose(
             if let Some((pic, frame)) = pic_frame {
                 let _ = w.paint_image(bounds, bounds, Default::default(), 0., pic, frame, false);
             }
-            if cx.reduce_motion() || pose_override.is_some() {
+            if cx.reduce_motion() || !allow_tracking {
                 return;
             }
             let center = bounds.center();

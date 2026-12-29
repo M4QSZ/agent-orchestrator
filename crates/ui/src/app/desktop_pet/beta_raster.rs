@@ -7,9 +7,8 @@ mod draw;
 use draw::{SIDE, draw_flat, draw_glass};
 use image::{Rgba, RgbaImage, imageops};
 use orchestrator_core::pet_beta::{BetaPet, BetaState, GlassPet};
-use std::f32::consts::TAU;
 use std::sync::{Arc, LazyLock, Mutex};
-use tiny_skia::{FilterQuality, Pixmap, PixmapPaint, Transform};
+use tiny_skia::Pixmap;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub(crate) enum BetaDesign {
@@ -97,40 +96,6 @@ fn pose_gaze(pose: &str, frame: usize) -> (usize, bool) {
     }
 }
 
-fn animate_body(pose: &str, frame: usize, count: usize, src: Pixmap) -> Pixmap {
-    let phase = frame as f32 / count.max(1) as f32;
-    let (wave, stride) = (phase * TAU).sin_cos();
-    let step = wave.abs();
-    let (deg, dx, dy, sy) = match pose {
-        "walk" => (3.0 * stride, 0.0, -step * 4.5, 1.0 - step * 0.03),
-        "climb" => (4.0 * stride, 1.0, -step * 3.0, 1.0 + step * 0.02),
-        "drag" => (7.0 * wave, 0.0, -2.0 - stride * 2.0, 1.04),
-        "eat" => (2.5 * wave, 0.0, 0.0, 0.97 + 0.03 * stride),
-        "pet" => (-4.5 + wave * 3.0, 0.0, -2.0 - 2.0 * wave, 0.97),
-        "thinking" => (2.0 * wave, 0.0, -2.0 + 1.5 * stride, 1.0),
-        "permission" => (3.0 * wave, 0.0, -(1.0 - stride) * 3.0, 1.0),
-        "error" => (0.0, if frame < 6 { 4.0 * (frame as f32 * 2.4).sin() } else { 0.0 }, 0.0, 0.98),
-        "done" => (3.0 * wave, 0.0, -9.0 * (1.0 - stride).max(0.0) * 0.5, 1.0 - 0.04 * stride),
-        "greet" => (-3.5 + 3.0 * wave, -2.0, -step * 4.5, 1.0),
-        "hop-sync" => (2.5 * wave, 0.0, -8.0 * step, 1.0 + 0.04 * wave),
-        "curious" => (6.0 + 2.0 * wave, 1.5, -1.5 * step, 1.0),
-        "coding" => (-1.5 * wave, 0.0, -1.2 * (1.0 - stride), 1.0),
-        "creative" => (3.0 * wave, 0.0, -3.0 * step, 1.0),
-        "basic" => (2.0 * wave, 0.0, -2.0 * step, 1.0),
-        "dizzy" => (7.0 * wave, stride * 3.0, -1.5, 1.0),
-        "sleep" => (1.5 * wave, 0.0, 1.5, 0.96 - 0.02 * stride),
-        _ => return src,
-    };
-    let mut out = Pixmap::new(SIDE, SIDE).unwrap();
-    let xform = Transform::from_translate(-64.0, -64.0)
-        .post_scale(1.0 / sy.sqrt(), sy)
-        .post_rotate(deg)
-        .post_translate(64.0 + dx, 64.0 + dy);
-    let paint = PixmapPaint { quality: FilterQuality::Bilinear, ..Default::default() };
-    out.draw_pixmap(0, 0, src.as_ref(), &paint, xform, None);
-    out
-}
-
 fn to_rgba(canvas: Pixmap) -> RgbaImage {
     RgbaImage::from_fn(SIDE, SIDE, |x, y| {
         let p = canvas.pixel(x, y).unwrap().demultiply();
@@ -150,14 +115,19 @@ pub(crate) fn render_frame(
 ) -> RgbaImage {
     let mut canvas = Pixmap::new(SIDE, SIDE).unwrap();
     let state = pose_to_state(pose);
-    let gx = ((look % 3) as f32 - 1.0) * 2.2;
-    let gy = (((look / 3) % 3) as f32 - 1.0) * 1.7;
+    let gx = ((look % 3) as f32 - 1.0) * 3.4;
+    let gy = (((look / 3) % 3) as f32 - 1.0) * 2.6;
     match design {
         BetaDesign::Glass(p) => draw_glass(&mut canvas, p, state, gx, gy, blink, false),
         BetaDesign::Flat(p) => draw_flat(&mut canvas, p, state, gx, gy, blink),
     }
-    let image = to_rgba(animate_body(pose, frame, count, canvas));
-    let base = if grounded {
+    let image = to_rgba(super::beta_gestures::animate_and_decorate(
+        design, pose, look, frame, count, canvas,
+    ));
+    // Keep a common baseline across expressive hops so bounce arcs remain visible when grounded.
+    let base = if grounded && super::beta_gestures::uses_gesture_baseline(pose) {
+        9
+    } else if grounded {
         (0..SIDE)
             .find(|n| (0..SIDE).any(|x| image.get_pixel(x, SIDE - 1 - n)[3] > 0))
             .unwrap_or(0)

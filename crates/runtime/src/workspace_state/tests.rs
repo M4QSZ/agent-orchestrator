@@ -1,4 +1,5 @@
 //! Pruebas unitarias de persistencia atómica, compactación, logs y detección de rate-limits.
+// cockpit-size: Integration tests for SavedWorkspaceState round-trips, recovery, and rate-limit parsing share fixture helpers.
 
 use chrono::{TimeZone, Utc};
 use orchestrator_core::AgentKind;
@@ -95,6 +96,8 @@ fn saves_and_restores_projects_drafts_and_queue_atomically() {
         sound_volume_pct: 55,
         sound_only_unfocused: false,
         sound_micro_ui: true,
+        sound_nav_ui: true,
+        sound_pet_sfx: true,
         ui_language: "en".into(),
         todos: Vec::new(),
         trashed_projects: Vec::new(),

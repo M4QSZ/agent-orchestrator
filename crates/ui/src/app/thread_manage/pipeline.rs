@@ -224,6 +224,28 @@ fn suggest_trailing_context_file(input: &GhostPredictionInput<'_>) -> Option<Str
     Some(first_file.to_string())
 }
 
+/// Sugiere el símbolo vivo más relevante del turno (`render_composer_card`, `BilingualLm`, etc.)
+/// tras un sustantivo de símbolo + espacio (`"revisa la función "`, `"en el método "`).
+fn suggest_trailing_context_symbol(input: &GhostPredictionInput<'_>) -> Option<String> {
+    if !input.current_line.ends_with(char::is_whitespace) || input.trimmed.starts_with('/') {
+        return None;
+    }
+    let last_word = input.trimmed.split_whitespace().last()?;
+    let folded_last = orchestrator_runtime::autocomplete_usage::fold_spanish(last_word);
+    if !matches!(
+        folded_last.as_str(),
+        "funcion" | "metodo" | "struct" | "clase" | "simbolo" | "trait" | "enum" | "function"
+            | "method" | "class" | "symbol"
+    ) {
+        return None;
+    }
+    let draft_low = input.trimmed.to_ascii_lowercase();
+    let tidx = input.turn_index?;
+    tidx.candidate_symbols(8).into_iter().find_map(|sym| {
+        (!draft_low.contains(&sym.to_ascii_lowercase())).then(|| sym.to_string())
+    })
+}
+
 pub(super) fn predict_ghost_suggestion_with_tier(
     input: &GhostPredictionInput<'_>,
     is_non_dev_chat: bool,
@@ -325,12 +347,14 @@ pub(super) fn predict_ghost_suggestion_detailed(
         candidates.push((mapped, suffix, SuggestionTier::Entity));
     }
 
-    // (3a) Inyección contextual de archivo modificado/diff/analizado tras preposición + espacio.
-    if !is_slash
-        && !is_non_dev_chat
-        && let Some(file_sfx) = suggest_trailing_context_file(input)
-    {
-        candidates.push((460, file_sfx, SuggestionTier::FileCue));
+    // (3a) Inyección contextual de archivo/símbolo vivo modificado/diff/analizado tras cue + espacio.
+    if !is_slash && !is_non_dev_chat {
+        if let Some(sym_sfx) = suggest_trailing_context_symbol(input) {
+            candidates.push((470, sym_sfx, SuggestionTier::FileCue));
+        }
+        if let Some(file_sfx) = suggest_trailing_context_file(input) {
+            candidates.push((460, file_sfx, SuggestionTier::FileCue));
+        }
     }
 
     // (3b) Completado de palabra parcial + archivos contextuales del turno / diff / backticks / workspace.
@@ -517,11 +541,12 @@ pub(super) fn predict_ghost_suggestion_detailed(
         }
     }
 
-    // (6a) Motor estadístico bilingüe ES/EN (Kneser-Ney 1..4 gramas + caché de conversación).
+    // (6a) Motor estadístico bilingüe ES/EN (Kneser-Ney 1..4 gramas + mini-store de proyecto + caché/skip-grams).
     if !is_slash
         && (ends_with_space || last_word_chars >= 2)
-        && let Some(lm_pred) = input.usage.predict_bilingual_lm(
+        && let Some(lm_pred) = input.usage.predict_bilingual_lm_in_project(
             input.current_line,
+            input.active_project_dir,
             input.thread_user_phrases,
             input.contextual.last_ai_markdown,
             draft_prefer_es,
@@ -574,8 +599,8 @@ pub(super) fn predict_ghost_suggestion_detailed(
         && let Some(mid_clause) =
             orchestrator_runtime::autocomplete_usage::suggest_bilingual_continuation(
                 input.current_line,
-                input.contextual.last_ai_markdown,
-                input.contextual.prefer_spanish,
+                "",
+                draft_prefer_es,
                 is_non_dev_chat,
             )
     {
@@ -635,7 +660,7 @@ pub(super) fn predict_ghost_suggestion_detailed(
                 } else {
                     input.contextual.last_ai_markdown
                 },
-                input.contextual.prefer_spanish,
+                draft_prefer_es,
                 is_non_dev_chat,
             )
         {
@@ -701,12 +726,12 @@ pub(super) fn predict_ghost_suggestion_detailed(
         let curated = if is_non_dev_chat {
             orchestrator_runtime::autocomplete_usage::curated_general_fallback_suggestion(
                 trimmed,
-                input.contextual.prefer_spanish,
+                draft_prefer_es,
             )
         } else {
             orchestrator_runtime::autocomplete_usage::curated_fallback_suggestion(
                 trimmed,
-                input.contextual.prefer_spanish,
+                draft_prefer_es,
             )
         };
         if let Some(sfx) = curated {
@@ -723,7 +748,30 @@ pub(super) fn predict_ghost_suggestion_detailed(
         *score += input.usage.tier_score_adjustment(*tier);
     }
     candidates.sort_by(|a, b| b.0.cmp(&a.0).then_with(|| a.2.is_curated().cmp(&b.2.is_curated())));
+    let known_symbols: &[String] = input
+        .turn_index
+        .map_or(&[], |t| t.backtick_symbols.as_slice());
+    let known_files: &[String] = input
+        .turn_index
+        .map_or(&[], |t| t.recent_files.as_slice());
     for (adj_score, raw_suffix, tier) in candidates {
+        let exempt_from_lang_guard = is_slash
+            || trimmed.starts_with('@')
+            || matches!(
+                tier,
+                SuggestionTier::SlashArg | SuggestionTier::Entity | SuggestionTier::FileCue
+            );
+        if !exempt_from_lang_guard
+            && orchestrator_runtime::predictive::suggestion_violates_language(
+                input.current_line,
+                &raw_suffix,
+                draft_prefer_es,
+                known_symbols,
+                known_files,
+            )
+        {
+            continue;
+        }
         let tier_clause_limit = match tier {
             SuggestionTier::PhrasePrefix
             | SuggestionTier::ThreadPhrase

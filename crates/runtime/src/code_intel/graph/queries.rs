@@ -382,7 +382,7 @@ pub fn graph_query(
             query_neighbors(&graph, root, f, dep, lim, include_cochange)
         }
         other => Err(format!(
-            "Unsupported `fs_graph` action `{other}`. Use `hubs`, `path`, or `neighbors`."
+            "Unsupported `fs_graph` action `{other}`. Use `hubs`, `path`, `neighbors`, `explore`, or `call_path`."
         )),
     }
 }

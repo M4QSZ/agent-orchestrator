@@ -10,9 +10,9 @@ use cpal::{SampleFormat, StreamConfig};
 
 use super::{SoundCue, SoundPack, synthesize_pitched};
 
-const MAX_VOICES: usize = 3;
+const MAX_VOICES: usize = 5;
 const IDLE_SHUTDOWN: Duration = Duration::from_secs(3);
-const MAX_QUEUED_CHUNKS: usize = 6;
+const MAX_QUEUED_CHUNKS: usize = 10;
 
 static WORKER: LazyLock<Mutex<Option<WorkerHandle>>> = LazyLock::new(|| Mutex::new(None));
 

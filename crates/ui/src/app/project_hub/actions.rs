@@ -54,7 +54,13 @@ impl AgentCockpitApp {
             }
         }
         self.store_current_draft_before_switch(cx);
+        let changed_hub = self.project_hub_dir.as_deref() != Some(dir.as_path());
         self.project_hub_dir = Some(dir.clone());
+        if changed_hub {
+            orchestrator_runtime::ui_sounds::play(
+                orchestrator_runtime::ui_sounds::SoundCue::PanelOpen,
+            );
+        }
         self.restore_draft_into_input(window, cx);
         self.refresh_project_hub_files(&dir, cx);
         self.save_workspace_snapshot();
@@ -113,6 +119,9 @@ impl AgentCockpitApp {
     }
 
     pub(in crate::app) fn toggle_pin_project(&mut self, dir: &Path, cx: &mut Context<Self>) {
+        orchestrator_runtime::ui_sounds::play(
+            orchestrator_runtime::ui_sounds::SoundCue::ItemPin,
+        );
         self.update_hub_project_config(dir, cx, |c| {
             c.pinned = !c.pinned;
         });

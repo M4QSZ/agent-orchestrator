@@ -1099,6 +1099,7 @@ impl AgentCockpitApp {
             .insert(run_id, (kind, model.id.clone(), model.label.clone()));
         self.threads[t_ix].active_run_id = Some(run_id);
         self.threads[t_ix].active_turn_ix = Some(assistant_turn_ix);
+        desktop_pet::status::clear(cx, thread_id);
         self.threads[t_ix].last_kind = kind;
         self.threads[t_ix].last_model_label = model.label.to_string();
         self.run_to_thread.insert(run_id, (thread_id, assistant_turn_ix));

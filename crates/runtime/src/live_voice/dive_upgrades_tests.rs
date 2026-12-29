@@ -6,26 +6,38 @@ use crate::pc_overlay::{
     request_physical_confirmation, set_dry_run, wait_for_physical_confirmation,
 };
 
-use super::local_offline::{build_ollama_chat_payload, encode_pcm16_16k_wav};
+use super::local_offline::{Utterance, build_ollama_chat_payload, encode_pcm16_16k_wav};
 use super::openai_realtime::{
     build_openai_session_update, parse_openai_event, resample_16k_to_24k_pcm16,
 };
 use super::protocol::ServerDirective;
 use super::screen_stream::is_sensitive_window_title_with_custom;
 use super::voice_reflex::{VoiceReflex, is_emergency_stop_utterance, parse_voice_reflex};
-use super::{LiveVoiceBackend, LiveVoiceConfig};
+use super::{LiveVoiceBackend, LiveVoiceConfig, LiveVoiceMode, has_voice_credentials};
 
 #[test]
 fn accent_insensitive_en_es_reflexes_and_new_hotkeys() {
     assert!(is_emergency_stop_utterance("¡Detén!"));
     assert!(is_emergency_stop_utterance("deten"));
     assert!(is_emergency_stop_utterance("basta"));
-    assert!(matches!(parse_voice_reflex("atras"), Some(VoiceReflex::Hotkey { label, .. }) if label == "Back"));
-    assert!(matches!(parse_voice_reflex("nueva pestana"), Some(VoiceReflex::Hotkey { label, .. }) if label == "New Tab"));
-    assert!(matches!(parse_voice_reflex("cerrar pestaña"), Some(VoiceReflex::Hotkey { label, .. }) if label == "Close Tab"));
-    assert!(matches!(parse_voice_reflex("maximizar"), Some(VoiceReflex::Hotkey { label, .. }) if label == "Maximize"));
-    assert!(matches!(parse_voice_reflex("buscar"), Some(VoiceReflex::Hotkey { label, .. }) if label == "Find"));
-    assert!(matches!(parse_voice_reflex("pagina abajo"), Some(VoiceReflex::Scroll { delta }) if delta < 0));
+    assert!(
+        matches!(parse_voice_reflex("atras"), Some(VoiceReflex::Hotkey { label, .. }) if label == "Back")
+    );
+    assert!(
+        matches!(parse_voice_reflex("nueva pestana"), Some(VoiceReflex::Hotkey { label, .. }) if label == "New Tab")
+    );
+    assert!(
+        matches!(parse_voice_reflex("cerrar pestaña"), Some(VoiceReflex::Hotkey { label, .. }) if label == "Close Tab")
+    );
+    assert!(
+        matches!(parse_voice_reflex("maximizar"), Some(VoiceReflex::Hotkey { label, .. }) if label == "Maximize")
+    );
+    assert!(
+        matches!(parse_voice_reflex("buscar"), Some(VoiceReflex::Hotkey { label, .. }) if label == "Find")
+    );
+    assert!(
+        matches!(parse_voice_reflex("pagina abajo"), Some(VoiceReflex::Scroll { delta }) if delta < 0)
+    );
     let open_cfg = parse_voice_reflex("abre configuracion");
     assert!(matches!(open_cfg, Some(VoiceReflex::LaunchApp { .. })));
 }
@@ -33,22 +45,43 @@ fn accent_insensitive_en_es_reflexes_and_new_hotkeys() {
 #[test]
 fn custom_privacy_blackout_matches_user_apps() {
     let custom = vec!["WhatsApp".to_string(), "Mi Banco".to_string()];
-    assert!(is_sensitive_window_title_with_custom("1Password Vault", &[]));
-    assert!(is_sensitive_window_title_with_custom("WhatsApp - Mensajes", &custom));
-    assert!(is_sensitive_window_title_with_custom("mi banco online", &custom));
-    assert!(!is_sensitive_window_title_with_custom("Visual Studio Code", &custom));
+    assert!(is_sensitive_window_title_with_custom(
+        "1Password Vault",
+        &[]
+    ));
+    assert!(is_sensitive_window_title_with_custom(
+        "WhatsApp - Mensajes",
+        &custom
+    ));
+    assert!(is_sensitive_window_title_with_custom(
+        "mi banco online",
+        &custom
+    ));
+    assert!(!is_sensitive_window_title_with_custom(
+        "Visual Studio Code",
+        &custom
+    ));
 }
 
 #[test]
 fn physical_confirmation_gate_approve_and_deny() {
-    let id = request_physical_confirmation("Delete file", "Delete permanently", "click", "Files", None, 5_000);
-    let waiter = std::thread::spawn(move || wait_for_physical_confirmation(id, Duration::from_secs(2)));
+    let id = request_physical_confirmation(
+        "Delete file",
+        "Delete permanently",
+        "click",
+        "Files",
+        None,
+        5_000,
+    );
+    let waiter =
+        std::thread::spawn(move || wait_for_physical_confirmation(id, Duration::from_secs(2)));
     std::thread::sleep(Duration::from_millis(45));
     assert!(approve_pending_confirmation());
     assert!(waiter.join().unwrap().is_ok());
 
     let id2 = request_physical_confirmation("Pay now", "Pay now", "click", "Checkout", None, 5_000);
-    let waiter2 = std::thread::spawn(move || wait_for_physical_confirmation(id2, Duration::from_secs(2)));
+    let waiter2 =
+        std::thread::spawn(move || wait_for_physical_confirmation(id2, Duration::from_secs(2)));
     std::thread::sleep(Duration::from_millis(45));
     assert!(deny_pending_confirmation());
     assert!(waiter2.join().unwrap().is_err());
@@ -76,21 +109,30 @@ fn local_ocr_tsv_maps_coordinates_to_screen_space() {
     assert_eq!(nodes[0].id, 10);
     assert_eq!(nodes[0].control_type, "OcrText");
     assert_eq!(nodes[0].name, "Submit Order");
-    assert_eq!((nodes[0].x, nodes[0].y, nodes[0].width, nodes[0].height), (200, 100, 160, 40));
+    assert_eq!(
+        (nodes[0].x, nodes[0].y, nodes[0].width, nodes[0].height),
+        (200, 100, 160, 40)
+    );
 }
 
 #[test]
 fn openai_realtime_protocol_and_local_offline_wav() {
-    let mut cfg = LiveVoiceConfig::default();
-    cfg.backend = LiveVoiceBackend::OpenAiRealtime;
-    let upd = build_openai_session_update(&cfg);
+    let upd = build_openai_session_update(&LiveVoiceConfig::default(), true);
     assert_eq!(upd["type"], "session.update");
-    assert!(!upd["session"]["tools"].as_array().unwrap().is_empty());
+    assert!(
+        upd["session"]["tools"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|t| t["name"] == "pc_act")
+    );
 
     let pcm16 = vec![0u8; 320]; // 160 samples at 16kHz -> 240 samples (480 bytes) at 24kHz
     assert_eq!(resample_16k_to_24k_pcm16(&pcm16).len(), 480);
 
-    let ev = parse_openai_event(r#"{"type":"response.function_call_arguments.done","call_id":"c1","name":"pc_stop","arguments":"{}"}"#);
+    let ev = parse_openai_event(
+        r#"{"type":"response.function_call_arguments.done","call_id":"c1","name":"pc_stop","arguments":"{}"}"#,
+    );
     assert!(matches!(ev.first(), Some(ServerDirective::ToolCalls(v)) if v[0].name == "pc_stop"));
 
     let wav = encode_pcm16_16k_wav(&pcm16);
@@ -98,6 +140,118 @@ fn openai_realtime_protocol_and_local_offline_wav() {
     assert_eq!(&wav[8..12], b"WAVE");
     assert_eq!(wav.len(), 44 + pcm16.len());
 
-    let payload = build_ollama_chat_payload("qwen2.5:7b", "abre chrome");
+    let payload = build_ollama_chat_payload("qwen2.5:7b", "abre chrome", true);
     assert_eq!(payload["model"], "qwen2.5:7b");
+    assert!(
+        payload["tools"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|t| t["function"]["name"] == "pc_act")
+    );
+}
+
+#[test]
+fn credentials_follow_the_selected_voice_backend() {
+    let mut cfg = LiveVoiceConfig {
+        backend: LiveVoiceBackend::GeminiLive,
+        api_key: "test-gemini".into(),
+        ..Default::default()
+    };
+    assert!(has_voice_credentials(&cfg));
+
+    cfg.backend = LiveVoiceBackend::OpenAiRealtime;
+    // The Gemini key alone must not enable Realtime. Leave the process environment intact.
+    let env_key = std::env::var("OPENAI_API_KEY").is_ok_and(|key| !key.trim().is_empty());
+    assert_eq!(has_voice_credentials(&cfg), env_key);
+    cfg.api_key.clear();
+    cfg.openai_api_key = "test-openai".into();
+    assert!(has_voice_credentials(&cfg));
+
+    cfg.openai_api_key.clear();
+    cfg.backend = LiveVoiceBackend::LocalOffline;
+    assert!(has_voice_credentials(&cfg));
+}
+
+#[test]
+fn openai_error_preserves_the_server_message() {
+    let raw = r#"{"type":"error","error":{"code":"invalid_request","message":"Invalid voice"}}"#;
+    assert_eq!(
+        parse_openai_event(raw),
+        vec![ServerDirective::InteractionStatus("Invalid voice".into())]
+    );
+}
+
+#[test]
+fn normal_voice_exposes_chat_and_drafts_without_desktop_tools() {
+    let cfg = LiveVoiceConfig {
+        voice_computer_control: true,
+        ..Default::default()
+    };
+    let openai = build_openai_session_update(&cfg, false);
+    let local = build_ollama_chat_payload("local", "Read my draft", false);
+    for (tools, nested) in [
+        (&openai["session"]["tools"], false),
+        (&local["tools"], true),
+    ] {
+        let functions: Vec<_> = tools
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|t| if nested { &t["function"] } else { t })
+            .collect();
+        let names: Vec<_> = functions
+            .iter()
+            .map(|f| f["name"].as_str().unwrap())
+            .collect();
+        assert!(!names.iter().any(|name| name.starts_with("pc_")));
+        for required in [
+            "read_active_chat",
+            "dispatch_to_cockpit",
+            "get_cockpit_status",
+        ] {
+            assert!(names.contains(&required));
+        }
+        let dispatch = functions
+            .iter()
+            .find(|f| f["name"] == "dispatch_to_cockpit")
+            .unwrap();
+        let schema = &dispatch["parameters"];
+        assert_eq!(schema["properties"]["use_draft"]["type"], "boolean");
+        assert!(schema["required"].as_array().is_none_or(Vec::is_empty));
+    }
+}
+
+#[test]
+fn openai_turn_detection_follows_the_mic_mode() {
+    let mut cfg = LiveVoiceConfig::default();
+    let ptt = build_openai_session_update(&cfg, false);
+    assert_eq!(
+        ptt.pointer("/session/turn_detection"),
+        Some(&serde_json::Value::Null)
+    );
+    cfg.mode = LiveVoiceMode::Continuous;
+    let continuous = build_openai_session_update(&cfg, false);
+    assert_eq!(
+        continuous["session"]["turn_detection"]["type"],
+        "server_vad"
+    );
+}
+
+#[test]
+fn offline_vad_waits_for_speech_then_900_ms_of_uninterrupted_silence() {
+    let mut capture = Utterance::default();
+    let quiet = vec![0; 3200]; // 100 ms at 16 kHz, mono PCM16
+    let speech = 1200_i16.to_le_bytes().repeat(1600);
+    let mode = LiveVoiceMode::Continuous;
+    for _ in 0..12 {
+        assert!(!capture.push(&quiet, mode));
+    }
+    for _ in 0..2 {
+        assert!(!capture.push(&speech, mode));
+        for _ in 0..8 {
+            assert!(!capture.push(&quiet, mode));
+        }
+    }
+    assert!(capture.push(&quiet, mode));
 }

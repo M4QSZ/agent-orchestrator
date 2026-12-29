@@ -4,7 +4,10 @@ use std::collections::HashMap;
 use std::hash::{Hash, Hasher};
 use std::sync::{Arc, Mutex, OnceLock};
 
-use super::langid::{Lang, strip_fenced_code_blocks, tokenize_sentence};
+use super::langid::{
+    Lang, detect_sentence_lang, is_shared_code_token, strip_fenced_code_blocks, tokenize_sentence,
+};
+use super::triggers::TriggerIndex;
 
 const TURN_DECAY: f32 = 0.85;
 const USER_WEIGHT: f32 = 1.0;
@@ -17,6 +20,7 @@ pub struct SessionCache {
     pub bigrams: HashMap<String, HashMap<String, f32>>,
     pub trigrams: HashMap<(String, String), HashMap<String, f32>>,
     pub display: HashMap<String, String>,
+    pub triggers: TriggerIndex,
 }
 
 impl SessionCache {
@@ -26,6 +30,7 @@ impl SessionCache {
         self.bigrams.clear();
         self.trigrams.clear();
         self.display.clear();
+        self.triggers.clear();
     }
 
     /// Construye la caché desde los turnos recientes del hilo activo (orden cronológico: antiguo -> reciente).
@@ -61,9 +66,27 @@ impl SessionCache {
             return;
         }
         let sample: String = text.chars().take(1600).collect();
-        for seg in sample.split(['\n', '.', '!', '?']) {
-            let toks = tokenize_sentence(seg, lang);
+        let want_es = lang == Lang::Es;
+        for seg in crate::autocomplete_usage::split_sentences_preserving_dots(&sample) {
+            let trimmed_seg = seg.trim();
+            if trimmed_seg.is_empty() {
+                continue;
+            }
+            let toks = tokenize_sentence(trimmed_seg, lang);
             if toks.is_empty() {
+                continue;
+            }
+            let seg_lang = detect_sentence_lang(trimmed_seg, want_es);
+            if seg_lang != lang {
+                // Opposite-language sentence (e.g. English logs/reply in Spanish chat):
+                // retain ONLY shared code tokens/filenames/symbols, never opposite-language prose.
+                for (k, d) in &toks {
+                    if is_shared_code_token(d) {
+                        *self.unigrams.entry(k.clone()).or_insert(0.0) += weight;
+                        self.total_uni += weight;
+                        self.display.entry(k.clone()).or_insert_with(|| d.clone());
+                    }
+                }
                 continue;
             }
             for (k, d) in &toks {
@@ -87,6 +110,7 @@ impl SessionCache {
                     .entry(w[2].0.clone())
                     .or_insert(0.0) += weight;
             }
+            self.triggers.observe_tokens(&toks, weight);
         }
     }
 
