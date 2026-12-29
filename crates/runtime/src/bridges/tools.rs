@@ -241,7 +241,7 @@ pub fn live_bridge_status(bridge_id: &str, enabled: bool) -> String {
             "configured(OAuth unverified)".into()
         } else { "check Gmail OAuth".into() },
         "windows" => "redundant(usa cockpit pc_*)".into(),
-        "obliterate" | "orbit" | "inertia" | "tess" | "kepler"
+        "obliterate" | "orbit" | "inertia" | "cluster" | "kepler"
             if !cfg!(test) && crate::mcp_server::suite_live::is_suite_bridge_installed() =>
         {
             "redundant(usa cockpit_suite_live)".into()

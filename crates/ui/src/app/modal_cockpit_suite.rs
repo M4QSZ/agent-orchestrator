@@ -2,7 +2,7 @@
 
 use orchestrator_runtime::{
     mcp_server::{
-        suite_launcher::{SuiteAppStatus, detect_app_status, launch_suite_app},
+        suite_launcher::{SuiteAppStatus, detect_app_status},
         suite_live::discover_live_app_names_fast,
     },
     suite_prefs::{SuiteAppLivePrefs, read_suite_live_config, save_suite_live_config},
@@ -13,9 +13,9 @@ use crate::readability::ui_px;
 
 const SUITE_CARDS: [(&str, &str, LucideIconName, &str, &str); 4] = [
     ("inertia", "Inertia", LucideIconName::Zap, "3D Engine & DSL", "Motor 3D y DSL"),
-    ("orbit", "Orbit", LucideIconName::Monitor, "Video & Timeline", "Video y Línea de tiempo"),
-    ("tess", "Tess", LucideIconName::SlidersHorizontal, "CAD & Vector Studio", "CAD y Estudio Vectorial"),
-    ("kepler", "Kepler", LucideIconName::Gauge, "Data & Analytics", "Datos y Analítica"),
+    ("cluster", "Cluster", LucideIconName::Users, "Tasks, Chat & Billing", "Tareas, Chat y Facturación"),
+    ("orbit", "Orbit", LucideIconName::Monitor, "Disk, Security & Memory", "Disco, Seguridad y Memoria"),
+    ("kepler", "Kepler", LucideIconName::Gauge, "Operations, ERP & POS", "Operaciones, ERP y TPV"),
 ];
 
 fn toggle_suite_pref(app_id: &str, update: impl FnOnce(&mut SuiteAppLivePrefs)) {
@@ -28,7 +28,6 @@ fn toggle_suite_pref(app_id: &str, update: impl FnOnce(&mut SuiteAppLivePrefs)) 
 
 impl AgentCockpitApp {
     pub(in crate::app) fn open_cockpit_suite_modal(&mut self, cx: &mut Context<Self>) {
-        self.cockpit_suite_notice = None;
         self.modal_standalone = false;
         self.active_modal = Some(ActiveModal::CockpitSuite);
         cx.notify();
@@ -87,22 +86,9 @@ impl AgentCockpitApp {
                 )
                 .child(
                     v_flex().w_full().gap_1p5().pt_1p5().border_t_1().border_color(pal.hairline)
-                        .child(switch_row("suite-live", "Show live window (WOW Effect)", "Mostrar ventana en vivo (Efecto WOW)", prefs.show_live_window, |p| p.show_live_window = !p.show_live_window))
-                        .child(switch_row("suite-wow", "Step-by-step animation", "Animación paso a paso", prefs.wow_step_animation, |p| p.wow_step_animation = !p.wow_step_animation))
+                        .child(switch_row("suite-live", "Show live window", "Mostrar ventana en vivo", prefs.show_live_window, |p| p.show_live_window = !p.show_live_window))
+                        .child(switch_row("suite-step", "Step-by-step animation", "Animación paso a paso", prefs.wow_step_animation, |p| p.wow_step_animation = !p.wow_step_animation))
                         .child(switch_row("suite-idle", "Idle GPU power saving", "Ahorro GPU en reposo", prefs.idle_low_power, |p| p.idle_low_power = !p.idle_low_power)),
-                )
-                .child(
-                    h_flex().w_full().justify_end().pt_1()
-                        .child(
-                            settings_soft_button(("suite-open", ix), crate::i18n::tr(lang, "Test / Open", "Probar / Abrir"), is_dark, fg)
-                                .on_click(cx.listener(move |this, _, _, cx| {
-                                    this.cockpit_suite_notice = Some(match launch_suite_app(id) {
-                                        Ok(bin) => format!("{} ({})", crate::i18n::tr(lang, "Launched", "Iniciada"), bin.display()),
-                                        Err(e) => e,
-                                    });
-                                    cx.notify();
-                                })),
-                        ),
                 )
         });
 
@@ -116,14 +102,11 @@ impl AgentCockpitApp {
                     .child(Icon::new(LucideIconName::Sparkles).size(ui_px(13.)).text_color(muted))
                     .child(div().flex_1().text_size(ui_px(11.5)).text_color(muted).child(crate::i18n::tr(
                         lang,
-                        "0 extra tokens (local execution): the AI sends the same DSL once; step-by-step animation runs locally in Rust.",
-                        "0 tokens extra (ejecución local): la IA envía el mismo DSL en 1 llamada; la animación ocurre localmente en Rust.",
+                        "0 extra tokens: when Show live window is on, the app always opens live (step-by-step in local Rust); when off, it never opens.",
+                        "0 tokens extra: con Mostrar ventana en vivo activo siempre se abre en vivo (animación local en Rust); desactivado, nunca.",
                     ))),
             )
             .child(modal_section_label(crate::i18n::tr(lang, "NATIVE SUITE APPS", "APPS NATIVAS DE LA SUITE"), muted))
             .child(div().grid().grid_cols(2).gap_2p5().children(cards))
-            .when_some(self.cockpit_suite_notice.clone(), |col, note| {
-                col.child(div().text_size(ui_px(11.)).text_color(muted).child(note))
-            })
     }
 }

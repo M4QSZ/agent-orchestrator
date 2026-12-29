@@ -153,7 +153,7 @@ pub(in crate::app) const SETTINGS_SEARCH_ITEMS: &[SettingsSearchItem] = &[
         title_es: "Cockpit Suite",
         group_en: "AI & tools",
         group_es: "IA y herramientas",
-        keywords: "cockpit suite inertia orbit tess kepler live window ventana en vivo efecto wow animacion paso a paso gpu reposo ipc 3d",
+        keywords: "cockpit suite inertia cluster orbit kepler live window ventana en vivo animacion paso a paso gpu reposo ipc 3d",
     },
     SettingsSearchItem {
         id: "opt-spaces-modes",
@@ -507,5 +507,6 @@ mod tests {
         assert_eq!(suite.first().map(|i| i.id), Some("opt-cockpit-suite"));
         assert_eq!(suite.first().map(|i| i.group_es), Some("IA y herramientas"));
         assert_eq!(suite.first().map(|i| i.group_en), Some("AI & tools"));
+        assert_eq!(top("cluster"), Some("opt-cockpit-suite"));
     }
 }

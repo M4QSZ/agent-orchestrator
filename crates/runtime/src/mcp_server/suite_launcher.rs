@@ -7,7 +7,7 @@ use std::time::{Duration, Instant};
 use serde_json::{Value, json};
 
 use crate::bridges::detect_cockpit_repo_root;
-use crate::suite_prefs::{SUITE_APP_IDS, read_suite_live_config};
+use crate::suite_prefs::{SUITE_APP_IDS, normalize_suite_app_id, read_suite_live_config};
 
 use super::suite_live::discover_live_app_names_fast;
 
@@ -22,9 +22,9 @@ fn bin_name(app_id: &str) -> String {
     if cfg!(target_os = "windows") { format!("{app_id}.exe") } else { app_id.to_string() }
 }
 
-/// Resuelve el binario desktop de `inertia`, `orbit`, `tess` o `kepler` en Windows, macOS y Linux.
+/// Resuelve el binario desktop de `inertia`, `cluster`, `orbit` o `kepler` en Windows, macOS y Linux.
 pub fn suite_app_binary(app_id: &str) -> Option<PathBuf> {
-    let id = app_id.trim().to_ascii_lowercase();
+    let id = normalize_suite_app_id(app_id);
     if id.is_empty() {
         return None;
     }
@@ -53,6 +53,8 @@ pub fn suite_app_binary(app_id: &str) -> Option<PathBuf> {
                 format!("{id}/target/release/{exe_name}"),
                 format!("target/release-fast/{exe_name}"),
                 format!("target/release/{exe_name}"),
+                #[cfg(target_os = "windows")]
+                format!("target/x86_64-pc-windows-msvc/release/{exe_name}"),
             ] {
                 candidates.push(base.join(rel));
             }
@@ -78,8 +80,8 @@ pub fn suite_app_binary(app_id: &str) -> Option<PathBuf> {
 }
 
 pub fn detect_app_status(app_id: &str, live_apps: &[String]) -> SuiteAppStatus {
-    let key = app_id.trim().to_ascii_lowercase();
-    if live_apps.iter().any(|a| a.eq_ignore_ascii_case(&key)) {
+    let key = normalize_suite_app_id(app_id);
+    if live_apps.iter().any(|a| normalize_suite_app_id(a) == key) {
         SuiteAppStatus::Live
     } else if let Some(bin) = suite_app_binary(&key) {
         SuiteAppStatus::Installed(bin)
@@ -88,8 +90,7 @@ pub fn detect_app_status(app_id: &str, live_apps: &[String]) -> SuiteAppStatus {
     }
 }
 
-/// Lanza el binario desktop desacoplado en Windows, macOS o Linux.
-pub fn launch_suite_app(app_id: &str) -> Result<PathBuf, String> {
+fn launch_suite_app(app_id: &str) -> Result<PathBuf, String> {
     let bin = suite_app_binary(app_id)
         .ok_or_else(|| format!("Suite app binary '{app_id}' not found"))?;
     let mut cmd = Command::new(&bin);
@@ -106,14 +107,14 @@ pub fn launch_suite_app(app_id: &str) -> Result<PathBuf, String> {
 
 /// Si la app no está viva en `suite_live_dir()`, la lanza y espera handshake `SuiteIpcServer`.
 pub fn ensure_live_app_ready(app_id: &str, timeout: Duration) -> Result<bool, String> {
-    let key = app_id.trim().to_ascii_lowercase();
-    if discover_live_app_names_fast().iter().any(|a| a.eq_ignore_ascii_case(&key)) {
+    let key = normalize_suite_app_id(app_id);
+    if discover_live_app_names_fast().iter().any(|a| normalize_suite_app_id(a) == key) {
         return Ok(false);
     }
     let _ = launch_suite_app(&key)?;
     let start = Instant::now();
     while start.elapsed() < timeout {
-        if discover_live_app_names_fast().iter().any(|a| a.eq_ignore_ascii_case(&key)) {
+        if discover_live_app_names_fast().iter().any(|a| normalize_suite_app_id(a) == key) {
             return Ok(true);
         }
         std::thread::sleep(Duration::from_millis(80));
@@ -121,27 +122,35 @@ pub fn ensure_live_app_ready(app_id: &str, timeout: Duration) -> Result<bool, St
     Err(format!("Timed out waiting for '{key}' SuiteIpcServer handshake"))
 }
 
-/// Aplica preferencias `suite_prefs`: si `show_live_window == true` auto-lanza e inyecta `_live_view`.
-/// Si es `false` (default), mantiene modo headless sin lanzar nada ni alterar `args`.
+/// Aplica `suite_prefs`: con `show_live_window == true` siempre asegura la ventana en vivo e inyecta `_live_view`;
+/// con `false` nunca abre ventana ni permite vista/animación en vivo.
 pub fn prepare_live_args(args: &Value) -> Value {
-    let Some(app) = args.get("app").and_then(Value::as_str) else {
-        return args.clone();
-    };
-    let app_key = app.trim().to_ascii_lowercase();
+    let Some(app) = args.get("app").and_then(Value::as_str) else { return args.clone(); };
+    let app_key = normalize_suite_app_id(app);
     if !SUITE_APP_IDS.contains(&app_key.as_str()) {
         return args.clone();
     }
     let prefs = read_suite_live_config().prefs_for(&app_key);
-    if !prefs.show_live_window {
-        return args.clone();
-    }
-    let _ = ensure_live_app_ready(&app_key, Duration::from_secs(3));
     let mut out = args.clone();
-    if let Some(root) = out.as_object_mut() {
-        let inner = root.entry("args").or_insert_with(|| json!({}));
-        if let Some(map) = inner.as_object_mut() {
-            map.insert("_live_view".into(), prefs.to_live_view_json());
+    let Some(root) = out.as_object_mut() else { return out; };
+    if app_key != app.trim().to_ascii_lowercase() {
+        root.insert("app".into(), json!(app_key));
+    }
+    if !prefs.show_live_window {
+        if let Some(map) = root.get_mut("args").and_then(Value::as_object_mut) {
+            map.remove("_live_view");
+            if map.get("wow").and_then(Value::as_bool) == Some(true) {
+                map.insert("wow".into(), json!(false));
+            }
         }
+        return out;
+    }
+    let _ = ensure_live_app_ready(&app_key, Duration::from_secs(8));
+    if let Some(map) = root.entry("args").or_insert_with(|| json!({})).as_object_mut() {
+        if map.get("headless").and_then(Value::as_bool) == Some(true) {
+            map.remove("headless");
+        }
+        map.insert("_live_view".into(), prefs.to_live_view_json());
     }
     out
 }

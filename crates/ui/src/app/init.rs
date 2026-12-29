@@ -1232,7 +1232,6 @@ impl AgentCockpitApp {
             pc_control: saved_settings.pc_control,
             browser_allowlist_input,
             computer_control_notice: None,
-            cockpit_suite_notice: None,
             lean_mcp: saved_settings.lean_mcp,
             cloud_no_mcp: false,
             header_panel_menu_scroll: ScrollHandle::new(),

@@ -125,14 +125,30 @@ pub fn token_saving_bridge_hint(state: &State, pc_control: bool) -> Option<Strin
     }
     if pc_control && !cfg!(test) && crate::mcp_server::suite_live::is_suite_bridge_installed() {
         let live = crate::mcp_server::suite_live::discover_live_app_names_fast();
-        if !live.is_empty() {
+        let live_cfg = crate::suite_prefs::read_suite_live_config();
+        let auto_live: Vec<&str> = crate::suite_prefs::SUITE_APP_IDS
+            .into_iter()
+            .filter(|id| live_cfg.prefs_for(id).show_live_window)
+            .collect();
+        if !live.is_empty() && !auto_live.is_empty() {
             parts.push(format!(
-                "Suite-IPC[LIVE: {}]: usa `cockpit_suite_live` (app,op,args) — IPC nativo en vivo (0ms, viewport/estado compartido); prefiere esto sobre MCP stdio (inertia/obliterate/orbit/tess/kepler)",
+                "Suite-IPC[LIVE: {}; auto-open: {}]: usa `cockpit_suite_live` (app,op,args) — IPC nativo en vivo (inertia/cluster/orbit/kepler); prefiere esto sobre MCP stdio",
+                live.join(","),
+                auto_live.join(",")
+            ));
+        } else if !live.is_empty() {
+            parts.push(format!(
+                "Suite-IPC[LIVE: {}]: usa `cockpit_suite_live` (app,op,args) — IPC nativo en vivo (0ms, viewport/estado compartido); prefiere esto sobre MCP stdio (inertia/cluster/orbit/kepler)",
                 live.join(",")
+            ));
+        } else if !auto_live.is_empty() {
+            parts.push(format!(
+                "Suite-IPC[READY · auto-open: {}]: `cockpit_suite_live` (app:\"discover\"|\"inertia\"|\"cluster\"|\"orbit\"|\"kepler\",op,args) — abre ventana en vivo y ejecuta por IPC nativo",
+                auto_live.join(",")
             ));
         } else {
             parts.push(
-                "Suite-IPC[READY]: `cockpit_suite_live` (app:\"discover\"|\"inertia\"|\"orbit\"|\"tess\"|\"kepler\",op,args) — IPC nativo en vivo; prefiere esto sobre MCP stdio cuando la app esté abierta"
+                "Suite-IPC[READY]: `cockpit_suite_live` (app:\"discover\"|\"inertia\"|\"cluster\"|\"orbit\"|\"kepler\",op,args) — IPC nativo en vivo; prefiere esto sobre MCP stdio cuando la app esté abierta"
                     .into(),
             );
         }

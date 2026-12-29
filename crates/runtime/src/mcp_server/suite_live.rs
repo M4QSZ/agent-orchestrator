@@ -2,7 +2,7 @@
 //!
 //! This module contains NO private keys or proprietary protocol code. It discovers and invokes
 //! the optional `cockpit-suite-bridge` sidecar shipped with official Cockpit Suite builds to
-//! communicate natively with live Inertia, Orbit, Tess, and Kepler desktop apps across
+//! communicate natively with live Inertia, Cluster, Orbit, and Kepler desktop apps across
 //! Windows, Linux, and macOS.
 
 use std::io::Write;
@@ -151,7 +151,7 @@ pub(crate) fn is_suite_bridge_installed() -> bool {
     bridge_binary_path().is_some()
 }
 
-/// Fast non-spawning scan of live Cockpit Suite apps (`inertia`, `orbit`, `tess`, `kepler`).
+/// Fast non-spawning scan of live Cockpit Suite apps (`inertia`, `cluster`, `orbit`, `kepler`).
 pub fn discover_live_app_names_fast() -> Vec<String> {
     let dir = suite_live_dir();
     let Ok(entries) = std::fs::read_dir(&dir) else {
@@ -256,7 +256,7 @@ pub(super) fn handle_suite_live(args: &Value) -> Value {
     let Some(bin) = bridge_binary_path() else {
         return err_text(
             "Cockpit Suite native IPC bridge (`cockpit-suite-bridge`) is not installed. \
-             Install an official Cockpit Suite release for native live IPC with Inertia, Orbit, Tess, and Kepler, \
+             Install an official Cockpit Suite release for native live IPC with Inertia, Cluster, Orbit, and Kepler, \
              or fall back to standard third-party MCP (`inertia --mcp`, `obliterate --mcp`)."
                 .into(),
         );
@@ -370,16 +370,46 @@ mod tests {
     #[test]
     fn headless_mode_does_not_auto_launch_or_inject_live_view() {
         let _guard = ENV_LOCK.lock().unwrap();
+        let prefs_path = std::env::temp_dir().join(format!("cockpit-suite-live-prefs-{}.json", std::process::id()));
+        unsafe {
+            std::env::set_var("COCKPIT_SUITE_PREFS_PATH", &prefs_path);
+            std::env::set_var("COCKPIT_SUITE_BIN_CLUSTER", "none");
+        }
         let mut cfg = crate::suite_prefs::SuiteLiveConfig::default();
         cfg.set_for("inertia", crate::suite_prefs::SuiteAppLivePrefs {
             show_live_window: false,
             ..Default::default()
         });
-        let _ = crate::suite_prefs::save_suite_live_config(&cfg);
+        cfg.set_for("cluster", crate::suite_prefs::SuiteAppLivePrefs {
+            show_live_window: true,
+            ..Default::default()
+        });
+        crate::suite_prefs::save_suite_live_config(&cfg).expect("save temp prefs");
+
         let input = json!({"app": "inertia", "op": "dsl", "args": {"script": "scene \"T\" {}"}});
         let prepared = super::super::suite_launcher::prepare_live_args(&input);
         assert_eq!(prepared, input);
         assert!(prepared["args"].get("_live_view").is_none());
+
+        let forced_wow = json!({"app": "inertia", "op": "dsl", "args": {"wow": true, "_live_view": {"show_live_window": true}}});
+        let clamped = super::super::suite_launcher::prepare_live_args(&forced_wow);
+        assert!(clamped["args"].get("_live_view").is_none());
+        assert_eq!(clamped["args"]["wow"], json!(false));
+
+        let live_cluster = json!({"app": "cluster", "op": "dsl", "args": {"headless": true, "script": "go tasks"}});
+        let prepared_cluster = super::super::suite_launcher::prepare_live_args(&live_cluster);
+        assert!(prepared_cluster["args"].get("headless").is_none());
+        assert_eq!(prepared_cluster["args"]["_live_view"]["show_live_window"], json!(true));
+
+        let legacy_tess = json!({"app": "tess", "op": "status"});
+        let prepared_tess = super::super::suite_launcher::prepare_live_args(&legacy_tess);
+        assert_eq!(prepared_tess["app"], json!("kepler"));
+
+        let _ = std::fs::remove_file(&prefs_path);
+        unsafe {
+            std::env::remove_var("COCKPIT_SUITE_PREFS_PATH");
+            std::env::remove_var("COCKPIT_SUITE_BIN_CLUSTER");
+        }
     }
 
     #[test]
