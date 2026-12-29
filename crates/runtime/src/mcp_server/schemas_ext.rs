@@ -1,4 +1,5 @@
 //! Esquemas MCP de depuración, Roblox/Unity, laboratorio matemático-musical y benchmarks.
+// cockpit-size: Unified static JSON schema registry for depth-zero extended MCP tools avoids scattering schema definitions.
 
 use super::*;
 
@@ -452,10 +453,31 @@ pub(super) fn depth_zero_ext_schemas() -> Vec<Value> {
                 "properties": {
                     "action": {
                         "type": "string",
-                        "enum": ["status", "dispatch", "dispatch_local", "chats", "watch", "game_mode"],
-                        "description": "Default 'status'. 'chats' lists local+remote chats & RAM; 'watch' tracks a thread_id's progress; 'dispatch' starts/continues a remote chat on a paired PC; 'dispatch_local' opens a new visible local chat (or continues thread_id) in Cockpit on THIS PC (great for parallel tasks or fresh context handoffs); 'game_mode' reads/toggles Modo Juego."
+                        "enum": ["status", "dispatch", "dispatch_local", "steer_local", "stop_local", "chats", "digest", "watch", "game_mode"],
+                        "description": "Default 'status'. 'chats' lists local+remote chats & RAM; 'digest' returns a $0 compact executive summary of local chats (excluding bots by default); 'watch' tracks a thread_id's progress; 'dispatch' starts/continues a remote chat on a paired PC; 'dispatch_local' opens a new visible local chat (or batch of up to 4 independent chats via `batch`) on THIS PC; 'steer_local' sends live guidance to a local chat; 'stop_local' stops/pauses a local chat; 'game_mode' reads/toggles Modo Juego."
                     },
-                    "prompt": { "type": "string", "description": "Task or message to evaluate or dispatch." },
+                    "prompt": { "type": "string", "description": "Task or message to evaluate, dispatch, or steer." },
+                    "batch": {
+                        "type": "array",
+                        "description": "For 'dispatch_local': up to 4 independent tasks [{prompt, project?, thread_id?, title?, model?, effort?}] dispatched in parallel under one batch_id without stealing focus.",
+                        "items": {
+                            "type": "object",
+                            "properties": {
+                                "prompt": { "type": "string" },
+                                "project": { "type": "string" },
+                                "thread_id": { "type": "string" },
+                                "title": { "type": "string" },
+                                "model": { "type": "string" },
+                                "effort": { "type": "string" }
+                            },
+                            "required": ["prompt"]
+                        }
+                    },
+                    "thread_ids": {
+                        "type": "array",
+                        "items": { "type": "string" },
+                        "description": "Optional list of thread_ids to filter for action='digest'."
+                    },
                     "peer": { "type": "string", "description": "Optional peer label/id/origin filter." },
                     "project": { "type": "string", "description": "Optional project directory (local or remote)." },
                     "thread_id": { "type": "string", "description": "Optional chat thread_id to watch or continue." },

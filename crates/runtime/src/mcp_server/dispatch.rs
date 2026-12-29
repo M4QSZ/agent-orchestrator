@@ -1,4 +1,5 @@
 //! Despachador principal de herramientas MCP con guardrails, hooks y límite de recursión.
+// cockpit-size: Central MCP tool dispatcher keeps uniform security guards, read-only rules, and hook wrappers in one audited table.
 
 use super::*;
 
@@ -201,7 +202,7 @@ pub(super) fn is_readonly_allowed_tool(name: &str, args: &Value) -> bool {
                 matches!(act.as_str(), "get" | "list_themes" | "project_get" | "rule_list")
             }
         }
-        "cockpit_offload" => matches!(act.as_str(), "" | "chats" | "status"),
+        "cockpit_offload" => matches!(act.as_str(), "" | "chats" | "digest" | "status"),
         "cockpit_memory" => {
             matches!(act.as_str(), "" | "recall" | "list" | "search_threads" | "code_search")
         }
@@ -417,6 +418,16 @@ pub(super) fn coordination_allowed(depth: u32) -> bool {
     }
 }
 
+/// Opt-in chat orchestration for assistant pets (`PetPreset::ChatManager`).
+/// Explicitly blocked inside bot-spawned child chats (`COCKPIT_MANAGED_BY_BOT=1`) and nested depth.
+pub(super) fn pet_chat_manager_allowed(depth: u32) -> bool {
+    if depth != 0 || is_remote_run_session() || current_delegate_depth() != 0 {
+        return false;
+    }
+    std::env::var("COCKPIT_PET_CHAT_MANAGER").as_deref() == Ok("1")
+        && std::env::var("COCKPIT_MANAGED_BY_BOT").as_deref() != Ok("1")
+}
+
 pub(super) fn coordinator_tool(name: &str) -> bool {
     matches!(name, "cockpit_delegate_agent" | "cockpit_offload" | "cockpit_open_chat"
         | "cockpit_list_peers" | "cockpit_message_peer" | "cockpit_ask_oracle"
@@ -452,8 +463,14 @@ pub(super) fn dispatch_tool_with_depth(name: &str, args: &Value, allow_pc_contro
     }
     // This check covers direct calls, lazy discovery, hooks and each batch step.
     if coordinator_tool(name) && !coordination_allowed(depth) {
+        let pet_local_chat_ok = name == "cockpit_offload"
+            && pet_chat_manager_allowed(depth)
+            && matches!(
+                args["action"].as_str().unwrap_or("status"),
+                "status" | "chats" | "digest" | "watch" | "dispatch_local" | "steer_local" | "stop_local"
+            );
         let status_only = match name {
-            "cockpit_offload" => args["action"].as_str() == Some("status"),
+            "cockpit_offload" => args["action"].as_str() == Some("status") || pet_local_chat_ok,
             "cockpit_benchmark_models" => matches!(args["action"].as_str(), Some("status" | "traces" | "audit_sessions")),
             "cockpit_decide" => args["provider"].as_str().unwrap_or("local") == "local",
             _ => false,

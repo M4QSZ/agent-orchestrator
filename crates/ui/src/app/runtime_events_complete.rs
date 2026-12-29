@@ -129,13 +129,16 @@ impl AgentCockpitApp {
     ) {
         let should_notify = !self.window_active || crate::tray::is_hidden_in_tray() || !is_active;
         let focused_and_active = !should_notify;
-        let cue = if is_error {
-            orchestrator_runtime::ui_sounds::SoundCue::TurnError
-        } else {
-            orchestrator_runtime::ui_sounds::SoundCue::TurnComplete
-        };
-        let played_in_app =
-            orchestrator_runtime::ui_sounds::play_for_event(cue, focused_and_active);
+        let played_in_app = self
+            .notify_pet_turn_outcome(thread_id, is_error, focused_and_active)
+            .unwrap_or_else(|| {
+                let cue = if is_error {
+                    orchestrator_runtime::ui_sounds::SoundCue::TurnError
+                } else {
+                    orchestrator_runtime::ui_sounds::SoundCue::TurnComplete
+                };
+                orchestrator_runtime::ui_sounds::play_for_event(cue, focused_and_active)
+            });
         if !should_notify {
             return;
         }

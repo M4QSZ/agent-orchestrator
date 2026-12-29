@@ -1,3 +1,4 @@
+// cockpit-size: Desktop pet window lifecycle, sprite resolution, approval review, and companion state sync share tightly coupled GPUI entity state.
 use super::*;
 use gpui::{AnyElement, WeakEntity};
 use orchestrator_runtime::approvals::{ApprovalDecision, PendingApproval};
@@ -5,6 +6,7 @@ use orchestrator_runtime::assistant_bot::PersonalBotConfig;
 
 use crate::i18n::t;
 mod art;
+pub(super) mod chat_manager;
 #[cfg(any(test, target_os = "linux"))]
 pub(super) mod embedded;
 mod native;
@@ -392,9 +394,14 @@ impl AgentCockpitApp {
         text: String,
         cx: &mut Context<Self>,
     ) -> Result<(), String> {
-        if !self.bot_for_thread(id).is_some_and(|bot| bot.enabled) {
+        let Some(profile_id) = self
+            .bot_for_thread(id)
+            .filter(|bot| bot.enabled)
+            .map(|bot| bot.profile_id)
+        else {
             return Err(t("Assistant unavailable", "Asistente no disponible").into());
-        }
+        };
+        chat_manager::clear_pet_notice(cx, id);
         // Apply any active independent pet presets before dispatching!
         self.sync_pet_preset_instructions(Some(id), cx);
         let models = self.available_models();
@@ -424,8 +431,9 @@ impl AgentCockpitApp {
             routing_reason: None,
         });
         if !enqueue {
-            orchestrator_runtime::ui_sounds::play(
+            orchestrator_runtime::ui_sounds::play_pet(
                 orchestrator_runtime::ui_sounds::SoundCue::PetChirp,
+                profile_id,
             );
             self.pop_and_run_next_queued(id, cx);
         }
@@ -436,6 +444,18 @@ impl AgentCockpitApp {
 }
 
 impl DesktopPet {
+    fn play_react_sound(&self, cx: &gpui::App) {
+        let profile_id = self
+            .owner
+            .upgrade()
+            .and_then(|o| o.read(cx).bot_profile_id_for_thread(self.thread))
+            .unwrap_or(0);
+        orchestrator_runtime::ui_sounds::play_pet(
+            orchestrator_runtime::ui_sounds::SoundCue::PetReact,
+            profile_id,
+        );
+    }
+
     fn visit(&mut self, cx: &mut Context<Self>) {
         self.reviewing = self
             .owner
@@ -665,12 +685,19 @@ impl Render for DesktopPet {
                     )
                 }
             });
+        let managed_status = chat_manager::notice_for_pet(cx, self.thread);
         let message = if global {
             t(
                 "Global permission request, unrelated to this chat.",
                 "Permiso global pendiente, independiente del chat.",
             )
             .into()
+        } else if let Some(status) = managed_status {
+            if action == "thinking" {
+                status
+            } else {
+                clip_chars(&format!("{status}\n\n{latest_reply}"), 2400)
+            }
         } else {
             clip_chars(latest_reply, 2400)
         };

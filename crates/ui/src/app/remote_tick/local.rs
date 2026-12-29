@@ -17,6 +17,9 @@ impl AgentCockpitApp {
             return;
         }
         for req in requests {
+            if self.prehandle_local_chat_request(&req, cx) {
+                continue;
+            }
             let inherited_model = self.new_chat_selection();
             let inherited_access = self.current_access();
             let existing = self.threads.iter().find(|t| t.id == req.thread_id);
@@ -120,6 +123,7 @@ impl AgentCockpitApp {
                     speed_tier: None,
                 });
             }
+            self.record_pet_managed_dispatch(&req, cx);
             let is_busy = self
                 .threads
                 .iter()

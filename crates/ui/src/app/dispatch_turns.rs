@@ -1,4 +1,5 @@
 //! Despacho principal de un turno de agente dentro de un hilo activo.
+// cockpit-size: Turn dispatch coordinates model routing, session epochs, prompt composition, and runtime env assembly atomically.
 
 use super::*;
 
@@ -195,6 +196,7 @@ impl AgentCockpitApp {
                             || h.starts_with("Desde Cockpit remoto")
                             || h.starts_with("Persistent")
                             || h.starts_with("Maratón")
+                            || h.starts_with(desktop_pet::chat_manager::PET_REPORT_STATUS_HINT)
                     });
         if !is_synthetic_prompt {
             self.turn_verify_auto_retries.remove(&thread_id);
@@ -1045,6 +1047,15 @@ impl AgentCockpitApp {
             base_env.push(("COCKPIT_REMOTE_RUN".into(), "1".into()));
         }
         base_env.push(("COCKPIT_THREAD_ID".into(), thread_id.to_string()));
+        if is_bot_chat {
+            base_env.push(("COCKPIT_IS_ASSISTANT_BOT".into(), "1".into()));
+            if desktop_pet::presets::current_presets(cx).chat_manager {
+                base_env.push(("COCKPIT_PET_CHAT_MANAGER".into(), "1".into()));
+            }
+        }
+        if desktop_pet::chat_manager::is_managed_child(cx, thread_id) {
+            base_env.push(("COCKPIT_MANAGED_BY_BOT".into(), "1".into()));
+        }
         base_env.push((
             "COCKPIT_THREAD_EPOCH".into(),
             self.threads[t_ix].cli_epoch_start[slot].to_string(),

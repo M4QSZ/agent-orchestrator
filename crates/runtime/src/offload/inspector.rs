@@ -163,6 +163,81 @@ pub fn inspect_remote_chats(
     Ok(json!(out))
 }
 
+/// Resumen ejecutivo `$0` de chats locales (estado, proyecto, archivos tocados y última línea),
+/// excluyendo chats archivados, en papelera y bots por defecto para no mezclar conversaciones.
+pub fn digest_local_chats(thread_ids: Option<&[String]>, include_bots: bool) -> Value {
+    let active_sessions = crate::coordination::active_sessions();
+    let active_ids: std::collections::HashSet<String> = active_sessions
+        .iter()
+        .map(|s| s.thread_id.clone())
+        .collect();
+    let wanted: Option<std::collections::HashSet<String>> = thread_ids
+        .filter(|ids| !ids.is_empty())
+        .map(|ids| ids.iter().map(|s| s.trim().to_ascii_lowercase()).collect());
+
+    let ws = crate::workspace_state::load_workspace_state().unwrap_or_default();
+    let mut items = Vec::new();
+    for th in ws.threads.iter().take(48) {
+        if th.archived || th.trashed_at.is_some() {
+            continue;
+        }
+        if !include_bots && th.is_assistant_bot {
+            continue;
+        }
+        if let Some(ref set) = wanted
+            && !set.contains(&th.id.to_ascii_lowercase())
+        {
+            continue;
+        }
+        let running =
+            active_ids.contains(&th.id) || th.turns.last().is_some_and(|t| t.was_active);
+        let last_assistant = th.turns.iter().rev().find(|t| !t.is_user);
+        let err = last_assistant.and_then(|t| t.error_text.as_deref());
+        let status = if running {
+            "running"
+        } else if !th.queued_prompts.is_empty() {
+            "queued"
+        } else if err.is_some() {
+            "error"
+        } else if last_assistant.is_some() {
+            "done"
+        } else {
+            "idle"
+        };
+        let summary = err
+            .map(|e| truncate_snippet(e, 180))
+            .or_else(|| {
+                last_assistant.and_then(|t| {
+                    t.markdown_text
+                        .lines()
+                        .map(|l| l.trim().trim_start_matches(['#', '-', '*', '>', '`', ' ']))
+                        .find(|l| !l.is_empty())
+                        .map(|l| truncate_snippet(l, 180))
+                })
+            })
+            .unwrap_or_default();
+        let modified_files: Vec<&str> = last_assistant
+            .map(|t| t.modified_files.iter().map(|f| f.path.as_str()).take(8).collect())
+            .unwrap_or_default();
+        items.push(json!({
+            "id": th.id,
+            "title": th.title,
+            "working_dir": th.working_dir,
+            "model": th.last_model_label,
+            "status": status,
+            "queued": th.queued_prompts.len(),
+            "turn_count": th.turns.len(),
+            "modified_files": modified_files,
+            "error": err.map(|e| truncate_snippet(e, 180)),
+            "summary": summary,
+        }));
+    }
+    json!({
+        "count": items.len(),
+        "chats": items,
+    })
+}
+
 /// Observa el progreso en vivo de un `thread_id` específico (busca en local primero si no se
 /// especifica `peer_query`, y luego en equipos remotos).
 pub fn watch_chat(

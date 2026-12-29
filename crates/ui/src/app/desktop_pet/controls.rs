@@ -1,4 +1,5 @@
 //! Pet gestures, redesigned smoothly-expanding floating card, presets, and keyboard actions.
+// cockpit-size: Floating pet card combines pointer drag gestures, stage physics controls, and inline composer rendering in one view.
 use super::*;
 use super::super::MEMORY_ICON_SVG;
 use crate::readability::ui_px;
@@ -56,8 +57,14 @@ impl DesktopPet {
         s.play.rest();
         let large = s.large;
         match act {
-            "pet" => s.react("pet"),
-            "eat" => s.react("eat"),
+            "pet" => {
+                s.react("pet");
+                self.play_react_sound(cx);
+            }
+            "eat" => {
+                s.react("eat");
+                self.play_react_sound(cx);
+            }
             "pause" => s.paused = !s.paused,
             "size" => self.layout(true, !large, w, cx),
             "hide" => self.layout(false, large, w, cx),
@@ -580,14 +587,16 @@ impl DesktopPet {
                 h_flex()
                     .relative()
                     .w_full()
-                    .items_center()
+                    .items_start()
                     .justify_between()
                     .gap_1p5()
                     .child(
                         h_flex()
+                            .flex_1()
+                            .min_w_0()
+                            .flex_wrap()
                             .gap_1()
                             .items_center()
-                            .flex_shrink_0()
                             .children(
                                 super::super::presets::PetPreset::ALL
                                     .into_iter()

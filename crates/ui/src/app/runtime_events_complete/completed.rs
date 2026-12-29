@@ -824,12 +824,22 @@ impl AgentCockpitApp {
                             && !scheduled_resume
                             && !long_run_handled
                         {
+                            if self.bot_for_thread(t_id).is_some() {
+                                desktop_pet::chat_manager::clear_pet_notice(cx, t_id);
+                            }
                             self.notify_desktop_turn_outcome(
                                 t_id,
                                 turn_ix,
                                 is_active,
                                 !turn_ok,
                                 err_hint.as_deref(),
+                            );
+                            self.on_managed_thread_finished(
+                                t_id,
+                                turn_ix,
+                                !turn_ok,
+                                err_hint.as_deref(),
+                                cx,
                             );
                         }
                         self.save_workspace_snapshot_durable();

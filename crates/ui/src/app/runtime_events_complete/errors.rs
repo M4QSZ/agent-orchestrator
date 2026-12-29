@@ -181,12 +181,22 @@ impl AgentCockpitApp {
                         cx,
                     );
                     if !retried_oc && !failed_over && !scheduled_resume {
+                        if self.bot_for_thread(t_id).is_some() {
+                            desktop_pet::chat_manager::clear_pet_notice(cx, t_id);
+                        }
                         self.notify_desktop_turn_outcome(
                             t_id,
                             turn_ix,
                             is_active,
                             true,
                             Some(&msg_for_limit),
+                        );
+                        self.on_managed_thread_finished(
+                            t_id,
+                            turn_ix,
+                            true,
+                            Some(&msg_for_limit),
+                            cx,
                         );
                     }
                     self.save_workspace_snapshot();

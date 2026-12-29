@@ -24,10 +24,18 @@ impl AgentCockpitApp {
             self.pending_approvals = fresh;
             if has_new {
                 let focused_and_active = self.window_active && !crate::tray::is_hidden_in_tray();
-                orchestrator_runtime::ui_sounds::play_for_event(
-                    orchestrator_runtime::ui_sounds::SoundCue::ApprovalRequired,
-                    focused_and_active,
-                );
+                if let Some(profile_id) = self.active_pet_profile_for_approval() {
+                    orchestrator_runtime::ui_sounds::play_pet_for_event(
+                        orchestrator_runtime::ui_sounds::SoundCue::PetNeedsAttention,
+                        profile_id,
+                        focused_and_active,
+                    );
+                } else {
+                    orchestrator_runtime::ui_sounds::play_for_event(
+                        orchestrator_runtime::ui_sounds::SoundCue::ApprovalRequired,
+                        focused_and_active,
+                    );
+                }
             }
             cx.notify();
         }

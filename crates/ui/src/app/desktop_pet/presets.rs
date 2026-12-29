@@ -1,4 +1,4 @@
-//! Three independent, toggleable assistant presets usable with any pet.
+//! Four independent, toggleable assistant presets usable with any pet.
 //! Stored independently of pet silhouette/profile so users can mix and match freely.
 
 use gpui::Global;
@@ -13,16 +13,23 @@ pub(crate) enum PetPreset {
     BasicTasks,
     CreativeDesigner,
     Coding,
+    ChatManager,
 }
 
 impl PetPreset {
-    pub(crate) const ALL: [Self; 3] = [Self::BasicTasks, Self::CreativeDesigner, Self::Coding];
+    pub(crate) const ALL: [Self; 4] = [
+        Self::BasicTasks,
+        Self::CreativeDesigner,
+        Self::Coding,
+        Self::ChatManager,
+    ];
 
     pub(crate) fn id(self) -> &'static str {
         match self {
             Self::BasicTasks => "basic_tasks",
             Self::CreativeDesigner => "creative_designer",
             Self::Coding => "coding",
+            Self::ChatManager => "chat_manager",
         }
     }
 
@@ -33,6 +40,8 @@ impl PetPreset {
             (Self::CreativeDesigner, true) => "Creative / Designer",
             (Self::CreativeDesigner, false) => "Creativo · Diseñador",
             (Self::Coding, _) => "Coding",
+            (Self::ChatManager, true) => "Chat Manager",
+            (Self::ChatManager, false) => "Gestor de chats",
         }
     }
 
@@ -43,6 +52,7 @@ impl PetPreset {
             (Self::CreativeDesigner, true) => "Creative",
             (Self::CreativeDesigner, false) => "Creativo",
             (Self::Coding, _) => "Coding",
+            (Self::ChatManager, _) => "Chats",
         }
     }
 
@@ -51,6 +61,7 @@ impl PetPreset {
             Self::BasicTasks => LucideIconName::List,
             Self::CreativeDesigner => LucideIconName::Palette,
             Self::Coding => LucideIconName::SquareTerminal,
+            Self::ChatManager => LucideIconName::Users,
         }
     }
 
@@ -65,6 +76,9 @@ impl PetPreset {
             Self::Coding => {
                 "Coding mode: focus on clean, accurate software engineering — concise technical reasoning, idiomatic code, edge-case awareness, clear debugging, and verifiable solutions."
             }
+            Self::ChatManager => {
+                "Chat Manager mode (STRICT OPT-IN): ONLY inspect, dispatch, steer, or stop other Cockpit chats when the user explicitly asks to delegate, split tasks across chats, check other chats, or run work in parallel. NEVER mix unrelated chats or touch other chats unprompted — answer normal questions directly here. When asked to delegate, call `cockpit_offload` via `cockpit_execute`: `action:'digest'` ($0 compact chat status), `action:'dispatch_local'` (single chat or `batch:[{prompt,project?,title?,model?,effort?}]`, max 4, always `focus:false` with clear distinct titles/projects so chats never mix), `action:'steer_local'` (redirect a live chat), or `action:'stop_local'` (halt a chat). Reply with concise bullet reports."
+            }
         }
     }
 }
@@ -77,6 +91,8 @@ pub(crate) struct PetPresetState {
     pub creative_designer: bool,
     #[serde(default)]
     pub coding: bool,
+    #[serde(default)]
+    pub chat_manager: bool,
 }
 
 impl Global for PetPresetState {}
@@ -108,6 +124,7 @@ impl PetPresetState {
             PetPreset::BasicTasks => self.basic_tasks,
             PetPreset::CreativeDesigner => self.creative_designer,
             PetPreset::Coding => self.coding,
+            PetPreset::ChatManager => self.chat_manager,
         }
     }
 
@@ -116,12 +133,13 @@ impl PetPresetState {
             PetPreset::BasicTasks => self.basic_tasks = !self.basic_tasks,
             PetPreset::CreativeDesigner => self.creative_designer = !self.creative_designer,
             PetPreset::Coding => self.coding = !self.coding,
+            PetPreset::ChatManager => self.chat_manager = !self.chat_manager,
         }
     }
 
     #[allow(dead_code)]
     pub(crate) fn any_active(&self) -> bool {
-        self.basic_tasks || self.creative_designer || self.coding
+        self.basic_tasks || self.creative_designer || self.coding || self.chat_manager
     }
 
     pub(crate) fn active_id_tag(&self) -> Option<String> {
@@ -162,7 +180,7 @@ impl PetPresetState {
             Some("coding")
         } else if self.creative_designer {
             Some("creative")
-        } else if self.basic_tasks {
+        } else if self.basic_tasks || self.chat_manager {
             Some("basic")
         } else {
             None
@@ -230,6 +248,13 @@ mod tests {
         assert_eq!(state.visual_pose(), Some("coding"));
         assert!(state.prompt_guidance().unwrap().contains("Coding mode"));
 
+        state.toggle(PetPreset::ChatManager);
+        assert!(state.is_active(PetPreset::ChatManager));
+        let mgr_guidance = state.prompt_guidance().unwrap();
+        assert!(mgr_guidance.contains("STRICT OPT-IN"));
+        assert!(mgr_guidance.contains("NEVER mix unrelated chats"));
+
+        state.toggle(PetPreset::ChatManager);
         state.toggle(PetPreset::Coding);
         state.toggle(PetPreset::CreativeDesigner);
         state.toggle(PetPreset::BasicTasks);
