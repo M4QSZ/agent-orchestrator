@@ -1037,6 +1037,10 @@ impl AgentCockpitApp {
             let added_whitespace = text_snap
                 .strip_prefix(&self.last_ghost_text)
                 .is_some_and(|added| !added.is_empty() && added.chars().any(char::is_whitespace));
+            if added_whitespace {
+                self.autocomplete_usage.session_consecutive_rejects =
+                    self.autocomplete_usage.session_consecutive_rejects.saturating_sub(1);
+            }
             let should_recompute_upgrade = added_whitespace || self.inline_ghost_from_curated;
             if !should_recompute_upgrade
                 && let Some(current_ghost) = self.inline_ghost_suggestion.as_deref()

@@ -794,7 +794,15 @@ impl AgentCockpitApp {
                                                     )
                                                 };
                                                 let mut shaped = shape_ghost(display_text, window);
-                                                if shaped.width > available_w {
+                                                let tab_reserve = if display_text.chars().count() >= 2
+                                                    && available_w > ui_px(96.)
+                                                {
+                                                    ui_px(36.)
+                                                } else {
+                                                    px(0.)
+                                                };
+                                                let max_text_w = (available_w - tab_reserve).max(ui_px(10.));
+                                                if shaped.width > max_text_w {
                                                     let char_ends: Vec<usize> = display_text
                                                         .char_indices()
                                                         .map(|(i, c)| i + c.len_utf8())
@@ -809,7 +817,7 @@ impl AgentCockpitApp {
                                                             &display_text[..char_ends[mid - 1]]
                                                         );
                                                         let line = shape_ghost(&cand, window);
-                                                        if line.width <= available_w {
+                                                        if line.width <= max_text_w {
                                                             best = Some(line);
                                                             lo = mid;
                                                         } else {

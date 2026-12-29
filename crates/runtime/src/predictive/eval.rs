@@ -1,6 +1,8 @@
 //! Harness offline de evaluación para el pipeline predictivo Stage 0.
 //! Mide KSR (Keystroke Savings Rate), Precision@Show y latencia p99 en microsegundos,
 //! cubriendo plantillas multi-candidato, entidades de workspace y menciones `@`.
+//!
+//! cockpit-size: Offline predictive evaluation fixtures and regression benchmarks kept cohesive in one test-only module.
 
 use std::collections::HashMap;
 use std::time::Instant;
@@ -719,6 +721,26 @@ fn adaptive_calibration_style_profile_and_context_markov() {
         1,
         0,
         None,
+    ));
+    // Normal typing pass-throughs must never permanently starve non-curated tiers.
+    let mut typed_usage = AutocompleteUsage::default();
+    for _ in 0..12 {
+        typed_usage.record_implicit_reject_with_tier("revisa ", "los cambios", Some(SuggestionTier::BaseNgram));
+        typed_usage.record_implicit_reject_with_tier("func", "ionamiento", Some(SuggestionTier::DomainWord));
+    }
+    assert!(passes_interaction_cost_gate(
+        SuggestionTier::BaseNgram,
+        270 + typed_usage.tier_score_adjustment(SuggestionTier::BaseNgram),
+        12,
+        typed_usage.session_consecutive_rejects,
+        typed_usage.tier_calibration_entry(SuggestionTier::BaseNgram),
+    ));
+    assert!(passes_interaction_cost_gate(
+        SuggestionTier::DomainWord,
+        265 + typed_usage.tier_score_adjustment(SuggestionTier::DomainWord),
+        6,
+        typed_usage.session_consecutive_rejects,
+        typed_usage.tier_calibration_entry(SuggestionTier::DomainWord),
     ));
 
     // 3. Context-boosted interpolated Markov prefers active-turn domain word on tied habits.

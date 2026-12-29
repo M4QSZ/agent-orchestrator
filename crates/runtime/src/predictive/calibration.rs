@@ -79,7 +79,7 @@ impl TierCalibrationEntry {
         self.accepts.saturating_add(self.rejects)
     }
 
-    /// Ajuste de puntuación en `[-85, +65]` escalado por confianza de muestras (`total / 8`).
+    /// Ajuste de puntuación en `[-55, +65]` escalado por confianza de muestras (`total / 8`).
     pub fn score_adjustment(&self) -> i32 {
         let total = self.total_events();
         if total == 0 {
@@ -92,7 +92,7 @@ impl TierCalibrationEntry {
         } else {
             delta * 170.0 * confidence
         };
-        raw.round().clamp(-85.0, 65.0) as i32
+        raw.round().clamp(-55.0, 65.0) as i32
     }
 }
 
@@ -178,24 +178,36 @@ pub fn passes_interaction_cost_gate(
     if suffix_chars <= 1 && matches!(tier, SuggestionTier::Curated | SuggestionTier::BaseNgram) {
         return false;
     }
+    let adjustment = tier_entry.map_or(0, TierCalibrationEntry::score_adjustment);
+    let raw_score = adjusted_score - adjustment;
     // The LM already pays the rejection penalty in ranking. Avoid a second
     // penalty that makes even strong continuations impossible to show.
-    if matches!(tier, SuggestionTier::BilingualLm) && suffix_chars >= 3 {
-        let adjustment = tier_entry.map_or(0, TierCalibrationEntry::score_adjustment);
-        let raw_score = adjusted_score - adjustment;
-        if raw_score >= 310 {
-            return true;
-        }
+    if matches!(tier, SuggestionTier::BilingualLm) && suffix_chars >= 3 && raw_score >= 310 {
+        return true;
+    }
+    // Bajo fatiga (>=3 rechazos seguidos), silenciar fallbacks fríos de baja confianza
+    // (Curated, BaseNgram 1-palabra o sufijos cortos de diccionario genérico).
+    if consecutive_rejects >= 3
+        && ((matches!(tier, SuggestionTier::Curated | SuggestionTier::BaseNgram)
+            && raw_score <= 240)
+            || (matches!(tier, SuggestionTier::DomainWord)
+                && raw_score <= 255
+                && suffix_chars <= 2))
+    {
+        return false;
     }
     let min_score = if consecutive_rejects >= 2 {
-        140 + ((consecutive_rejects.min(6) as i32) - 1) * 70
+        140 + ((consecutive_rejects.min(4) as i32) - 1) * 23
     } else {
         140
     };
     if adjusted_score < min_score {
         return false;
     }
-    if let Some(entry) = tier_entry
+    // Solo bloquear permanentemente por baja tasa de aceptación el fallback genérico `Curated`;
+    // los demás tiers se reordenan por `score_adjustment()` sin morir por escritura normal.
+    if matches!(tier, SuggestionTier::Curated)
+        && let Some(entry) = tier_entry
         && entry.total_events() >= 6
         && entry.posterior_accept_prob() < 0.22
         && adjusted_score < 340
