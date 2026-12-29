@@ -199,7 +199,7 @@ fn pipeline_prioritizes_prefix_then_files_then_similar_then_markov_then_contextu
         turn_index: None,
         entity_index: None,
     });
-    assert_eq!(got_d.as_deref(), Some("el proyecto en release"));
+    assert_eq!(got_d.as_deref(), Some("el proyecto en release ahora"));
 
     // (e) Context-aware next-action prediction from build/test errors & proposed plans
     let ctx_err = ContextualAutocompleteInput {
@@ -627,6 +627,7 @@ fn inline_ghost_predicts_repos_projects_skills_branches_and_bridges_cue_and_free
             },
         ],
         repo_commands: vec!["cargo test -p orchestrator-ui".into()],
+        ..Default::default()
     };
 
     let run = |line: &str| {
@@ -876,4 +877,144 @@ fn interaction_cost_gate_quiets_curated_under_fatigue_but_keeps_habits() {
         entity_index: None,
     });
     assert_eq!(habit.as_deref(), Some("a el proyecto completo"));
+}
+
+#[test]
+fn predicts_slash_commands_cli_filenames_through_articles_and_multiword_phrases_bilingual() {
+    let now = 1_800_000_000u64;
+    let mut usage = orchestrator_runtime::autocomplete_usage::AutocompleteUsage::default();
+    for _ in 0..2 {
+        usage.record_slash_phrase_at("/goal --verify \"cargo test\" mejora el predictivo", now - 20);
+        usage.record_phrase_at("revisa los errores y corre los tests", "/proj/app", now - 15);
+    }
+
+    // 1. Slash command dynamic `/run`, `/model` empty-arg, `/citar` segment & `:L1-L50`, learned habit, aliases
+    let skills = ["caveman"];
+    let presets = ["audit-free"];
+    let files = ["crates/ui/src/app/thread_manage/pipeline.rs", "crates/ui/src/app/composer.rs"];
+    let peers = ["Linux-Builder"];
+    let models = ["anthropic/claude-sonnet-5-5"];
+    let cmds = ["cargo test -p orchestrator-runtime"];
+
+    assert_eq!(
+        complete_slash_ghost_arg_rich(
+            "/run car",
+            &SlashGhostContext {
+                skill_names: &skills,
+                preset_ids: &presets,
+                recent_files: &files,
+                peer_names: &peers,
+                model_ids: &models,
+                commands: &cmds,
+                learned_match: None,
+                prefer_spanish: true,
+            },
+        )
+        .as_deref(),
+        Some("go test -p orchestrator-runtime")
+    );
+    assert_eq!(
+        complete_slash_ghost_arg_rich(
+            "/model ",
+            &SlashGhostContext {
+                skill_names: &skills,
+                preset_ids: &presets,
+                recent_files: &files,
+                peer_names: &peers,
+                model_ids: &models,
+                commands: &cmds,
+                learned_match: None,
+                prefer_spanish: false,
+            },
+        )
+        .as_deref(),
+        Some("anthropic/claude-sonnet-5-5")
+    );
+    assert_eq!(
+        complete_slash_ghost_arg_rich(
+            "/citar thread_manage/pip",
+            &SlashGhostContext {
+                skill_names: &skills,
+                preset_ids: &presets,
+                recent_files: &files,
+                peer_names: &peers,
+                model_ids: &models,
+                commands: &cmds,
+                learned_match: None,
+                prefer_spanish: true,
+            },
+        )
+        .as_deref(),
+        Some("eline.rs")
+    );
+    assert_eq!(
+        complete_slash_ghost_arg_rich(
+            "/citar pipeline.rs",
+            &SlashGhostContext {
+                skill_names: &skills,
+                preset_ids: &presets,
+                recent_files: &files,
+                peer_names: &peers,
+                model_ids: &models,
+                commands: &cmds,
+                learned_match: None,
+                prefer_spanish: true,
+            },
+        )
+        .as_deref(),
+        Some(":L1-L50")
+    );
+    assert_eq!(
+        usage.best_slash_phrase_match("/goal --ver", now).as_deref(),
+        Some("ify \"cargo test\" mejora el predictivo")
+    );
+
+    // 2. Filenames through articles/prepositions (ES + EN) and segment paths
+    let ws_files = vec![
+        "crates/ui/src/app/thread_manage/pipeline.rs".to_string(),
+        "crates/ui/src/app/composer.rs".to_string(),
+    ];
+    let empty_prior = HashSet::new();
+    let run_pipe = |line: &str, prefer_es: bool| {
+        let ctx = ContextualAutocompleteInput {
+            trimmed: line.trim_start(),
+            prefer_spanish: prefer_es,
+            has_ai_turn: false,
+            last_ai_markdown: "",
+            has_error: false,
+            next_plan_step: None,
+            modified_files: &[],
+            analyzed_files: &[],
+            project_label: Some("app"),
+            prior_user_folded: &empty_prior,
+        };
+        predict_ghost_suggestion_pipeline(&GhostPredictionInput {
+            current_line: line,
+            trimmed: line.trim_start(),
+            usage: &usage,
+            active_project_dir: "/proj/app",
+            now_secs: now,
+            thread_user_phrases: &[],
+            workspace_files: &ws_files,
+            contextual: &ctx,
+            turn_index: None,
+            entity_index: None,
+        })
+    };
+
+    assert_eq!(run_pipe("revisa el pip", true).as_deref(), Some("eline.rs"));
+    assert_eq!(run_pipe("arregla el bug en com", true).as_deref(), Some("poser.rs"));
+    assert_eq!(run_pipe("fix the comp", false).as_deref(), Some("oser.rs"));
+    assert_eq!(run_pipe("abre thread_manage/pip", true).as_deref(), Some("eline.rs"));
+    assert_eq!(run_pipe("pipeline", false).as_deref(), Some(".rs"));
+
+    // 3. Mid-sentence repeated clause completion & obvious multi-word bilingual phrases
+    assert_eq!(
+        run_pipe("vale, revisa los er", true).as_deref(),
+        Some("rores y corre los tests")
+    );
+    let en_phrase = run_pipe("on the other ", false).unwrap_or_default();
+    assert!(en_phrase.contains(' '), "expected multi-word EN phrase, got {en_phrase:?}");
+    let es_phrase = run_pipe("sin embargo ", true).unwrap_or_default();
+    assert!(es_phrase.contains(' '), "expected multi-word ES phrase, got {es_phrase:?}");
 }

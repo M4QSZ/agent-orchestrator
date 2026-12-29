@@ -223,6 +223,9 @@ impl AgentCockpitApp {
                 &known_bridges,
                 &known_branches,
             );
+            if user_prompt.trim_start().starts_with('/') {
+                self.autocomplete_usage.record_slash_phrase(&user_prompt);
+            }
             for tok in user_prompt.split_whitespace().take(32) {
                 let cleaned = tok.trim_end_matches([',', '.', ';', ':', ')', '!', '?']);
                 if let Some(cmd) = cleaned.strip_prefix('/')

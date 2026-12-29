@@ -1575,6 +1575,7 @@ impl AgentCockpitApp {
             colab_busy: false,
             colab_notice: None,
             colab_guide_open: false,
+            active_relays: Vec::new(),
         };
         app.load_space_fields(window, cx);
         if app.spaces.current().mode.is_simple()
@@ -1910,6 +1911,7 @@ impl AgentCockpitApp {
             app.ensure_remote_action_wakeup(cx);
             app.publish_remote_snapshot_if_due(cx);
         }
+        app.boot_recover_chat_relays(cx);
         app
     }
 

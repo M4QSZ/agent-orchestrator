@@ -607,7 +607,11 @@ impl AgentCockpitApp {
         } else {
             trimmed
         };
-        if self.execute_slash(&final_text, window, cx) { return; }
+        if self.execute_slash(&final_text, window, cx) {
+            self.autocomplete_usage.record_slash_phrase(&final_text);
+            self.autocomplete_usage.save_async();
+            return;
+        }
         if let Some(tid) = self.active_thread
             && self.active_thread_ref().is_some_and(|t| !usable_working_dir(&t.working_dir))
         {

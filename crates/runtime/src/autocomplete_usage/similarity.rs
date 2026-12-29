@@ -37,6 +37,15 @@ pub fn suggest_similar_in_phrases(
     draft: &str,
     phrases: &[(String, i32)],
 ) -> Option<(i32, String)> {
+    let refs: Vec<(&str, i32)> = phrases.iter().map(|(s, sc)| (s.as_str(), *sc)).collect();
+    suggest_similar_in_phrase_refs(draft, &refs)
+}
+
+/// Variante zero-clone de [`suggest_similar_in_phrases`] que opera sobre `&[(&str, i32)]`.
+pub fn suggest_similar_in_phrase_refs(
+    draft: &str,
+    phrases: &[(&str, i32)],
+) -> Option<(i32, String)> {
     let trimmed_start = draft.trim_start();
     let ends_with_space = trimmed_start.ends_with(char::is_whitespace);
     let q_spans = extract_word_spans(trimmed_start);
@@ -55,7 +64,7 @@ pub fn suggest_similar_in_phrases(
 
     let mut best: Option<(i32, String)> = None;
 
-    for (phrase_text, base_score) in phrases {
+    for &(phrase_text, base_score) in phrases {
         let c_spans = extract_word_spans(phrase_text);
         if c_spans.len() < 2 {
             continue;

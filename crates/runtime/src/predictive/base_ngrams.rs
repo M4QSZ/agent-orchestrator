@@ -609,6 +609,30 @@ pub fn predict_base_ngram(draft: &str, prefer_spanish: bool) -> Option<String> {
     None
 }
 
+/// Si `draft_before_word` + `completed_word` forma una frase obvia con continuación multi-palabra
+/// en los bancos base ES/EN, devuelve `" <continuación>"` (solo si aporta >= 2 palabras o >= 8 chars).
+pub fn predict_obvious_phrase_after_word(
+    draft_before_word: &str,
+    completed_word: &str,
+    prefer_spanish: bool,
+) -> Option<String> {
+    if completed_word.chars().count() < 3 {
+        return None;
+    }
+    let probe = if draft_before_word.trim().is_empty() {
+        format!("{completed_word} ")
+    } else {
+        format!("{} {completed_word} ", draft_before_word.trim_end())
+    };
+    let cont = predict_base_ngram(&probe, prefer_spanish)?;
+    let trimmed = cont.trim();
+    if trimmed.contains(' ') && trimmed.chars().count() >= 8 {
+        Some(format!(" {trimmed}"))
+    } else {
+        None
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

@@ -189,3 +189,17 @@ fn temporal_split_es_en_ksr_and_latency_under_1ms() {
     assert!(hits >= 5, "expected >=5/6 hits across ES+EN, got {hits}/6");
     assert!(p99 < 2_000, "p99 latency too high: {p99}us");
 }
+
+#[test]
+fn confident_repeated_phrases_roll_out_multi_word_in_es_and_en() {
+    let mut lm = BilingualLm::default();
+    let now = 1_750_000_000;
+    for _ in 0..5 {
+        lm.observe_user_prompt("revisa el motor predictivo y corre los tests ahora", true, now);
+        lm.observe_user_prompt("check the predictive engine and run all unit tests", false, now);
+    }
+    let es = lm.predict("revisa el ", None, true).expect("ES multi-word rollout");
+    assert!(es.word_count >= 4, "expected >=4-word ES rollout, got: {es:?}");
+    let en = lm.predict("check the ", None, false).expect("EN multi-word rollout");
+    assert!(en.word_count >= 4, "expected >=4-word EN rollout, got: {en:?}");
+}

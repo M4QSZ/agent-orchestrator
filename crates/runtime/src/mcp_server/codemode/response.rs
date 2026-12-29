@@ -181,7 +181,9 @@ fn is_cli_filterable_tool(tool: &str) -> bool {
 }
 
 pub(super) fn default_max_chars_for_tool(tool: &str) -> usize {
-    if is_cli_filterable_tool(tool) {
+    if matches!(tool, "cockpit_search" | "cockpit_tool_search") {
+        16_000
+    } else if is_cli_filterable_tool(tool) {
         3_200
     } else {
         8_000
@@ -209,7 +211,10 @@ pub(super) fn compress_agent_response_for_tool(
     offset: usize,
 ) -> String {
     let trimmed = raw.trim();
-    let converted = if (trimmed.starts_with('{') || trimmed.starts_with('['))
+    let preserve_schema = matches!(tool, "cockpit_search" | "cockpit_tool_search");
+    let converted = if preserve_schema {
+        trimmed.to_string()
+    } else if (trimmed.starts_with('{') || trimmed.starts_with('['))
         && let Ok(parsed) = serde_json::from_str::<Value>(trimmed)
     {
         json_to_compact(&parsed, format)

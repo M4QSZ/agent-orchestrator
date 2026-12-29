@@ -8,6 +8,37 @@ impl AutocompleteUsage {
             .map_or(0, |e| frecency_score(e.count, e.last_used_secs, now_secs))
     }
 
+    /// Devuelve el mejor comando `/slash <args>` previamente usado que coincida por prefijo.
+    pub fn best_slash_phrase_match(&self, trimmed: &str, now_secs: u64) -> Option<String> {
+        if !trimmed.starts_with('/') || !trimmed.contains(char::is_whitespace) {
+            return None;
+        }
+        let query_chars = trimmed.chars().count();
+        let folded_query = fold_spanish(trimmed);
+        let mut best: Option<(i32, String)> = None;
+        for (folded_key, entry) in &self.slash_phrases {
+            if entry.count == 1 && now_secs.saturating_sub(entry.last_used_secs) > 14 * 86_400 {
+                continue;
+            }
+            if entry.text.chars().count() <= query_chars + 1 || !folded_key.starts_with(&folded_query)
+            {
+                continue;
+            }
+            let suffix: String = entry.text.chars().skip(query_chars).collect();
+            if suffix.is_empty() {
+                continue;
+            }
+            let dismiss_penalty = (entry.dismiss_count as i32).saturating_mul(55);
+            let score = frecency_score(entry.count, entry.last_used_secs, now_secs)
+                + if entry.count >= 2 { 40 } else { 0 }
+                - dismiss_penalty;
+            if score > 0 && best.as_ref().is_none_or(|(b, _)| score > *b) {
+                best = Some((score, suffix));
+            }
+        }
+        best.map(|(_, s)| s)
+    }
+
     pub fn file_bonus(&self, rel_path: &str, now_secs: u64) -> i32 {
         let key = rel_path.replace('\\', "/").to_ascii_lowercase();
         self.files
@@ -87,6 +118,33 @@ impl AutocompleteUsage {
         best
     }
 
+    /// Busca coincidencia de prefijo sobre la cláusula final tras `,`, `;`, `.`, `?`, `!` para
+    /// completar frases repetidas incluso a mitad de una oración más larga.
+    pub fn best_trailing_clause_match(
+        &self,
+        current_line: &str,
+        active_project_dir: &str,
+        now_secs: u64,
+        min_count: u32,
+    ) -> Option<(i32, String)> {
+        let clause = continuation::trailing_clause_preserving_dots(current_line).trim_start();
+        if clause.len() == current_line.trim_start().len() {
+            return None;
+        }
+        let clause_chars = clause.chars().count();
+        if clause_chars < 3 {
+            return None;
+        }
+        let folded_clause = fold_spanish(clause);
+        self.best_phrase_match_min_count(
+            &folded_clause,
+            clause_chars,
+            active_project_dir,
+            now_secs,
+            min_count,
+        )
+    }
+
     /// Tier 2: Coincidencia por similitud (palabras omitidas, typos de distancia 1 en palabras >=4,
     /// prefijos por palabra y continuación por ancla de últimas 2–3 palabras en mitad de una frase).
     /// Solo usa frases repetidas (`count >= 2`) o del mismo proyecto recientes (< 24h) no descartadas.
@@ -99,7 +157,7 @@ impl AutocompleteUsage {
         if self.phrases.is_empty() {
             return None;
         }
-        let phrases: Vec<(String, i32)> = self
+        let phrases: Vec<(&str, i32)> = self
             .phrases
             .iter()
             .filter_map(|(folded_key, entry)| {
@@ -128,13 +186,13 @@ impl AutocompleteUsage {
                 let base = frecency_score(entry.count, entry.last_used_secs, now_secs)
                     + same_proj_bonus
                     - dismiss_penalty;
-                (base > 0).then(|| (entry.text.clone(), base))
+                (base > 0).then_some((entry.text.as_str(), base))
             })
             .collect();
         if phrases.is_empty() {
             return None;
         }
-        suggest_similar_in_phrases(draft, &phrases)
+        suggest_similar_in_phrase_refs(draft, &phrases)
     }
 
     /// Combina Tier 1 (prefijo exacto/sin tildes) y Tier 2 (similitud / ancla en mitad de frase).

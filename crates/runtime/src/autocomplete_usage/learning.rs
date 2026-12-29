@@ -19,6 +19,41 @@ impl AutocompleteUsage {
         prune_usage_map(&mut self.slash, MAX_SLASH_ENTRIES, now_secs);
     }
 
+    /// Registra un comando `/slash <args>` completo (sin secretos/PII) para predecir argumentos frecuentes.
+    pub fn record_slash_phrase(&mut self, raw_line: &str) {
+        self.record_slash_phrase_at(raw_line, now_unix_secs());
+    }
+
+    pub fn record_slash_phrase_at(&mut self, raw_line: &str, now_secs: u64) {
+        let line = raw_line
+            .lines()
+            .next()
+            .unwrap_or("")
+            .trim();
+        if !line.starts_with('/')
+            || !line.contains(char::is_whitespace)
+            || line.chars().count() < 5
+            || line.chars().count() > 140
+            || is_synthetic_internal_prompt(line)
+            || contains_secret_or_pii(line)
+        {
+            return;
+        }
+        let key = fold_spanish(line);
+        let entry = self.slash_phrases.entry(key).or_insert(PhraseEntry {
+            text: line.to_string(),
+            count: 0,
+            last_used_secs: now_secs,
+            project_dir: String::new(),
+            dismiss_count: 0,
+        });
+        entry.text = line.to_string();
+        entry.count = entry.count.saturating_add(1);
+        entry.last_used_secs = now_secs;
+        entry.dismiss_count = entry.dismiss_count.saturating_sub(1);
+        prune_phrase_map(&mut self.slash_phrases, MAX_SLASH_PHRASE_ENTRIES, now_secs);
+    }
+
     pub fn record_file(&mut self, rel_path: &str) {
         self.record_file_at(rel_path, now_unix_secs());
     }
@@ -164,6 +199,41 @@ impl AutocompleteUsage {
                     entry.project_dir = project_dir.to_string();
                 }
                 prune_phrase_map(&mut self.phrases, MAX_PHRASE_ENTRIES, now_secs);
+                // También extraer sub-cláusulas reutilizables de prompts medianos (>=32 chars)
+                // para detectar frases repetidas en mitad de oración.
+                if clean.chars().count() >= 32 {
+                    for clause in crate::predictive::extract_reusable_clauses(&clean) {
+                        let ckey = fold_spanish(&clause);
+                        if ckey == fold_spanish(&clean) {
+                            continue;
+                        }
+                        if let Some(existing) = self.phrases.get_mut(&ckey) {
+                            existing.count = existing.count.saturating_add(1);
+                            existing.last_used_secs = now_secs;
+                        } else if let Some(mut staged) = self.phrase_staging.remove(&ckey) {
+                            staged.count = staged.count.saturating_add(1);
+                            staged.last_used_secs = now_secs;
+                            self.phrases.insert(ckey, staged);
+                            prune_phrase_map(&mut self.phrases, MAX_PHRASE_ENTRIES, now_secs);
+                        } else {
+                            self.phrase_staging.insert(
+                                ckey,
+                                PhraseEntry {
+                                    text: clause,
+                                    count: 1,
+                                    last_used_secs: now_secs,
+                                    project_dir: project_dir.to_string(),
+                                    dismiss_count: 0,
+                                },
+                            );
+                            prune_phrase_map(
+                                &mut self.phrase_staging,
+                                MAX_PHRASE_STAGING_ENTRIES,
+                                now_secs,
+                            );
+                        }
+                    }
+                }
             }
             if let Some(pattern) = crate::predictive::extract_template_pattern_with_known(
                 &clean,

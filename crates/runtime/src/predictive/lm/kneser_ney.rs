@@ -1,7 +1,5 @@
 //! Interpolated Modified Kneser-Ney (1..4 gramas) con backoff morfológico para español.
 
-use std::collections::HashMap;
-
 use super::langid::Lang;
 use super::store::{NextCount, NgramStore, hash_triple, pack_pair};
 use crate::predictive::morphology::lemmatize_verb;
@@ -111,35 +109,27 @@ pub fn top_candidates(
     lang: Lang,
     limit: usize,
 ) -> Vec<(u32, f32)> {
-    let mut pool: HashMap<u32, ()> = HashMap::new();
+    let mut pool: Vec<u32> = Vec::with_capacity(24);
     if ctx.len() >= 3 {
         let h = hash_triple(ctx[ctx.len() - 3], ctx[ctx.len() - 2], ctx[ctx.len() - 1]);
         if let Some(entries) = store.fourgrams.get(&h) {
-            for e in entries {
-                pool.insert(e.word_id, ());
-            }
+            pool.extend(entries.iter().map(|e| e.word_id));
         }
     }
     if ctx.len() >= 2 {
         let key = pack_pair(ctx[ctx.len() - 2], ctx[ctx.len() - 1]);
         if let Some(entries) = store.trigrams.get(&key) {
-            for e in entries {
-                pool.insert(e.word_id, ());
-            }
+            pool.extend(entries.iter().map(|e| e.word_id));
         }
     }
     if let Some(&w1) = ctx.last() {
         if let Some(entries) = store.bigrams.get(&w1) {
-            for e in entries {
-                pool.insert(e.word_id, ());
-            }
+            pool.extend(entries.iter().map(|e| e.word_id));
         } else if lang == Lang::Es
             && let Some(lid) = spanish_lemma_id(store, w1)
             && let Some(entries) = store.bigrams.get(&lid)
         {
-            for e in entries {
-                pool.insert(e.word_id, ());
-            }
+            pool.extend(entries.iter().map(|e| e.word_id));
         }
     }
     if let Some(pref) = prefix_folded
@@ -150,12 +140,14 @@ pub fn top_candidates(
                 && word.starts_with(pref)
                 && store.unigrams[idx] >= 2
             {
-                pool.insert(idx as u32, ());
+                pool.push(idx as u32);
             }
         }
     }
+    pool.sort_unstable();
+    pool.dedup();
     let mut scored: Vec<(u32, f32)> = pool
-        .into_keys()
+        .into_iter()
         .filter(|&id| {
             prefix_folded.is_none_or(|p| {
                 let w = store.word_key(id);

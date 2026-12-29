@@ -33,7 +33,7 @@ use morphology::{is_common_subjunctive, is_spanish_infinitive, lookup_lexicon_mo
 pub use typos::is_likely_typo;
 
 /// Límite máximo recomendado de caracteres para una sugerencia *ghost-text* (Smart Compose).
-pub const MAX_GHOST_CLAUSE_CHARS: usize = 60;
+pub const MAX_GHOST_CLAUSE_CHARS: usize = 76;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Gender {

@@ -28,7 +28,7 @@ pub struct EsVocabIndex {
 }
 
 pub struct EsNgramBank {
-    trigrams: HashMap<(String, String), String>,
+    trigrams: HashMap<String, HashMap<String, String>>,
     bigrams: HashMap<String, String>,
 }
 
@@ -71,7 +71,7 @@ pub fn es_ngrams() -> &'static EsNgramBank {
     static NGRAMS: OnceLock<EsNgramBank> = OnceLock::new();
     NGRAMS.get_or_init(|| {
         let text = gunzip_to_string(ES_NGRAMS_GZ);
-        let mut trigrams = HashMap::with_capacity(1_024);
+        let mut trigrams: HashMap<String, HashMap<String, String>> = HashMap::with_capacity(512);
         let mut bigrams = HashMap::with_capacity(768);
         for line in text.lines() {
             let mut parts = line.split('\t');
@@ -81,7 +81,9 @@ pub fn es_ngrams() -> &'static EsNgramBank {
                         (parts.next(), parts.next(), parts.next())
                     {
                         trigrams
-                            .entry((p2.to_string(), p1.to_string()))
+                            .entry(p2.to_string())
+                            .or_default()
+                            .entry(p1.to_string())
                             .or_insert_with(|| cont.to_string());
                     }
                 }
@@ -112,33 +114,44 @@ pub fn top_words_for_autocorrect() -> &'static [String] {
     &words[..words.len().min(AUTOCORRECT_TOP_LIMIT)]
 }
 
-/// Devuelve `(palabra_con_tildes, rank_frecuencia, char_len)` para todas las palabras cuyo prefijo
-/// plegado coincide con `folded_prefix` (ordenado por frecuencia al final, acotado a `max_scan`).
+/// Devuelve `(palabra_con_tildes, rank_frecuencia, char_len)` para las hasta `max_scan` palabras
+/// más frecuentes cuyo prefijo plegado coincide con `folded_prefix` (escanea todo el rango de
+/// prefijo en `O(log N + M)` sin truncar alfabéticamente palabras frecuentes como `después` o `proyecto`).
 pub fn prefix_matches(folded_prefix: &str, max_scan: usize) -> Vec<(&'static str, u32, usize)> {
+    if max_scan == 0 || folded_prefix.is_empty() {
+        return Vec::new();
+    }
     let idx = es_vocab();
     let start = idx
         .by_folded
         .partition_point(|(f, _, _)| f.as_str() < folded_prefix);
-    let mut out = Vec::new();
-    for (f, rank, chars) in &idx.by_folded[start..] {
-        if !f.starts_with(folded_prefix) {
-            break;
-        }
-        out.push((idx.words[*rank as usize].as_str(), *rank, *chars as usize));
-        if out.len() >= max_scan {
-            break;
-        }
+    let mut end = start;
+    while end < idx.by_folded.len() && idx.by_folded[end].0.starts_with(folded_prefix) {
+        end += 1;
     }
-    out
+    let slice = &idx.by_folded[start..end];
+    if slice.len() <= max_scan {
+        return slice
+            .iter()
+            .map(|(_, rank, chars)| (idx.words[*rank as usize].as_str(), *rank, *chars as usize))
+            .collect();
+    }
+    let mut ranked: Vec<(u32, u8)> = slice.iter().map(|(_, rank, chars)| (*rank, *chars)).collect();
+    ranked.select_nth_unstable_by_key(max_scan - 1, |&(rank, _)| rank);
+    ranked.truncate(max_scan);
+    ranked
+        .into_iter()
+        .map(|(rank, chars)| (idx.words[rank as usize].as_str(), rank, chars as usize))
+        .collect()
 }
 
-/// Busca continuación española extendida por trigrama `(p2_fold, p1_fold)` en `O(1)`.
+/// Busca continuación española extendida por trigrama `(p2_fold, p1_fold)` en `O(1)` sin allocs.
 #[inline]
 pub fn lookup_extended_trigram(p2_fold: &str, p1_fold: &str) -> Option<&'static str> {
-    // Evitar heap alloc si la tabla está vacía; las claves son cortas (<16 bytes).
-    let bank = es_ngrams();
-    bank.trigrams
-        .get(&(p2_fold.to_string(), p1_fold.to_string()))
+    es_ngrams()
+        .trigrams
+        .get(p2_fold)
+        .and_then(|m| m.get(p1_fold))
         .map(String::as_str)
 }
 
@@ -161,7 +174,8 @@ mod tests {
         assert!(is_known_spanish_word("biblioteca"));
         assert!(is_known_spanish_word("computadora"));
         assert!(is_known_spanish_word("maravilloso"));
-        assert!(es_ngrams().trigrams.len() >= 500);
+        let tri_count: usize = es_ngrams().trigrams.values().map(HashMap::len).sum();
+        assert!(tri_count >= 500);
         assert!(es_ngrams().bigrams.len() >= 400);
     }
 
@@ -177,5 +191,19 @@ mod tests {
         assert!(sentence_tense_coherence(&["ayer", "probé", "el", "cambio", "y"], "funcionará") <= -80);
         assert!(sentence_tense_coherence(&["si", "tuviera", "más", "tiempo"], "podría") > 0);
         assert!(sentence_tense_coherence(&["mañana", "vamos", "a", "ver", "si"], "funcionó") <= -80);
+    }
+
+    #[test]
+    fn prefix_matches_never_truncates_frequent_words_and_includes_expanded_vocab() {
+        let pro = prefix_matches("pro", 64);
+        assert!(pro.iter().any(|(w, _, _)| *w == "proyecto"), "missing proyecto in pro hits");
+        let des = prefix_matches("des", 64);
+        assert!(des.iter().any(|(w, _, _)| *w == "después"), "missing después in des hits");
+        let con = prefix_matches("con", 96);
+        assert!(con.iter().any(|(w, _, _)| *w == "configuración"), "missing configuración in con hits");
+        assert!(is_known_spanish_word("subagente"));
+        assert!(is_known_spanish_word("worktree"));
+        assert!(is_known_spanish_word("debuggear"));
+        assert!(complete_word_in_context("revisa el pr", "", true, false).is_some());
     }
 }

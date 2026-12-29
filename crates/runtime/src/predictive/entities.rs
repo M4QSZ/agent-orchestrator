@@ -8,18 +8,21 @@ use std::path::{Path, PathBuf};
 use crate::autocomplete_usage::{fold_spanish, is_stopword_pub};
 use crate::code_intel::{is_skeleton_supported, symbol_ranges_for_file};
 
+mod files;
 mod matching;
 mod symbols;
 #[cfg(test)]
 mod tests;
 mod workspace;
 
+pub use files::WorkspaceFileEntry;
 pub use matching::detect_entity_cue;
 use matching::{
     collect_draft_tokens,
     entity_already_in_draft_tokens,
     is_connector_word,
     is_generic_freeform_word,
+    match_cli_command_inline,
     score_text_match,
     starts_with_folded,
 };
@@ -100,6 +103,7 @@ impl EntityKind {
                 | Self::Preset
                 | Self::Peer
                 | Self::Thread
+                | Self::Command
         )
     }
 
@@ -112,6 +116,7 @@ impl EntityKind {
                 | Self::Bridge
                 | Self::Branch
                 | Self::Symbol
+                | Self::Command
         )
     }
 }
@@ -152,6 +157,8 @@ impl MentionEntity {
 pub struct WorkspaceEntityIndex {
     pub entities: Vec<MentionEntity>,
     pub repo_commands: Vec<String>,
+    pub preset_ids: Vec<String>,
+    pub workspace_files: Vec<WorkspaceFileEntry>,
 }
 
 impl WorkspaceEntityIndex {
@@ -212,6 +219,13 @@ impl WorkspaceEntityIndex {
                 }
             })
         };
+
+        // 0. Comandos CLI multi-palabra (`cargo te`, `git st`, `npm r`, `corre cargo ch`).
+        if let Some(cmd_hit) =
+            match_cli_command_inline(&self.entities, current_line, ends_with_space, cue_kind)
+        {
+            return Some(cmd_hit);
+        }
 
         // 1. Cue + espacio (`"en el proyecto "`, `"usa la skill "`, `"en la rama "`, `"activa el mcp "`)
         if ends_with_space {

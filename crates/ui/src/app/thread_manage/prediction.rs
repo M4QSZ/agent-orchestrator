@@ -136,12 +136,15 @@ impl AgentCockpitApp {
             return (None, None);
         }
 
-        // 1. Argumentos frecuentes y dinámicos de comandos `/slash` (ES + EN, insensible a mayúsculas).
+        // 1. Argumentos frecuentes y dinámicos de comandos `/slash` (ES + EN, insensible a mayúsculas, 0 I/O disco).
         if trimmed.starts_with('/') {
             let skill_names: Vec<&str> = self.skills.iter().map(|s| s.name.as_str()).collect();
-            let presets_owned =
-                orchestrator_runtime::presets::list_presets(Some(&self.working_dir), None);
-            let preset_ids: Vec<&str> = presets_owned.iter().map(|p| p.id.as_str()).collect();
+            let preset_ids: Vec<&str> = self
+                .workspace_entity_index
+                .preset_ids
+                .iter()
+                .map(String::as_str)
+                .collect();
             let mut recent_for_citar: Vec<String> = Vec::new();
             if let Some(th) = self.active_thread_ref() {
                 for turn in th.turns.iter().rev().filter(|t| !t.is_user).take(3) {
@@ -159,10 +162,32 @@ impl AgentCockpitApp {
                     recent_for_citar.push(norm);
                 }
             }
-            for e in self.workspace_entries.iter().filter(|e| !e.is_dir).take(64) {
-                let norm = e.rel_path.replace('\\', "/");
-                if !norm.is_empty() && !recent_for_citar.contains(&norm) {
-                    recent_for_citar.push(norm);
+            let citar_rest = strip_prefix_case_insensitive(trimmed, "/citar ")
+                .or_else(|| strip_prefix_case_insensitive(trimmed, "/quote "));
+            if let Some(rest) = citar_rest
+                && !rest.is_empty()
+                && !self.workspace_entity_index.workspace_files.is_empty()
+            {
+                for rel in self
+                    .workspace_entity_index
+                    .match_workspace_files(&rest.to_ascii_lowercase(), 48)
+                {
+                    if !recent_for_citar.contains(&rel) {
+                        recent_for_citar.push(rel);
+                    }
+                }
+            } else if !self.workspace_entity_index.workspace_files.is_empty() {
+                for wf in self.workspace_entity_index.workspace_files.iter().take(64) {
+                    if !recent_for_citar.contains(&wf.rel_path) {
+                        recent_for_citar.push(wf.rel_path.clone());
+                    }
+                }
+            } else {
+                for e in self.workspace_entries.iter().filter(|e| !e.is_dir).take(64) {
+                    let norm = e.rel_path.replace('\\', "/");
+                    if !norm.is_empty() && !recent_for_citar.contains(&norm) {
+                        recent_for_citar.push(norm);
+                    }
                 }
             }
             let recent_file_refs: Vec<&str> =
@@ -182,13 +207,28 @@ impl AgentCockpitApp {
                 .collect();
             let models_rc = self.available_models_cached();
             let model_ids: Vec<&str> = models_rc.iter().map(|m| m.id.as_str()).collect();
-            if let Some(suffix) = complete_slash_ghost_arg(
+            let slash_commands: Vec<&str> = self
+                .workspace_entity_index
+                .repo_commands
+                .iter()
+                .map(String::as_str)
+                .collect();
+            let learned_slash = self.autocomplete_usage.best_slash_phrase_match(
                 trimmed,
-                &skill_names,
-                &preset_ids,
-                &recent_file_refs,
-                &peer_names,
-                &model_ids,
+                orchestrator_runtime::autocomplete_usage::now_unix_secs(),
+            );
+            if let Some(suffix) = complete_slash_ghost_arg_rich(
+                trimmed,
+                &SlashGhostContext {
+                    skill_names: &skill_names,
+                    preset_ids: &preset_ids,
+                    recent_files: &recent_file_refs,
+                    peer_names: &peer_names,
+                    model_ids: &model_ids,
+                    commands: &slash_commands,
+                    learned_match: learned_slash,
+                    prefer_spanish: self.ui_language != crate::i18n::UiLanguage::En,
+                },
             ) {
                 return (
                     Some(suffix),
@@ -242,51 +282,60 @@ impl AgentCockpitApp {
             }
         }
 
-        // Fix 2-char cue-word regression & `.take(64)` truncation bug:
-        // Enable 2-char lookup right after file action cues ("edit ", "fix ", "revisa ", "edita ")
-        // and prioritize exact basename/rel prefix matches before substring hits.
+        // Fast workspace file lookup (supports cue words, cue+article/preposition like
+        // `"revisa el pip"`, `"arregla el bug en pred"`, `"fix the comp"`, path segments, and
+        // distinctive >=4-char filenames using pre-normalized `workspace_entity_index.workspace_files`).
         let last_tok = current_line.rsplit(|c: char| c.is_whitespace()).next().unwrap_or("");
         let last_tok_low = last_tok.trim_start_matches('@').to_ascii_lowercase();
-        let prev_word_folded = if trimmed.len() > last_tok.len() {
-            trimmed[..trimmed.len() - last_tok.len()]
-                .split_whitespace()
-                .last()
-                .map(orchestrator_runtime::autocomplete_usage::fold_spanish)
-                .unwrap_or_default()
+        let before_last = if trimmed.len() > last_tok.len() {
+            &trimmed[..trimmed.len() - last_tok.len()]
         } else {
-            String::new()
+            ""
         };
-        let is_file_cue = !prev_word_folded.is_empty() && is_file_action_cue_word(&prev_word_folded);
+        let mut prev_it = before_last.split_whitespace().rev();
+        let prev1_folded = prev_it
+            .next()
+            .map(orchestrator_runtime::autocomplete_usage::fold_spanish)
+            .unwrap_or_default();
+        let prev2_folded = prev_it
+            .next()
+            .map(orchestrator_runtime::autocomplete_usage::fold_spanish)
+            .unwrap_or_default();
+        let is_file_cue = (!prev1_folded.is_empty() && is_file_action_cue_word(&prev1_folded))
+            || (is_file_connector_word(&prev1_folded)
+                && !prev2_folded.is_empty()
+                && (is_file_action_cue_word(&prev2_folded) || has_code_or_file_intent(trimmed)));
         let looks_like_file_tok = last_tok_low.contains('/')
             || last_tok_low.contains('.')
             || last_tok_low.contains('_')
+            || last_tok_low.contains('-')
             || last_tok.starts_with('@');
-        // Gate workspace scan strictly on real file cues or path-like tokens (matches
-        // `predict_ghost_suggestion_with_tier` so normal prose words don't allocate ~2,400 Strings).
-        let wants_ws_files = (is_file_cue && last_tok_low.len() >= 2) || looks_like_file_tok;
+        let distinctive_freeform_file = !is_file_cue && !looks_like_file_tok && last_tok_low.len() >= 4;
+        let wants_ws_files = (is_file_cue && last_tok_low.len() >= 2)
+            || (looks_like_file_tok && last_tok_low.len() >= 2)
+            || distinctive_freeform_file;
         let workspace_files: Vec<String> = if wants_ws_files {
-            let mut prefix_hits: Vec<String> = Vec::new();
-            let mut sub_hits: Vec<String> = Vec::new();
-            for e in &self.workspace_entries {
-                if e.is_dir {
-                    continue;
-                }
-                let norm = e.rel_path.replace('\\', "/");
-                let low = norm.to_ascii_lowercase();
-                let base = low.rsplit('/').next().unwrap_or(&low);
-                if base.starts_with(&last_tok_low) || low.starts_with(&last_tok_low) {
-                    prefix_hits.push(norm);
-                    if prefix_hits.len() >= 64 {
-                        break;
+            if !self.workspace_entity_index.workspace_files.is_empty() {
+                self.workspace_entity_index
+                    .match_workspace_files(&last_tok_low, 48)
+            } else {
+                let mut prefix_hits: Vec<String> = Vec::new();
+                for e in &self.workspace_entries {
+                    if e.is_dir {
+                        continue;
                     }
-                } else if sub_hits.len() < 32 && low.contains(&last_tok_low) {
-                    sub_hits.push(norm);
+                    let norm = e.rel_path.replace('\\', "/");
+                    let low = norm.to_ascii_lowercase();
+                    let base = low.rsplit('/').next().unwrap_or(&low);
+                    if base.starts_with(&last_tok_low) || low.starts_with(&last_tok_low) {
+                        prefix_hits.push(norm);
+                        if prefix_hits.len() >= 48 {
+                            break;
+                        }
+                    }
                 }
+                prefix_hits
             }
-            if prefix_hits.len() < 64 {
-                prefix_hits.extend(sub_hits.into_iter().take(64 - prefix_hits.len()));
-            }
-            prefix_hits
         } else {
             Vec::new()
         };

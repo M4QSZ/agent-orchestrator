@@ -104,6 +104,7 @@ fn sample_index() -> WorkspaceEntityIndex {
             },
         ],
         repo_commands: vec!["cargo test -p orchestrator-runtime".into()],
+        ..Default::default()
     }
 }
 
@@ -287,5 +288,54 @@ fn detects_repo_commands_workspace_crates_and_recent_symbols_from_disk() {
     assert!(
         syms.iter()
             .any(|s| s.path_or_ref == "crates/alpha/src/lib.rs#compute_alpha_score")
+    );
+}
+
+#[test]
+fn inline_cli_commands_and_pre_normalized_workspace_files() {
+    let idx = WorkspaceEntityIndex {
+        entities: vec![
+            MentionEntity {
+                kind: EntityKind::Command,
+                id: "cargo test -p orchestrator-runtime".into(),
+                label: "cargo test -p orchestrator-runtime".into(),
+                detail: "repo command".into(),
+                path_or_ref: "cargo test -p orchestrator-runtime".into(),
+                aliases: vec![],
+                boost: 30,
+            },
+            MentionEntity {
+                kind: EntityKind::Command,
+                id: "git status".into(),
+                label: "git status".into(),
+                detail: "cli".into(),
+                path_or_ref: "git status".into(),
+                aliases: vec![],
+                boost: 18,
+            },
+        ],
+        repo_commands: vec!["cargo test -p orchestrator-runtime".into()],
+        preset_ids: vec!["audit-free".into()],
+        workspace_files: vec![
+            WorkspaceFileEntry::from_rel_path("crates\\ui\\src\\app\\thread_manage\\pipeline.rs").unwrap(),
+            WorkspaceFileEntry::from_rel_path("crates/ui/src/app/composer.rs").unwrap(),
+        ],
+    };
+
+    assert_eq!(
+        idx.suggest_inline_entity("corre ", "corre", "", true).map(|(_, s)| s).as_deref(),
+        Some("cargo test -p orchestrator-runtime")
+    );
+    assert_eq!(
+        idx.suggest_inline_entity("cargo te", "cargo te", "te", false).map(|(_, s)| s).as_deref(),
+        Some("st -p orchestrator-runtime")
+    );
+    assert_eq!(
+        idx.suggest_inline_entity("run git st", "run git st", "st", false).map(|(_, s)| s).as_deref(),
+        Some("atus")
+    );
+    assert_eq!(
+        idx.match_workspace_files("thread_manage/pip", 8),
+        vec!["crates/ui/src/app/thread_manage/pipeline.rs".to_string()]
     );
 }

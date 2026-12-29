@@ -641,6 +641,7 @@ pub(in crate::app) fn spawn_app_background_tasks(
                         this.enforce_memory_caps();
                         if !local_dispatches.is_empty() {
                             this.apply_local_dispatches(local_dispatches, cx);
+                            this.refresh_active_relays();
                         }
                         if !settings_patches.is_empty() {
                             this.apply_settings_patches(settings_patches, cx);

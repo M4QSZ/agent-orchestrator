@@ -156,6 +156,7 @@ fn build_rich_entity_index() -> WorkspaceEntityIndex {
             "cargo test -p orchestrator-runtime".into(),
             "cargo check -p orchestrator-ui".into(),
         ],
+        ..Default::default()
     }
 }
 

@@ -841,6 +841,13 @@ impl AgentCockpitApp {
                                 err_hint.as_deref(),
                                 cx,
                             );
+                            self.on_chat_relay_turn_finished(
+                                t_id,
+                                turn_ix,
+                                !turn_ok,
+                                err_hint.as_deref(),
+                                cx,
+                            );
                         }
                         self.save_workspace_snapshot_durable();
                     }

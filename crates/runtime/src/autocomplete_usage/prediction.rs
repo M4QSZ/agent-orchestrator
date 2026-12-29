@@ -56,9 +56,9 @@ impl AutocompleteUsage {
             } else {
                 None
             };
-            let mut chain: Vec<String> = Vec::with_capacity(4);
+            let mut chain: Vec<String> = Vec::with_capacity(6);
             let mut first_meta: Option<(bool, bool, f32)> = None;
-            for step in 0..4 {
+            for step in 0..6 {
                 let Some((word, from_trigram, strong, top1_p)) = self.pick_best_next_word(
                     prev2.as_deref(),
                     &prev1,
@@ -70,6 +70,9 @@ impl AutocompleteUsage {
                     break;
                 };
                 if step > 0 && !strong {
+                    break;
+                }
+                if step >= 4 && top1_p < 0.55 {
                     break;
                 }
                 if first_meta.is_none() {
@@ -140,9 +143,9 @@ impl AutocompleteUsage {
                 used_folded.insert(matched_key.to_string());
                 let mut cur_prev2: Option<String> = None;
                 let mut cur_prev1 = matched_key.to_string();
-                let mut rest: Vec<String> = Vec::with_capacity(3);
-                for step in 0..3 {
-                    let Some((word, _from_trigram, strong, _)) = self.pick_best_next_word(
+                let mut rest: Vec<String> = Vec::with_capacity(5);
+                for step in 0..5 {
+                    let Some((word, _from_trigram, strong, top1_p)) = self.pick_best_next_word(
                         cur_prev2.as_deref(),
                         &cur_prev1,
                         None,
@@ -153,6 +156,9 @@ impl AutocompleteUsage {
                         break;
                     };
                     if step > 0 && !strong {
+                        break;
+                    }
+                    if step >= 3 && top1_p < 0.55 {
                         break;
                     }
                     let folded_w = fold_spanish(&word);
@@ -196,9 +202,9 @@ impl AutocompleteUsage {
 
             let mut cur_prev2 = Some(prev1);
             let mut cur_prev1 = crate::predictive::ngram_key_spanish(&first_word);
-            let mut rest: Vec<String> = Vec::with_capacity(3);
-            for _ in 0..3 {
-                let Some((word, _from_trigram, strong, _)) = self.pick_best_next_word(
+            let mut rest: Vec<String> = Vec::with_capacity(5);
+            for step in 0..5 {
+                let Some((word, _from_trigram, strong, top1_p)) = self.pick_best_next_word(
                     cur_prev2.as_deref(),
                     &cur_prev1,
                     None,
@@ -208,7 +214,7 @@ impl AutocompleteUsage {
                 ) else {
                     break;
                 };
-                if !strong {
+                if !strong || (step >= 3 && top1_p < 0.55) {
                     break;
                 }
                 let folded_w = fold_spanish(&word);

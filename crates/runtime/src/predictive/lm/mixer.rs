@@ -125,8 +125,13 @@ pub fn mixed_next_candidates(
         }
     }
 
-    // 3. Semilla base embebida (cold start / desempate suave)
-    if let Some(raw_draft) = raw_draft_for_base
+    // 3. Semilla base embebida (cold start / desempate suave; omitir si personal/caché ya domina).
+    let best_learned_prob = merged
+        .values()
+        .map(|c| c.prob)
+        .fold(0.0f32, f32::max);
+    if best_learned_prob < 0.30
+        && let Some(raw_draft) = raw_draft_for_base
         && let Some(base_sfx) = predict_base_ngram(raw_draft, lang == Lang::Es)
         && let Some(first_word) = base_sfx.split_whitespace().next()
     {

@@ -26,11 +26,13 @@ mod eval;
 pub use autocorrect::{
     AutocorrectMatch, SuggestionChip, autocorrect_committed_word, suggest_word_corrections,
 };
-pub use base_ngrams::predict_base_ngram;
+pub use base_ngrams::{predict_base_ngram, predict_obvious_phrase_after_word};
 pub use calibration::{
     PredictiveStyleProfile, SuggestionTier, TierCalibrationEntry, passes_interaction_cost_gate,
 };
-pub use entities::{EntityKind, MentionEntity, WorkspaceEntityIndex, detect_entity_cue};
+pub use entities::{
+    EntityKind, MentionEntity, WorkspaceEntityIndex, WorkspaceFileEntry, detect_entity_cue,
+};
 pub use index::{TurnPredictionIndex, TurnPredictionInput};
 pub use lm::{BilingualLm, Lang, LmPrediction, SessionCache};
 pub use morphology::{inflect_partial_verb, lemmatize_verb, verb_forms_for_lemma};

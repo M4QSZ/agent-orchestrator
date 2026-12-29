@@ -83,6 +83,34 @@ fn codemode_search_returns_compact_tsv_and_full_schema_only_on_detail() {
     assert!(miss_res["isError"].is_null());
     let miss_txt = miss_res["content"][0]["text"].as_str().unwrap();
     assert!(miss_txt.contains("No tool matched query `helium`"));
+
+    // Through full JSON-RPC `tools/call`, `cockpit_search(detail:true)` must keep readable JSON text
+    // (never collapsed into an opaque `[structuredContent: ...]` stub).
+    let rpc = handle_request_with_depth(
+        json!(99),
+        "tools/call",
+        &json!({
+            "name": "cockpit_search",
+            "arguments": { "query": "cockpit_chats", "detail": true }
+        }),
+        false,
+        0,
+    );
+    let rpc_txt = rpc["result"]["content"][0]["text"].as_str().unwrap();
+    assert!(!rpc_txt.starts_with("[structuredContent:"), "got opaque stub: {rpc_txt}");
+    let parsed_rpc: Value = serde_json::from_str(rpc_txt).expect("detail schema must be readable JSON");
+    assert_eq!(parsed_rpc["name"], "cockpit_chats");
+    assert!(parsed_rpc["inputSchema"]["properties"]["action"].is_object());
+
+    // `cockpit_execute(tool:"cockpit_tool_search")` must NOT truncate `inputSchema` to TSV cells.
+    let exec_schema = call_tool(
+        "cockpit_execute",
+        &json!({ "tool": "cockpit_tool_search", "args": { "query": "cockpit_relay" } }),
+        false,
+    );
+    let exec_txt = exec_schema["content"][0]["text"].as_str().unwrap();
+    assert!(exec_txt.contains("\"inputSchema\""), "inputSchema missing: {exec_txt}");
+    assert!(exec_txt.contains("\"extract_fenced_tag\""), "relay schema truncated: {exec_txt}");
 }
 
 #[test]

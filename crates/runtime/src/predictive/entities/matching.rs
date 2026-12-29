@@ -27,6 +27,8 @@ pub fn detect_entity_cue(prev_word_folded: &str, draft_folded: &str) -> Option<E
         "chat" | "hilo" | "thread" | "conversacion" => Some(EntityKind::Thread),
         "equipo" | "peer" | "pc" | "offload" | "remoto" => Some(EntityKind::Peer),
         "carpeta" | "directorio" | "folder" | "modulo" | "module" => Some(EntityKind::Directory),
+        "corre" | "ejecuta" | "lanza" | "comando" | "comandos" | "run" | "exec" | "execute"
+        | "command" | "commands" | "cmd" | "script" | "terminal" => Some(EntityKind::Command),
         _ => None,
     }
 }
@@ -226,4 +228,68 @@ pub(super) fn score_text_match(candidate: &str, query_folded: &str, base_weight:
         }
     }
     None
+}
+
+const KNOWN_CLI_HEADS: &[&str] = &[
+    "cargo", "git", "npm", "pnpm", "yarn", "bun", "pytest", "docker", "make", "uv", "rojo",
+    "lune", "rustc", "rustup", "python", "node", "gh", "kubectl", "gradle", "xcodebuild",
+];
+
+/// Completa comandos CLI multi-palabra (ej. `"cargo te"` -> `"st -p orchestrator-runtime"`,
+/// `"corre git st"` -> `"atus"`, `"run npm r"` -> `"un build"`) usando entidades `Command`.
+pub(super) fn match_cli_command_inline(
+    entities: &[MentionEntity],
+    current_line: &str,
+    ends_with_space: bool,
+    cue_kind: Option<EntityKind>,
+) -> Option<(i32, String)> {
+    let words: Vec<&str> = current_line.split_whitespace().collect();
+    if words.is_empty() {
+        return None;
+    }
+    let max_span = words.len().min(4);
+    let mut best: Option<(i32, String)> = None;
+    for span in (1..=max_span).rev() {
+        let slice = &words[words.len() - span..];
+        let mut needle = slice.join(" ");
+        if ends_with_space {
+            needle.push(' ');
+        }
+        let needle_low = needle.to_ascii_lowercase();
+        let first_low = slice[0].to_ascii_lowercase();
+        let has_cmd_cue = cue_kind == Some(EntityKind::Command);
+        let starts_with_cli = KNOWN_CLI_HEADS.contains(&first_low.as_str())
+            || (span == 1 && !ends_with_space && needle_low.len() >= 3 && KNOWN_CLI_HEADS.iter().any(|h| h.starts_with(&needle_low)));
+        if !has_cmd_cue && !starts_with_cli {
+            continue;
+        }
+        if needle_low.chars().count() < 2 {
+            continue;
+        }
+        let needle_chars = needle.chars().count();
+        for ent in entities {
+            if ent.kind != EntityKind::Command {
+                continue;
+            }
+            let cand = ent.preferred_inline_text();
+            if cand.chars().count() <= needle_chars {
+                continue;
+            }
+            if !cand.to_ascii_lowercase().starts_with(&needle_low) {
+                continue;
+            }
+            let suffix: String = cand.chars().skip(needle_chars).collect();
+            if suffix.is_empty() {
+                continue;
+            }
+            let score = 278 + ent.boost + (span as i32 * 10) + (needle_chars.min(12) as i32);
+            if best.as_ref().is_none_or(|(b, _)| score > *b) {
+                best = Some((score, suffix));
+            }
+        }
+        if best.is_some() {
+            break;
+        }
+    }
+    best
 }

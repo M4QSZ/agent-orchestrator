@@ -1,6 +1,8 @@
 //! Modelo de caché de sesión con decaimiento exponencial por turno de la conversación activa.
 
 use std::collections::HashMap;
+use std::hash::{Hash, Hasher};
+use std::sync::{Arc, Mutex, OnceLock};
 
 use super::langid::{Lang, strip_fenced_code_blocks, tokenize_sentence};
 
@@ -182,5 +184,85 @@ impl SessionCache {
         out.sort_by(|a, b| b.2.total_cmp(&a.2));
         out.truncate(limit);
         out
+    }
+
+    /// Devuelve una `Arc<SessionCache>` memorizada por idioma y firma del hilo activo (`<1 µs` en hit),
+    /// evitando clonar `last_ai_markdown` y reconstruir HashMaps en cada pulsación de tecla.
+    pub fn cached_for_turn(
+        thread_user_phrases: &[String],
+        last_ai_markdown: &str,
+        lang: Lang,
+    ) -> Option<Arc<Self>> {
+        if thread_user_phrases.is_empty() && last_ai_markdown.is_empty() {
+            return None;
+        }
+        let key = session_cache_fingerprint(thread_user_phrases, last_ai_markdown, lang);
+        static SLOTS: OnceLock<Mutex<[Option<(SessionCacheKey, Arc<SessionCache>)>; 2]>> =
+            OnceLock::new();
+        let slot_idx = if lang == Lang::Es { 0 } else { 1 };
+        let lock = SLOTS.get_or_init(|| Mutex::new([None, None]));
+        if let Ok(guard) = lock.lock()
+            && let Some((cached_key, cached)) = guard[slot_idx].as_ref()
+            && *cached_key == key
+        {
+            return Some(cached.clone());
+        }
+        let assistant_turns: Vec<String> = if last_ai_markdown.is_empty() {
+            Vec::new()
+        } else {
+            let capped: String = if last_ai_markdown.len() <= 4_096 {
+                last_ai_markdown.to_string()
+            } else {
+                let mut start = last_ai_markdown.len() - 4_096;
+                while start < last_ai_markdown.len() && !last_ai_markdown.is_char_boundary(start) {
+                    start += 1;
+                }
+                last_ai_markdown[start..].to_string()
+            };
+            vec![capped]
+        };
+        let built = Arc::new(Self::from_recent(
+            thread_user_phrases.iter(),
+            assistant_turns.iter(),
+            lang,
+        ));
+        if let Ok(mut guard) = lock.lock() {
+            guard[slot_idx] = Some((key, built.clone()));
+        }
+        Some(built)
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+struct SessionCacheKey {
+    lang: Lang,
+    user_count: usize,
+    user_hash: u64,
+    ai_len: usize,
+    ai_hash: u64,
+}
+
+fn session_cache_fingerprint(
+    thread_user_phrases: &[String],
+    last_ai_markdown: &str,
+    lang: Lang,
+) -> SessionCacheKey {
+    let mut uh = std::collections::hash_map::DefaultHasher::new();
+    for p in thread_user_phrases.iter().take(12) {
+        p.len().hash(&mut uh);
+        p.as_bytes().get(..48).unwrap_or(p.as_bytes()).hash(&mut uh);
+    }
+    let mut ah = std::collections::hash_map::DefaultHasher::new();
+    let ab = last_ai_markdown.as_bytes();
+    ab.get(..128).unwrap_or(ab).hash(&mut ah);
+    if ab.len() > 128 {
+        ab[ab.len().saturating_sub(256)..].hash(&mut ah);
+    }
+    SessionCacheKey {
+        lang,
+        user_count: thread_user_phrases.len(),
+        user_hash: uh.finish(),
+        ai_len: ab.len(),
+        ai_hash: ah.finish(),
     }
 }

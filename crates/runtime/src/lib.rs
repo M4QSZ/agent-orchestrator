@@ -97,5 +97,6 @@ pub mod pinned_rules;
 pub mod project_config;
 pub mod whatsapp;
 pub mod autocomplete_usage;
+pub mod chat_relay;
 pub mod local_history;
 pub mod predictive;

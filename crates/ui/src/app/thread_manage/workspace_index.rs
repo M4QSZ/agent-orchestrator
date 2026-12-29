@@ -174,11 +174,13 @@ impl AgentCockpitApp {
             });
         }
 
-        // 8. Presets
+        // 8. Presets (cached on WorkspaceEntityIndex so `/` ghost arg lookup never touches disk)
+        let mut preset_ids: Vec<String> = Vec::new();
         for p in orchestrator_runtime::presets::list_presets(Some(&self.working_dir), None) {
             if p.id.trim().is_empty() {
                 continue;
             }
+            preset_ids.push(p.id.clone());
             raw.push(MentionEntity {
                 kind: EntityKind::Preset,
                 id: p.id.clone(),
@@ -264,6 +266,64 @@ impl AgentCockpitApp {
             }
         }
 
+        // 13. Repo & common CLI commands (`cargo ...`, `git ...`, `npm ...`, etc.)
+        for cmd in &self.workspace_repo_commands {
+            let trimmed = cmd.trim();
+            if trimmed.is_empty() {
+                continue;
+            }
+            raw.push(MentionEntity {
+                kind: EntityKind::Command,
+                id: trimmed.to_string(),
+                label: trimmed.to_string(),
+                detail: "repo command".to_string(),
+                path_or_ref: trimmed.to_string(),
+                aliases: Vec::new(),
+                boost: 30,
+            });
+        }
+        const COMMON_CLI_COMMANDS: &[&str] = &[
+            "cargo test",
+            "cargo check",
+            "cargo build --release",
+            "cargo clippy",
+            "git status",
+            "git diff",
+            "git pull",
+            "git push",
+            "git commit -m ",
+            "git checkout -b ",
+            "npm run dev",
+            "npm run build",
+            "npm test",
+            "pnpm test",
+            "bun test",
+            "pytest",
+            "uv run",
+            "docker compose up",
+        ];
+        for &cmd in COMMON_CLI_COMMANDS {
+            raw.push(MentionEntity {
+                kind: EntityKind::Command,
+                id: cmd.to_string(),
+                label: cmd.to_string(),
+                detail: "cli".to_string(),
+                path_or_ref: cmd.to_string(),
+                aliases: Vec::new(),
+                boost: 18,
+            });
+        }
+
+        // Pre-normalized workspace files for sub-millisecond filename/path prediction.
+        let workspace_files: Vec<orchestrator_runtime::predictive::WorkspaceFileEntry> = self
+            .workspace_entries
+            .iter()
+            .filter(|e| !e.is_dir)
+            .filter_map(|e| {
+                orchestrator_runtime::predictive::WorkspaceFileEntry::from_rel_path(&e.rel_path)
+            })
+            .collect();
+
         // Deduplicate by (kind, lowercase id), retaining the highest boost.
         let mut dedup: Vec<MentionEntity> = Vec::with_capacity(raw.len());
         let mut idx_map: HashMap<(EntityKind, String), usize> = HashMap::new();
@@ -282,6 +342,8 @@ impl AgentCockpitApp {
         self.workspace_entity_index = std::sync::Arc::new(WorkspaceEntityIndex {
             entities: dedup,
             repo_commands: self.workspace_repo_commands.clone(),
+            preset_ids,
+            workspace_files,
         });
     }
 

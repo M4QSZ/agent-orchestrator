@@ -87,6 +87,9 @@ impl AgentCockpitApp {
         v_flex()
             .w_full()
             .gap_1p5()
+            .when(!self.active_relays.is_empty(), |col| {
+                col.child(self.render_active_relay_banner(is_dark, hairline, muted, cx))
+            })
             .when(trust_status.needs_user_approval(), |col| {
                 let msg = match trust_status {
                     orchestrator_runtime::hooks::TrustStatus::HooksModified => crate::i18n::t(

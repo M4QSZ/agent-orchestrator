@@ -12,8 +12,10 @@ use crate::predictive::spanish_grammar::{
 };
 
 const MIN_FIRST_STEP_PROB: f32 = 0.055;
-const MIN_CHAIN_CUM_PROB: f32 = 0.028;
+const MIN_CHAIN_CUM_PROB: f32 = 0.025;
+const CONFIDENT_STEP_PROB: f32 = 0.42;
 const MAX_CHAIN_WORDS: usize = 4;
+const MAX_CHAIN_WORDS_CONFIDENT: usize = 6;
 
 #[derive(Debug, Clone, PartialEq)]
 pub struct LmPrediction {
@@ -31,7 +33,7 @@ pub fn prob_to_pipeline_score(prob: f32, from_personal_or_cache: bool, word_coun
     let norm = ((clamped.log2() + 5.0) / 5.0).clamp(0.0, 1.0);
     let base = if from_personal_or_cache { 265.0 } else { 235.0 };
     let span = if from_personal_or_cache { 135.0 } else { 40.0 };
-    let len_bonus = ((word_count.saturating_sub(1)) as i32 * 6).min(15);
+    let len_bonus = ((word_count.saturating_sub(1)) as i32 * 8).min(24);
     (base + norm * span).round() as i32 + len_bonus
 }
 
@@ -61,8 +63,15 @@ pub fn decode_draft(
     if ends_with_space {
         let ctx_keys: Vec<String> = tokens.iter().map(|(k, _)| k.clone()).collect();
         let ctx_displays: Vec<String> = tokens.iter().map(|(_, d)| d.clone()).collect();
-        let (words, prob, personal_or_cache) =
-            beam_continue(store, cache, &ctx_keys, &ctx_displays, Some(current_line), lang, MAX_CHAIN_WORDS)?;
+        let (words, prob, personal_or_cache) = beam_continue(
+            store,
+            cache,
+            &ctx_keys,
+            &ctx_displays,
+            Some(current_line),
+            lang,
+            MAX_CHAIN_WORDS_CONFIDENT,
+        )?;
         let score = prob_to_pipeline_score(prob, personal_or_cache, words.len());
         return Some(LmPrediction {
             suffix: words.join(" "),
@@ -140,8 +149,9 @@ pub fn decode_draft(
     let mut full_suffix = word_suffix;
     let mut word_count = 1usize;
     if let Some((rest, rest_p, _)) =
-        beam_continue(store, cache, &next_ctx, &next_disp, None, lang, 2)
-        && best.prob * rest_p >= MIN_CHAIN_CUM_PROB
+        beam_continue(store, cache, &next_ctx, &next_disp, None, lang, 4)
+        && (best.prob * rest_p >= MIN_CHAIN_CUM_PROB * 0.65
+            || ((best.from_personal || best.from_cache) && rest_p >= CONFIDENT_STEP_PROB * 0.6))
     {
         full_suffix.push(' ');
         full_suffix.push_str(&rest.join(" "));
@@ -184,6 +194,12 @@ fn beam_continue(
         let picked = cands.into_iter().find(|c| {
             let min_p = if step == 0 {
                 MIN_FIRST_STEP_PROB
+            } else if step >= MAX_CHAIN_WORDS {
+                // Beyond 4 words, only continue when the sequence is strongly repeated/obvious.
+                if !(c.from_personal || c.from_cache) {
+                    return false;
+                }
+                CONFIDENT_STEP_PROB
             } else {
                 MIN_CHAIN_CUM_PROB / cum_prob.max(1e-4)
             };

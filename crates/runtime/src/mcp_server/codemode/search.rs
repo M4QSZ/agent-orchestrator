@@ -97,13 +97,13 @@ pub(in crate::mcp_server) fn handle_codemode_search(args: &Value, allow_pc_contr
 
     let all = search_catalog(allow_pc_control, depth);
 
-    // Exact detail lookup returns only the single requested tool schema.
+    // Exact detail lookup returns only the single requested tool schema in readable JSON.
     if detail && !query.is_empty() {
         if let Some(exact) = all
             .iter()
             .find(|t| t["name"].as_str().is_some_and(|n| n.eq_ignore_ascii_case(&query)))
         {
-            return ok_text(serde_json::to_string(exact).unwrap_or_default());
+            return ok_text(serde_json::to_string_pretty(exact).unwrap_or_default());
         }
     }
 
@@ -159,7 +159,7 @@ pub(in crate::mcp_server) fn handle_codemode_search(args: &Value, allow_pc_contr
 
     if detail {
         if let Some((_, _, first)) = scored.first() {
-            return ok_text(serde_json::to_string(first).unwrap_or_default());
+            return ok_text(serde_json::to_string_pretty(first).unwrap_or_default());
         }
         return ok_text(format!(
             "No tool matched query `{query}`. Try broader keywords or call `cockpit_search` without `query` to list available tools."

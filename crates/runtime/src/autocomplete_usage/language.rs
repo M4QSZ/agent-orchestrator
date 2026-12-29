@@ -49,10 +49,10 @@ pub fn is_likely_english_only_word(word: &str) -> bool {
         return false;
     }
     let low = clean.to_ascii_lowercase();
-    if VOCAB_ES.iter().any(|&w| fold_spanish(w) == low) {
+    if vocab_data::is_in_vocab_es_folded(&low) {
         return false;
     }
-    if VOCAB_EN.iter().any(|&w| w == low) {
+    if vocab_data::is_in_vocab_en(&low) {
         return true;
     }
     (low.len() >= 5 && low.ends_with("ing"))
@@ -132,10 +132,10 @@ pub fn is_likely_spanish_only_word(word: &str) -> bool {
         return true;
     }
     let low = clean.to_ascii_lowercase();
-    if VOCAB_EN.iter().any(|&w| w == low) {
+    if vocab_data::is_in_vocab_en(&low) {
         return false;
     }
-    if VOCAB_ES.iter().any(|&w| fold_spanish(w) == low) {
+    if vocab_data::is_in_vocab_es_folded(&low) {
         return true;
     }
     (low.len() >= 6 && (low.ends_with("ando") || low.ends_with("iendo") || low.ends_with("cion")))

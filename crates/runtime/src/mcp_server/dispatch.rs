@@ -203,6 +203,8 @@ pub(super) fn is_readonly_allowed_tool(name: &str, args: &Value) -> bool {
             }
         }
         "cockpit_offload" => matches!(act.as_str(), "" | "chats" | "digest" | "status"),
+        "cockpit_chats" => matches!(act.as_str(), "" | "list" | "read"),
+        "cockpit_relay" => matches!(act.as_str(), "" | "status" | "list" | "logs"),
         "cockpit_memory" => {
             matches!(act.as_str(), "" | "recall" | "list" | "search_threads" | "code_search")
         }
@@ -738,6 +740,8 @@ pub(super) fn dispatch_tool_with_depth(name: &str, args: &Value, allow_pc_contro
                 Err(e) => err_text(e),
             }
         }
+        "cockpit_chats" => relay_tools::handle_cockpit_chats(args),
+        "cockpit_relay" => relay_tools::handle_cockpit_relay(args),
         "cockpit_list_connections" | "cockpit_add_connection" | "cockpit_toggle_bridge"
         | "cockpit_remove_connection" | "cockpit_settings" | "cockpit_use_skill"
         | "cockpit_save_skill" | "cockpit_sync_antigravity" | "cockpit_add_model" => {

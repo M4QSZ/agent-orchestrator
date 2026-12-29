@@ -27,7 +27,7 @@ pub struct EnVocabIndex {
 }
 
 pub struct EnNgramBank {
-    trigrams: HashMap<(String, String), String>,
+    trigrams: HashMap<String, HashMap<String, String>>,
     bigrams: HashMap<String, String>,
 }
 
@@ -70,7 +70,7 @@ pub fn en_ngrams() -> &'static EnNgramBank {
     static NGRAMS: OnceLock<EnNgramBank> = OnceLock::new();
     NGRAMS.get_or_init(|| {
         let text = gunzip_to_string(EN_NGRAMS_GZ);
-        let mut trigrams = HashMap::with_capacity(1_024);
+        let mut trigrams: HashMap<String, HashMap<String, String>> = HashMap::with_capacity(512);
         let mut bigrams = HashMap::with_capacity(768);
         for line in text.lines() {
             let mut parts = line.split('\t');
@@ -80,7 +80,9 @@ pub fn en_ngrams() -> &'static EnNgramBank {
                         (parts.next(), parts.next(), parts.next())
                     {
                         trigrams
-                            .entry((p2.to_string(), p1.to_string()))
+                            .entry(p2.to_string())
+                            .or_default()
+                            .entry(p1.to_string())
                             .or_insert_with(|| cont.to_string());
                     }
                 }
@@ -111,32 +113,43 @@ pub fn top_words_for_autocorrect() -> &'static [String] {
     &words[..words.len().min(AUTOCORRECT_TOP_LIMIT)]
 }
 
-/// Devuelve `(palabra, rank_frecuencia, char_len)` para todas las palabras cuyo prefijo
-/// coincide con `lower_prefix` (acotado a `max_scan`).
+/// Devuelve `(palabra, rank_frecuencia, char_len)` para las hasta `max_scan` palabras
+/// más frecuentes cuyo prefijo coincide con `lower_prefix` (sin truncamiento alfabético).
 pub fn prefix_matches(lower_prefix: &str, max_scan: usize) -> Vec<(&'static str, u32, usize)> {
+    if max_scan == 0 || lower_prefix.is_empty() {
+        return Vec::new();
+    }
     let idx = en_vocab();
     let start = idx
         .by_lower
         .partition_point(|(f, _, _)| f.as_str() < lower_prefix);
-    let mut out = Vec::new();
-    for (f, rank, chars) in &idx.by_lower[start..] {
-        if !f.starts_with(lower_prefix) {
-            break;
-        }
-        out.push((idx.words[*rank as usize].as_str(), *rank, *chars as usize));
-        if out.len() >= max_scan {
-            break;
-        }
+    let mut end = start;
+    while end < idx.by_lower.len() && idx.by_lower[end].0.starts_with(lower_prefix) {
+        end += 1;
     }
-    out
+    let slice = &idx.by_lower[start..end];
+    if slice.len() <= max_scan {
+        return slice
+            .iter()
+            .map(|(_, rank, chars)| (idx.words[*rank as usize].as_str(), *rank, *chars as usize))
+            .collect();
+    }
+    let mut ranked: Vec<(u32, u8)> = slice.iter().map(|(_, rank, chars)| (*rank, *chars)).collect();
+    ranked.select_nth_unstable_by_key(max_scan - 1, |&(rank, _)| rank);
+    ranked.truncate(max_scan);
+    ranked
+        .into_iter()
+        .map(|(rank, chars)| (idx.words[rank as usize].as_str(), rank, chars as usize))
+        .collect()
 }
 
-/// Busca continuación inglesa extendida por trigrama `(p2_low, p1_low)` en `O(1)`.
+/// Busca continuación inglesa extendida por trigrama `(p2_low, p1_low)` en `O(1)` sin allocs.
 #[inline]
 pub fn lookup_extended_trigram(p2_low: &str, p1_low: &str) -> Option<&'static str> {
-    let bank = en_ngrams();
-    bank.trigrams
-        .get(&(p2_low.to_string(), p1_low.to_string()))
+    en_ngrams()
+        .trigrams
+        .get(p2_low)
+        .and_then(|m| m.get(p1_low))
         .map(String::as_str)
 }
 
@@ -159,7 +172,8 @@ mod tests {
         assert!(is_known_english_word("library"));
         assert!(is_known_english_word("wonderful"));
         assert!(is_known_english_word("architecture"));
-        assert!(en_ngrams().trigrams.len() >= 500);
+        let tri_count: usize = en_ngrams().trigrams.values().map(HashMap::len).sum();
+        assert!(tri_count >= 500);
         assert!(en_ngrams().bigrams.len() >= 400);
     }
 
@@ -198,6 +212,23 @@ mod tests {
         // Passive future ("tomorrow it will be fixed") must NOT be rejected
         assert!(
             english_sentence_tense_coherence(&["tomorrow", "it", "will", "be"], "fixed") >= 0
+        );
+    }
+
+    #[test]
+    fn prefix_matches_never_truncates_frequent_words_and_includes_expanded_vocab() {
+        let con = prefix_matches("con", 64);
+        assert!(con.iter().any(|(w, _, _)| *w == "continue"), "missing continue in con hits");
+        assert!(con.iter().any(|(w, _, _)| *w == "control"), "missing control in con hits");
+        let st = prefix_matches("st", 64);
+        assert!(st.iter().any(|(w, _, _)| *w == "still"), "missing still in st hits");
+        assert!(is_known_english_word("debug"));
+        assert!(is_known_english_word("filename"));
+        assert!(is_known_english_word("rollback"));
+        assert!(is_known_english_word("bottleneck"));
+        assert_eq!(
+            complete_word_in_context("please deb", "", false, false).as_deref(),
+            Some("ug")
         );
     }
 }

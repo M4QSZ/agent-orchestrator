@@ -105,6 +105,52 @@ pub fn parse(text: &str) -> Option<(&str, &str)> {
         .then_some((canonical, args.trim()))
 }
 
+fn command_aliases(canonical: &str) -> Vec<String> {
+    let raw: &[&str] = match canonical {
+        "help" => &["ayuda"],
+        "undo" => &["volver", "rewind"],
+        "citar" => &["quote"],
+        "clear" => &["nuevo"],
+        "diff" => &["cambios"],
+        "radar" => &["riesgo"],
+        "fork" => &["ramificar", "bifurcar"],
+        "offload" => &["derivar"],
+        "juego" => &["game", "gamemode"],
+        "sound" => &["sonido", "sonidos", "sfx"],
+        "status" => &["estado"],
+        "usage" => &["uso"],
+        "model" => &["modelo"],
+        "spec" => &["espec", "specs"],
+        "learn" => &["aprender", "regla"],
+        "pin" => &["fijar", "reglas", "pins"],
+        "unpin" => &["desfijar", "quitar-regla"],
+        "skill" => &["skills", "habilidad", "habilidades"],
+        "sync-skills" => &["sync", "sincronizar"],
+        "recover" => &["recuperar", "restaurar"],
+        "goal" => &["largo", "long", "mision"],
+        "verify-play" => &["verifyplay", "playtest", "probar-play"],
+        "diagnostico" => &["diagnostic", "bugs", "errores"],
+        "preset" => &["presets", "modo", "perfil"],
+        "research" => &["investigar", "deep-research"],
+        "memoria" => &["memory", "brain", "cerebro"],
+        "nota" => &["notas", "note", "notes"],
+        "recordar" => &["recordatorio", "reminder"],
+        "agenda" => &["calendario", "calendar"],
+        "inbox" => &["triage", "bandeja"],
+        "compare" => &["comparar", "ab"],
+        "publish" => &["pr", "commit", "publicar"],
+        "make-tool" => &["crear-tool", "crear-mcp", "maketool"],
+        "canva" => &["canva-template", "plantilla", "plantillas"],
+        "whatsapp" => &["wa", "wsp", "whatsapp-studio"],
+        "trust" => &["confiar", "sandbox"],
+        "terminal" => &["term", "shell", "consola"],
+        "preview" => &["vista", "live-preview", "navegador", "browser", "web"],
+        "colab" => &["colab-gpu", "gpu"],
+        _ => &[],
+    };
+    raw.iter().map(|s| (*s).to_string()).collect()
+}
+
 pub fn autocomplete() -> Vec<SkillInfo> {
     COMMANDS
         .iter()
@@ -114,7 +160,7 @@ pub fn autocomplete() -> Vec<SkillInfo> {
             path: Default::default(),
             source: "Cockpit",
             category: "Comando",
-            triggers: Vec::new(),
+            triggers: command_aliases(name),
         })
         .collect()
 }

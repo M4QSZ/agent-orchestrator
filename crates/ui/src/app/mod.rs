@@ -79,6 +79,7 @@ mod changes_panel;
 mod changes_panel_diff;
 mod changes_review_gate;
 mod chat_history;
+mod chat_relay_ui;
 mod chat_timeline;
 mod cloud_privacy_ui;
 mod cockpit_button;

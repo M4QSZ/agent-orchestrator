@@ -18,24 +18,144 @@ pub(super) fn is_file_action_cue_word(folded_word: &str) -> bool {
     matches!(
         folded_word,
         "revisa"
+            | "revisar"
             | "edita"
+            | "editar"
             | "abre"
+            | "abrir"
+            | "lee"
+            | "leer"
             | "modifica"
+            | "modificar"
             | "mira"
             | "checa"
+            | "busca"
+            | "buscar"
+            | "inspecciona"
+            | "analiza"
+            | "compara"
             | "actualiza"
+            | "actualizar"
             | "corrige"
+            | "corregir"
             | "arregla"
+            | "arreglar"
+            | "mejora"
+            | "mejorar"
+            | "optimiza"
+            | "refactoriza"
+            | "depura"
+            | "borra"
+            | "elimina"
+            | "crea"
+            | "mueve"
+            | "renombra"
+            | "cambia"
+            | "explica"
+            | "resume"
+            | "toca"
             | "archivo"
+            | "archivos"
             | "fichero"
+            | "ficheros"
+            | "ruta"
+            | "modulo"
+            | "script"
+            | "clase"
+            | "vista"
+            | "panel"
+            | "componente"
             | "check"
             | "edit"
             | "open"
+            | "read"
+            | "look"
+            | "inspect"
+            | "analyze"
+            | "search"
+            | "find"
+            | "modify"
             | "fix"
             | "update"
             | "review"
+            | "improve"
+            | "optimize"
+            | "refactor"
+            | "debug"
+            | "delete"
+            | "remove"
+            | "create"
+            | "move"
+            | "rename"
+            | "explain"
+            | "summarize"
+            | "touch"
             | "file"
+            | "files"
+            | "path"
+            | "module"
+            | "component"
+            | "view"
     )
+}
+
+pub(super) fn is_file_connector_word(folded_word: &str) -> bool {
+    matches!(
+        folded_word,
+        "el" | "la"
+            | "los"
+            | "las"
+            | "un"
+            | "una"
+            | "en"
+            | "de"
+            | "del"
+            | "a"
+            | "al"
+            | "con"
+            | "the"
+            | "an"
+            | "in"
+            | "on"
+            | "of"
+            | "at"
+            | "to"
+            | "from"
+            | "for"
+            | "into"
+            | "with"
+    )
+}
+
+pub(super) fn has_code_or_file_intent(trimmed: &str) -> bool {
+    let draft_folded = orchestrator_runtime::autocomplete_usage::fold_spanish(trimmed);
+    [
+        "bug", "error", "fallo", "cambio", "diff", "codigo", "code", "archivo", "file", "fichero",
+        "ruta", "path", "revis", "arregl", "corrig", "edit", "fix", "test", "prueba", "mejor",
+        "optimiz", "refactor", "func", "modulo", "module", "problema", "issue", "abre", "open",
+        "lee", "read", "busca", "find", "compil", "build", "debug", "depur", "panel", "vista",
+    ]
+    .iter()
+    .any(|kw| draft_folded.contains(kw))
+}
+
+fn match_path_segment_suffix(rel: &str, last_word: &str) -> Option<String> {
+    if !last_word.contains('/') {
+        return None;
+    }
+    let q_low = last_word.to_ascii_lowercase();
+    let rel_low = rel.to_ascii_lowercase();
+    for (idx, _) in rel_low.match_indices('/') {
+        if rel_low[idx + 1..].starts_with(&q_low) {
+            let tail_start = idx + 1 + last_word.len();
+            if let Some(sfx) = rel.get(tail_start..)
+                && !sfx.is_empty()
+            {
+                return Some(sfx.to_string());
+            }
+        }
+    }
+    None
 }
 
 /// Pipeline predictivo de ghost-text (`<1ms`, `$0`) en orden estricto de prioridad:
@@ -140,8 +260,9 @@ pub(super) fn predict_ghost_suggestion_detailed(
     // Allows suppressed #1 candidates to fall back cleanly to the next-best candidate.
     let mut candidates: Vec<(i32, String, SuggestionTier)> = Vec::new();
 
-    // (1) Prefijo exacto/sin tildes desde hábitos repetidos (`count >= 2`) + historial del hilo actual.
-    if !is_slash && trimmed_chars >= 3 {
+    // (1) Prefijo exacto/sin tildes desde hábitos repetidos (`count >= 2`) + historial del hilo actual
+    //     (y cláusula final repetida a mitad de oración tras `,` / `;` / `.`).
+    if !is_slash && trimmed_chars >= 2 {
         let folded_query = orchestrator_runtime::autocomplete_usage::fold_spanish(trimmed);
         if let Some((raw_sc, suffix)) = input.usage.best_phrase_match_min_count(
             &folded_query,
@@ -151,6 +272,14 @@ pub(super) fn predict_ghost_suggestion_detailed(
             2,
         ) {
             candidates.push((520 + raw_sc.clamp(0, 180), suffix, SuggestionTier::PhrasePrefix));
+        }
+        if let Some((raw_sc, suffix)) = input.usage.best_trailing_clause_match(
+            input.current_line,
+            input.active_project_dir,
+            input.now_secs,
+            2,
+        ) {
+            candidates.push((505 + raw_sc.clamp(0, 170), suffix, SuggestionTier::PhrasePrefix));
         }
         for (ix, phrase) in input.thread_user_phrases.iter().enumerate() {
             let p_chars = phrase.chars().count();
@@ -207,25 +336,34 @@ pub(super) fn predict_ghost_suggestion_detailed(
     // (3b) Completado de palabra parcial + archivos contextuales del turno / diff / backticks / workspace.
     if !last_word.is_empty() && !last_word.starts_with('/') && !last_word.starts_with('@') {
         let has_prev_words = trimmed.len() > last_word.len();
-        let prev_word_folded = if has_prev_words {
-            trimmed[..trimmed.len() - last_word.len()]
-                .split_whitespace()
-                .last()
-                .map(orchestrator_runtime::autocomplete_usage::fold_spanish)
-                .unwrap_or_default()
+        let before_last = if has_prev_words {
+            &trimmed[..trimmed.len() - last_word.len()]
         } else {
-            String::new()
+            ""
         };
-        let is_file_cue = !prev_word_folded.is_empty() && is_file_action_cue_word(&prev_word_folded);
+        let mut prev_it = before_last.split_whitespace().rev();
+        let prev_word_folded = prev_it
+            .next()
+            .map(orchestrator_runtime::autocomplete_usage::fold_spanish)
+            .unwrap_or_default();
+        let prev2_word_folded = prev_it
+            .next()
+            .map(orchestrator_runtime::autocomplete_usage::fold_spanish)
+            .unwrap_or_default();
+        let is_file_cue = (!prev_word_folded.is_empty() && is_file_action_cue_word(&prev_word_folded))
+            || (is_file_connector_word(&prev_word_folded)
+                && !prev2_word_folded.is_empty()
+                && (is_file_action_cue_word(&prev2_word_folded) || has_code_or_file_intent(trimmed)));
         let looks_like_file_token = last_word.contains('_')
             || last_word.contains('.')
             || last_word.contains('/')
             || last_word.contains('-');
-        let min_tok_chars = if is_file_cue { 2 } else { 3 };
+        let distinctive_freeform_file = !is_file_cue && !looks_like_file_token && last_word_chars >= 4;
+        let min_tok_chars = if is_file_cue || looks_like_file_token { 2 } else { 3 };
 
         if last_word_chars >= min_tok_chars {
             let mut tok_cands: Vec<(i32, String)> = Vec::new();
-            if has_prev_words || looks_like_file_token {
+            if has_prev_words || looks_like_file_token || distinctive_freeform_file {
                 let mut push_file_list = |base_bonus: i32, list: &[String]| {
                     for rel in list {
                         let base = rel.rsplit('/').next().unwrap_or(rel);
@@ -236,6 +374,9 @@ pub(super) fn predict_ghost_suggestion_detailed(
                             strip_prefix_case_insensitive_suffix(rel, last_word)
                         {
                             let score = (base_bonus - 20) - (rel.len().min(100) as i32);
+                            tok_cands.push((score, suffix));
+                        } else if let Some(suffix) = match_path_segment_suffix(rel, last_word) {
+                            let score = (base_bonus - 10) - (rel.len().min(100) as i32);
                             tok_cands.push((score, suffix));
                         }
                     }
@@ -266,17 +407,28 @@ pub(super) fn predict_ghost_suggestion_detailed(
                 }
             }
 
-            if (is_file_cue || looks_like_file_token) && !input.workspace_files.is_empty() {
+            if (is_file_cue || looks_like_file_token || distinctive_freeform_file)
+                && !input.workspace_files.is_empty()
+            {
+                let base_offset = if is_file_cue || looks_like_file_token { 210 } else { 155 };
                 for rel in input.workspace_files {
                     let freq = input.usage.file_bonus(rel, input.now_secs).min(80);
                     let base = rel.rsplit('/').next().unwrap_or(rel);
                     if let Some(suffix) = strip_prefix_case_insensitive_suffix(base, last_word) {
-                        let score = 210 + freq - (base.len().min(80) as i32);
+                        if distinctive_freeform_file && !base.contains('.') {
+                            continue;
+                        }
+                        let score = base_offset + freq - (base.len().min(80) as i32);
                         tok_cands.push((score, suffix));
-                    } else if let Some(suffix) =
-                        strip_prefix_case_insensitive_suffix(rel, last_word)
+                    } else if !distinctive_freeform_file
+                        && let Some(suffix) = strip_prefix_case_insensitive_suffix(rel, last_word)
                     {
-                        let score = 190 + freq - (rel.len().min(120) as i32);
+                        let score = (base_offset - 20) + freq - (rel.len().min(120) as i32);
+                        tok_cands.push((score, suffix));
+                    } else if !distinctive_freeform_file
+                        && let Some(suffix) = match_path_segment_suffix(rel, last_word)
+                    {
+                        let score = (base_offset - 10) + freq - (rel.len().min(120) as i32);
                         tok_cands.push((score, suffix));
                     }
                 }
@@ -284,7 +436,13 @@ pub(super) fn predict_ghost_suggestion_detailed(
 
             tok_cands.sort_by(|a, b| b.0.cmp(&a.0));
             for (raw_sc, suffix) in tok_cands.into_iter().take(4) {
-                candidates.push((320 + raw_sc.clamp(0, 220), suffix, SuggestionTier::FileCue));
+                let tier_score =
+                    if distinctive_freeform_file && !is_file_cue && !looks_like_file_token {
+                        260 + raw_sc.clamp(0, 140)
+                    } else {
+                        320 + raw_sc.clamp(0, 220)
+                    };
+                candidates.push((tier_score, suffix, SuggestionTier::FileCue));
             }
         }
     }
@@ -424,19 +582,22 @@ pub(super) fn predict_ghost_suggestion_detailed(
         candidates.push((280, mid_clause, SuggestionTier::Bilingual));
     }
 
-    // (8) Completado de palabra contextual (TurnPredictionIndex zero-scan con filtro gramatical -> fallback markdown + vocab ES/EN).
-    if !is_slash && !ends_with_space && last_word_chars >= 3 {
+    // (8) Completado de palabra contextual (>= 3 chars, o >= 2 chars a mitad de oración)
+    //     + encadenado automático de frase obvia multi-palabra si existe continuación clara.
+    if !is_slash && !ends_with_space && (last_word_chars >= 3 || (has_space && last_word_chars >= 2))
+    {
+        let prefix_before_last = input
+            .current_line
+            .get(..input.current_line.len().saturating_sub(last_word.len()))
+            .unwrap_or("");
         if let Some(tidx) = input.turn_index {
             let folded_last = orchestrator_runtime::autocomplete_usage::fold_spanish(last_word);
-            let prefix_before_last = input
-                .current_line
-                .get(..input.current_line.len().saturating_sub(last_word.len()))
-                .unwrap_or("");
             let mut prev_iter = prefix_before_last.split_whitespace().rev();
             let prev1 = prev_iter.next();
             let prev2 = prev_iter.next();
             if let Some(word_sfx) =
                 tidx.complete_domain_word_contextual(prev2, prev1, &folded_last, last_word_chars)
+                && (last_word_chars >= 3 || word_sfx.chars().count() >= 3)
             {
                 let full_candidate = format!("{last_word}{word_sfx}");
                 let wrong_lang_word = if draft_prefer_es {
@@ -449,6 +610,19 @@ pub(super) fn predict_ghost_suggestion_detailed(
                     )
                 };
                 if !wrong_lang_word {
+                    if let Some(phrase_tail) =
+                        orchestrator_runtime::predictive::predict_obvious_phrase_after_word(
+                            prefix_before_last,
+                            &full_candidate,
+                            draft_prefer_es,
+                        )
+                    {
+                        candidates.push((
+                            274,
+                            format!("{word_sfx}{phrase_tail}"),
+                            SuggestionTier::DomainWord,
+                        ));
+                    }
                     candidates.push((265, word_sfx, SuggestionTier::DomainWord));
                 }
             }
@@ -465,6 +639,20 @@ pub(super) fn predict_ghost_suggestion_detailed(
                 is_non_dev_chat,
             )
         {
+            let full_word = format!("{last_word}{word_sfx}");
+            if let Some(phrase_tail) =
+                orchestrator_runtime::predictive::predict_obvious_phrase_after_word(
+                    prefix_before_last,
+                    &full_word,
+                    draft_prefer_es,
+                )
+            {
+                candidates.push((
+                    268,
+                    format!("{word_sfx}{phrase_tail}"),
+                    SuggestionTier::DomainWord,
+                ));
+            }
             candidates.push((255, word_sfx, SuggestionTier::DomainWord));
         }
     }
@@ -536,13 +724,19 @@ pub(super) fn predict_ghost_suggestion_detailed(
     }
     candidates.sort_by(|a, b| b.0.cmp(&a.0).then_with(|| a.2.is_curated().cmp(&b.2.is_curated())));
     for (adj_score, raw_suffix, tier) in candidates {
+        let tier_clause_limit = match tier {
+            SuggestionTier::PhrasePrefix
+            | SuggestionTier::ThreadPhrase
+            | SuggestionTier::Template => max_clause_chars.max(84),
+            _ => max_clause_chars,
+        };
         let truncated = if !is_slash
             && !trimmed.starts_with('@')
-            && raw_suffix.chars().count() > max_clause_chars
+            && raw_suffix.chars().count() > tier_clause_limit
         {
             orchestrator_runtime::predictive::truncate_ghost_to_clause(
                 &raw_suffix,
-                max_clause_chars,
+                tier_clause_limit,
             )
         } else {
             raw_suffix

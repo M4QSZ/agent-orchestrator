@@ -494,7 +494,11 @@ pub(super) fn handle_request_with_depth(
             let started = Instant::now();
             let mut result = call_tool_with_depth(name, &args, allow_pc_control, depth);
             cap_oversized_tool_output(&mut result);
-            attach_structured_content(&mut result);
+            // Keep schema introspection tools in readable JSON text (never replace with opaque
+            // `[structuredContent: ...]` stub that hides `inputSchema` from text-only MCP clients).
+            if !matches!(name, "cockpit_search" | "cockpit_tool_search") {
+                attach_structured_content(&mut result);
+            }
             inject_pending_user_steer(name, &mut result);
             if depth == 0 && !is_remote_run_session() {
                 let pc = allow_pc_control && current_permission_profile() != orchestrator_core::PermissionProfile::SafeReadOnly;

@@ -16,6 +16,7 @@ use crate::workspace_state::atomic_write_bytes;
 
 mod completion;
 mod continuation;
+mod continuation_tables;
 mod curated;
 mod feedback;
 mod filter;
@@ -26,9 +27,9 @@ mod ranking;
 mod similarity;
 #[cfg(test)]
 mod tests;
+mod vocab_data;
 mod words;
 
-use completion::{VOCAB_EN, VOCAB_ES};
 pub use completion::complete_word_in_context;
 use continuation::split_sentences_preserving_dots;
 pub use continuation::suggest_bilingual_continuation;
@@ -43,7 +44,7 @@ pub use language::{
     is_likely_spanish_prose,
 };
 use learning::{prune_phrase_map, prune_usage_map};
-pub use similarity::suggest_similar_in_phrases;
+pub use similarity::{suggest_similar_in_phrase_refs, suggest_similar_in_phrases};
 use words::{
     WordMatch,
     WordSpan,
@@ -56,6 +57,7 @@ use words::{
 pub(crate) use words::{clean_word_token_pub, is_stopword_pub};
 
 const MAX_SLASH_ENTRIES: usize = 160;
+const MAX_SLASH_PHRASE_ENTRIES: usize = 96;
 const MAX_FILE_ENTRIES: usize = 300;
 const MAX_PHRASE_ENTRIES: usize = 240;
 const MAX_PHRASE_STAGING_ENTRIES: usize = 64;
@@ -113,6 +115,9 @@ pub struct NextWordEntry {
 pub struct AutocompleteUsage {
     #[serde(default)]
     pub slash: HashMap<String, UsageEntry>,
+    /// Comandos `/slash <args>` completos usados repetidamente para predicción rápida de argumentos.
+    #[serde(default, skip_serializing_if = "HashMap::is_empty")]
+    pub slash_phrases: HashMap<String, PhraseEntry>,
     #[serde(default)]
     pub files: HashMap<String, UsageEntry>,
     #[serde(default)]
@@ -241,22 +246,13 @@ impl AutocompleteUsage {
         prefer_spanish: bool,
     ) -> Option<crate::predictive::lm::LmPrediction> {
         let lang = crate::predictive::lm::detect_sentence_lang(current_line, prefer_spanish);
-        let assistant_turns: Vec<String> = if last_ai_markdown.is_empty() {
-            Vec::new()
-        } else {
-            vec![last_ai_markdown.to_string()]
-        };
-        let cache = if !thread_user_phrases.is_empty() || !assistant_turns.is_empty() {
-            Some(crate::predictive::lm::SessionCache::from_recent(
-                thread_user_phrases.iter(),
-                assistant_turns.iter(),
-                lang,
-            ))
-        } else {
-            None
-        };
+        let cache = crate::predictive::lm::SessionCache::cached_for_turn(
+            thread_user_phrases,
+            last_ai_markdown,
+            lang,
+        );
         let guard = self.lm.read().ok()?;
-        guard.predict(current_line, cache.as_ref(), prefer_spanish)
+        guard.predict(current_line, cache.as_deref(), prefer_spanish)
     }
 
     /// Limpia contaminación heredada (prompts sintéticos, secretos/PII, residuos en n-gramas,
@@ -278,6 +274,11 @@ impl AutocompleteUsage {
             !is_synthetic_internal_prompt(&entry.text)
                 && !contains_secret_or_pii(&entry.text)
                 && entry.last_used_secs >= stale_long_one_off_cutoff
+        });
+        self.slash_phrases.retain(|_, entry| {
+            !is_synthetic_internal_prompt(&entry.text)
+                && !contains_secret_or_pii(&entry.text)
+                && (entry.count >= 2 || entry.last_used_secs >= stale_one_off_cutoff)
         });
         self.templates.retain(|_, entry| {
             !is_synthetic_internal_prompt(&entry.text)

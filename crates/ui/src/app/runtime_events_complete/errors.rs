@@ -198,6 +198,13 @@ impl AgentCockpitApp {
                             Some(&msg_for_limit),
                             cx,
                         );
+                        self.on_chat_relay_turn_finished(
+                            t_id,
+                            turn_ix,
+                            true,
+                            Some(&msg_for_limit),
+                            cx,
+                        );
                     }
                     self.save_workspace_snapshot();
                     return is_active;

@@ -278,9 +278,17 @@ impl AgentCockpitApp {
                 .filter(|s| seen_names.insert(s.name.to_ascii_lowercase()))
                 .filter_map(|s| {
                     let name_sc = fuzzy_match_score(&query, &s.name).map(|v| v + 40);
+                    let trigger_sc = s
+                        .triggers
+                        .iter()
+                        .filter_map(|t| fuzzy_match_score(&query, t).map(|v| v + 32))
+                        .max();
                     let desc_sc = fuzzy_match_score(&query, &s.description);
                     let cat_sc = fuzzy_match_score(&query, s.category).map(|v| v.saturating_sub(5));
-                    let best = [name_sc, desc_sc, cat_sc].into_iter().flatten().max()?;
+                    let best = [name_sc, trigger_sc, desc_sc, cat_sc]
+                        .into_iter()
+                        .flatten()
+                        .max()?;
                     let freq_bonus = self.autocomplete_usage.slash_bonus(&s.name, now_secs);
                     Some((best + freq_bonus, s.clone()))
                 })

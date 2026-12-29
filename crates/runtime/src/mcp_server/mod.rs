@@ -38,6 +38,7 @@ mod offload_handler;
 mod oracle_offload;
 mod protocol;
 mod protocol_modern;
+mod relay_tools;
 mod run_checks;
 mod schemas_core;
 mod schemas_domain;

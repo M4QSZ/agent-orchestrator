@@ -308,6 +308,59 @@ fn build_catalog(scope: CatalogScope) -> Vec<Value> {
             }
         }),
         json!({
+            "name": "cockpit_chats",
+            "description": "List, read, or send prompts to existing Cockpit chat threads directly without Bash (preserves each thread's project, engine, and model).",
+            "inputSchema": {
+                "type": "object",
+                "properties": {
+                    "action": { "type": "string", "enum": ["list", "read", "send"], "description": "Action: list, read, or send." },
+                    "query": { "type": "string", "description": "list: case-insensitive title/id substring filter." },
+                    "project": { "type": "string", "description": "list: optional project name or path filter." },
+                    "status": { "type": "string", "enum": ["idle", "running", "queued", "error", "awaiting_approval"], "description": "list: optional status filter." },
+                    "limit": { "type": "integer", "description": "list: max chats to return (default 50)." },
+                    "thread_id": { "type": "string", "description": "read/send: target thread UUID." },
+                    "title": { "type": "string", "description": "read/send: optional title fallback if thread_id is omitted (fails if ambiguous)." },
+                    "last_n": { "type": "integer", "description": "read: number of recent messages (default 1)." },
+                    "role": { "type": "string", "enum": ["assistant", "all"], "description": "read: message role filter (default assistant)." },
+                    "max_chars": { "type": "integer", "description": "read: max characters budget (default 12000)." },
+                    "prompt": { "type": "string", "description": "send: prompt text to enqueue/dispatch." },
+                    "wait": { "type": "boolean", "description": "send: wait for the assistant turn to finish (default false)." },
+                    "timeout_secs": { "type": "integer", "description": "send: max wait seconds when wait:true (default 300)." }
+                },
+                "required": ["action"]
+            }
+        }),
+        json!({
+            "name": "cockpit_relay",
+            "description": "Start and manage persistent event-driven cross-chat relays (A <-> B ping-pong loops) backed by SQLite with idempotency, loop detection, stop phrases, and boot recovery.",
+            "inputSchema": {
+                "type": "object",
+                "properties": {
+                    "action": { "type": "string", "enum": ["start", "status", "list", "logs", "pause", "resume", "stop"] },
+                    "relay_id": { "type": "string", "description": "status/logs/pause/resume/stop: relay identifier." },
+                    "active_only": { "type": "boolean", "description": "list: only running/paused relays." },
+                    "limit": { "type": "integer", "description": "logs: max events (default 20)." },
+                    "name": { "type": "string", "description": "start: optional display name." },
+                    "thread_a": { "type": "string", "description": "start: UUID of thread A." },
+                    "title_a": { "type": "string", "description": "start: title of thread A (safe fuzzy lookup; errors on ambiguity)." },
+                    "thread_b": { "type": "string", "description": "start: UUID of thread B." },
+                    "title_b": { "type": "string", "description": "start: title of thread B (safe fuzzy lookup; errors on ambiguity)." },
+                    "initial_prompt_a": { "type": "string", "description": "start: first prompt sent to thread A (default 'Sigue')." },
+                    "max_rounds": { "type": "integer", "description": "start: max A->B rounds before completing (default 5)." },
+                    "template_to_a": { "type": "string", "description": "start: wrapper template for B->A handoff (default '{{output}}')." },
+                    "template_to_b": { "type": "string", "description": "start: wrapper template for A->B handoff (default '{{output}}')." },
+                    "extract_fenced_tag": { "type": "string", "description": "start: optional fenced code block tag (e.g. 'prompt') to extract; falls back to full output." },
+                    "stop_phrases": { "type": "array", "items": { "type": "string" }, "description": "start: phrases that complete the relay cleanly." },
+                    "cooldown_secs": { "type": "integer", "description": "start: delay seconds between handoffs (default 2)." },
+                    "max_turn_secs": { "type": "integer", "description": "start: max seconds per turn (default 900)." },
+                    "max_consecutive_errors": { "type": "integer", "description": "start: consecutive errors before failing (default 3)." },
+                    "on_crash": { "type": "string", "enum": ["retry_once", "pause"], "description": "start: boot recovery policy for mid-turn crashes." },
+                    "notify_thread_id": { "type": "string", "description": "start: optional thread UUID to notify on pause/completion/error." }
+                },
+                "required": ["action"]
+            }
+        }),
+        json!({
             "name": "cockpit_list_connections",
             "description": "List built-in MCP bridges, custom connections, and /skills.",
             "inputSchema": { "type": "object", "properties": {} }

@@ -15,6 +15,7 @@ mod history;
 mod matching;
 mod pipeline;
 mod prediction;
+mod slash_ghost;
 mod suggestions;
 mod todos;
 mod trash;
@@ -35,9 +36,13 @@ pub(in crate::app) use matching::{
     strip_prefix_case_insensitive,
     strip_prefix_case_insensitive_suffix,
 };
-use matching::{complete_slash_ghost_arg, is_prefixed_at_entity_query};
+use matching::is_prefixed_at_entity_query;
+#[cfg(test)]
+use slash_ghost::complete_slash_ghost_arg;
+use slash_ghost::{SlashGhostContext, complete_slash_ghost_arg_rich};
 use pipeline::{
-    GhostPredictionInput, is_file_action_cue_word, predict_ghost_suggestion_detailed,
+    GhostPredictionInput, has_code_or_file_intent, is_file_action_cue_word,
+    is_file_connector_word, predict_ghost_suggestion_detailed,
 };
 #[cfg(test)]
 use pipeline::predict_ghost_suggestion_pipeline;

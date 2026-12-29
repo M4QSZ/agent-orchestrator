@@ -20,6 +20,8 @@ pub(super) fn discovery_terms(name: &str) -> &'static str {
         "fs_graph" => "grafo graph graphify hubs path neighbors imports dependencias arquitectura dependencies",
         "pc_run_command_queued" => "terminal ejecutar comando compilar cola build shell",
         "cockpit_list_connections" => "conexiones puentes integraciones conectores bridges",
+        "cockpit_chats" => "chats hilos conversaciones leer enviar listar threads messages",
+        "cockpit_relay" => "relay bucle ping-pong encadenar loop orquestar chats",
         _ => "",
     }
 }
