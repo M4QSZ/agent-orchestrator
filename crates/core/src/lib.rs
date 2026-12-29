@@ -1,5 +1,6 @@
 pub mod agent;
 pub mod ansi;
+pub mod chat_timeline;
 pub mod pet_beta;
 pub mod vpn;
 

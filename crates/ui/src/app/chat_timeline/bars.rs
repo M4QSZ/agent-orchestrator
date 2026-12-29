@@ -1,0 +1,293 @@
+//! Vista GPUI aislada que anima la línea de tiempo adaptativa con `orchestrator_core::chat_timeline`.
+
+use std::cell::RefCell;
+use std::rc::Rc;
+use std::time::Instant;
+
+use gpui::{AppContext as _, Context, Element, IntoElement, ParentElement, Render, Styled, Window, div};
+use gpui_kit::component::v_flex;
+use orchestrator_core::chat_timeline::{
+    BAND_COUNT, RenderedBar, SlotKind, TimelineAnimator, TimelineConfig, TimelineFrameInput,
+    TimelineSlotInput, TimelineStyle, VoiceActivity,
+};
+
+use crate::readability::ui_px;
+
+#[derive(Clone, PartialEq)]
+pub(super) struct AdaptiveBarsSpec {
+    pub thread_salt: usize,
+    pub slots: Vec<TimelineSlotInput>,
+    pub hovered: bool,
+    pub hover_slot: Option<usize>,
+    pub voice: VoiceActivity,
+    pub system_audio_active: bool,
+    pub rail_width: f32,
+    pub rail_height: f32,
+    pub full_stack_height: f32,
+    pub game_mode: bool,
+    pub panels_sliding: bool,
+    pub is_dark: bool,
+    pub fg: gpui::Rgba,
+    pub primary: gpui::Rgba,
+    pub voice_col: gpui::Rgba,
+    pub err: gpui::Rgba,
+}
+
+struct TimelineAdaptiveBarsView {
+    anim_id: u64,
+    spec: Rc<RefCell<AdaptiveBarsSpec>>,
+    animator: TimelineAnimator,
+    last_thread_salt: usize,
+    last_tick: Option<Instant>,
+}
+
+impl Drop for TimelineAdaptiveBarsView {
+    fn drop(&mut self) {
+        crate::usage_ring::unsubscribe_shared_anim(self.anim_id);
+    }
+}
+
+impl TimelineAdaptiveBarsView {
+    fn new(
+        spec: Rc<RefCell<AdaptiveBarsSpec>>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Self {
+        let salt = spec.borrow().thread_salt;
+        cx.observe_window_activation(window, |view, _, cx| {
+            view.last_tick = None;
+            cx.notify();
+        })
+        .detach();
+        Self {
+            anim_id: crate::usage_ring::next_shared_anim_id(),
+            spec,
+            animator: TimelineAnimator::new(),
+            last_thread_salt: salt,
+            last_tick: None,
+        }
+    }
+}
+
+fn blend_rgba(a: gpui::Rgba, b: gpui::Rgba, t: f32) -> gpui::Rgba {
+    let k = t.clamp(0.0, 1.0);
+    gpui::Rgba::new(
+        a.red + (b.red - a.red) * k,
+        a.green + (b.green - a.green) * k,
+        a.blue + (b.blue - a.blue) * k,
+        a.alpha + (b.alpha - a.alpha) * k,
+    )
+}
+
+fn bar_color(bar: &RenderedBar, spec: &AdaptiveBarsSpec) -> gpui::Rgba {
+    let (base, alpha_scale): (gpui::Rgba, f32) = if bar.kind == SlotKind::Error {
+        (spec.err, 0.85)
+    } else if bar.kind == SlotKind::Running || bar.is_active {
+        (spec.primary, 0.96)
+    } else if bar.kind == SlotKind::Modified {
+        (spec.fg, if spec.is_dark { 0.62 } else { 0.56 })
+    } else if bar.is_landmark {
+        (spec.fg, if spec.is_dark { 0.48 } else { 0.44 })
+    } else {
+        (spec.fg, if spec.is_dark { 0.36 } else { 0.34 })
+    };
+    let mut col = blend_rgba(base, spec.primary, bar.primary_mix);
+    col = blend_rgba(col, spec.voice_col, bar.voice_mix);
+    let bright = bar.primary_mix > 0.25 || bar.voice_mix > 0.25;
+    let alpha = (bar.opacity * if bright { 1.0 } else { alpha_scale.max(bar.opacity) })
+        .clamp(0.18, 1.0);
+    gpui::Rgba::new(col.red, col.green, col.blue, alpha)
+}
+
+fn system_audio_bands(allow_audio: bool) -> ([f32; BAND_COUNT], bool) {
+    if !allow_audio {
+        return ([0.0; BAND_COUNT], false);
+    }
+    let (raw, _energy, active) = orchestrator_runtime::system_audio::snapshot();
+    let mut out = [0.0_f32; BAND_COUNT];
+    let n = raw.len().min(BAND_COUNT);
+    out[..n].copy_from_slice(&raw[..n]);
+    (out, active)
+}
+
+impl Render for TimelineAdaptiveBarsView {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let spec = self.spec.borrow();
+        if spec.thread_salt != self.last_thread_salt {
+            self.animator.reset();
+            self.last_thread_salt = spec.thread_salt;
+            self.last_tick = None;
+        }
+
+        let window_active = window.is_window_active() && !crate::tray::is_hidden_in_tray();
+        let reduce_motion = cx.reduce_motion();
+        let allow_audio =
+            window_active && !reduce_motion && !spec.game_mode && !spec.panels_sliding;
+        let (system_bands, system_active) = system_audio_bands(allow_audio);
+
+        let now = Instant::now();
+        let dt = match self.last_tick {
+            None => 0.0,
+            Some(prev) => {
+                let raw = now.saturating_duration_since(prev).as_secs_f32();
+                // Avoid a multi-frame jump on the first frame after waking from idle rest.
+                if raw > 0.08 {
+                    1.0 / 60.0
+                } else {
+                    raw.clamp(0.001, 0.05)
+                }
+            }
+        };
+        self.last_tick = Some(now);
+
+        let config = TimelineConfig {
+            style: TimelineStyle::Adaptive,
+            rail_width: spec.rail_width,
+            rail_height: spec.rail_height,
+            reduce_motion,
+            compact_scale: 1.0,
+        };
+        let input = TimelineFrameInput {
+            hovered: spec.hovered,
+            hover_slot: spec.hover_slot,
+            hover_cursor_slot: spec.hover_slot.map(|i| i as f32),
+            voice: if window_active { spec.voice } else { VoiceActivity::Idle },
+            voice_bands_override: None,
+            system_bands,
+            system_active,
+            elapsed_secs: crate::usage_ring::shared_anim_elapsed_secs() as f32,
+        };
+        let frame = self.animator.step(&spec.slots, config, input, dt);
+
+        if window_active && !reduce_motion && frame.animating {
+            crate::usage_ring::subscribe_shared_anim_entity(self.anim_id, cx);
+        } else {
+            crate::usage_ring::unsubscribe_shared_anim(self.anim_id);
+        }
+
+        let slot_pitch = frame.slot_pitch;
+        let full_stack_height = spec.full_stack_height.max(frame.total_height);
+
+        // Fixed outer height keeps hit-targets rock-steady while the inner micro-stack breathes.
+        v_flex()
+            .w_full()
+            .h(ui_px(full_stack_height))
+            .items_center()
+            .justify_center()
+            .children(frame.bars.iter().map(|bar| {
+                let col = bar_color(bar, &spec);
+                div()
+                    .w_full()
+                    .h(ui_px(slot_pitch))
+                    .overflow_hidden()
+                    .flex()
+                    .items_center()
+                    .justify_center()
+                    .child(div().w(ui_px(bar.width)).h(ui_px(bar.height)).rounded_full().bg(col))
+            }))
+    }
+}
+
+struct TimelineAdaptiveBarsSlot {
+    entity: gpui::Entity<TimelineAdaptiveBarsView>,
+    spec: Rc<RefCell<AdaptiveBarsSpec>>,
+}
+
+pub(super) struct TimelineAdaptiveBarsElement {
+    pub id: gpui::ElementId,
+    pub spec: AdaptiveBarsSpec,
+}
+
+impl IntoElement for TimelineAdaptiveBarsElement {
+    type Element = Self;
+    fn into_element(self) -> Self::Element {
+        self
+    }
+}
+
+impl Element for TimelineAdaptiveBarsElement {
+    type RequestLayoutState = gpui::AnyElement;
+    type PrepaintState = ();
+
+    fn id(&self) -> Option<gpui::ElementId> {
+        Some(self.id.clone())
+    }
+
+    fn source_location(&self) -> Option<&'static core::panic::Location<'static>> {
+        None
+    }
+
+    fn request_layout(
+        &mut self,
+        global_id: Option<&gpui::GlobalElementId>,
+        _inspector_id: Option<&gpui::InspectorElementId>,
+        window: &mut Window,
+        cx: &mut gpui::App,
+    ) -> (gpui::LayoutId, Self::RequestLayoutState) {
+        let next_spec = self.spec.clone();
+        window.with_element_state::<TimelineAdaptiveBarsSlot, _>(
+            global_id.unwrap(),
+            |existing, window| {
+                let slot = match existing {
+                    Some(slot) => {
+                        let changed = {
+                            let mut guard = slot.spec.borrow_mut();
+                            if *guard != next_spec {
+                                *guard = next_spec;
+                                true
+                            } else {
+                                false
+                            }
+                        };
+                        if changed {
+                            let ent = slot.entity.clone();
+                            cx.defer(move |cx| {
+                                ent.update(cx, |_, cx| cx.notify());
+                            });
+                        }
+                        slot
+                    }
+                    None => {
+                        let shared = Rc::new(RefCell::new(next_spec));
+                        let shared_for_view = shared.clone();
+                        let entity = cx.new(|cx| {
+                            TimelineAdaptiveBarsView::new(shared_for_view, window, cx)
+                        });
+                        TimelineAdaptiveBarsSlot {
+                            entity,
+                            spec: shared,
+                        }
+                    }
+                };
+                let mut child = slot.entity.clone().into_any_element();
+                let layout_id = child.request_layout(window, cx);
+                ((layout_id, child), slot)
+            },
+        )
+    }
+
+    fn prepaint(
+        &mut self,
+        _id: Option<&gpui::GlobalElementId>,
+        _inspector_id: Option<&gpui::InspectorElementId>,
+        _bounds: gpui::Bounds<gpui::Pixels>,
+        child: &mut Self::RequestLayoutState,
+        window: &mut Window,
+        cx: &mut gpui::App,
+    ) {
+        child.prepaint(window, cx);
+    }
+
+    fn paint(
+        &mut self,
+        _id: Option<&gpui::GlobalElementId>,
+        _inspector_id: Option<&gpui::InspectorElementId>,
+        _bounds: gpui::Bounds<gpui::Pixels>,
+        child: &mut Self::RequestLayoutState,
+        _: &mut Self::PrepaintState,
+        window: &mut Window,
+        cx: &mut gpui::App,
+    ) {
+        child.paint(window, cx);
+    }
+}

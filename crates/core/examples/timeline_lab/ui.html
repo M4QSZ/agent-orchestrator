@@ -1,0 +1,104 @@
+<!doctype html>
+<html lang="es">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width,initial-scale=1" />
+<meta name="color-scheme" content="light dark" />
+<script>try{document.querySelector('meta[name="color-scheme"]').content=localStorage.getItem("color-scheme")??"light dark";}catch{}</script>
+<title>Cockpit · Timeline Antes vs Después (Rust)</title>
+<link rel="stylesheet" href="/app.css" />
+</head>
+<body>
+<div class="shell">
+  <header class="topbar">
+    <div class="brand">
+      <h1>Línea de tiempo del chat · Antes vs Después</h1>
+      <span class="badge mono">orchestrator_core::chat_timeline</span>
+      <span class="badge ok" id="live-status">Rust 60Hz</span>
+    </div>
+    <div class="topbar-actions">
+      <button type="button" class="btn" id="pause-btn">Pausar animaciones</button>
+      <div class="segmented" role="group" aria-label="Tema de color">
+        <button type="button" class="seg-btn" data-scheme="system" id="scheme-system">Sistema</button>
+        <button type="button" class="seg-btn" data-scheme="dark" id="scheme-dark">Oscuro</button>
+        <button type="button" class="seg-btn" data-scheme="light" id="scheme-light">Claro</button>
+      </div>
+    </div>
+  </header>
+
+  <section class="controls" aria-label="Escenarios y ajustes">
+    <div class="control-block scenarios">
+      <span class="kicker">Escenario en vivo</span>
+      <div class="chip-row" id="mode-row">
+        <button type="button" class="chip active" data-mode="idle">Reposo</button>
+        <button type="button" class="chip" data-mode="hover_demo">Auto-Hover</button>
+        <button type="button" class="chip" data-mode="user_speaking">Tú hablando</button>
+        <button type="button" class="chip" data-mode="assistant_speaking">IA hablando</button>
+        <button type="button" class="chip" data-mode="voice_note">Nota de voz</button>
+        <button type="button" class="chip" data-mode="system_audio">Audio sistema</button>
+        <button type="button" class="chip" data-mode="live_combo">Voz + Audio</button>
+        <button type="button" class="chip mic-btn" id="real-mic-btn">Usar micrófono real</button>
+      </div>
+    </div>
+    <div class="control-block sliders">
+      <label class="slider-wrap" for="compact-range">
+        <span class="kicker">Tamaño en reposo <strong id="compact-val">1.00×</strong></span>
+        <input id="compact-range" type="range" min="0.70" max="1.25" step="0.05" value="1.00" />
+      </label>
+      <div class="toggles">
+        <label class="check"><input id="sync-hover-chk" type="checkbox" checked /> Sincronizar cursor</label>
+        <label class="check"><input id="reduce-motion-chk" type="checkbox" /> Movimiento reducido</label>
+      </div>
+    </div>
+  </section>
+
+  <main class="stage" aria-label="Comparativa lado a lado">
+    <article class="pane" data-pane="before">
+      <header class="pane-head">
+        <div>
+          <span class="pane-tag legacy">ANTES · Actual en Cockpit</span>
+          <h2>Siempre grande · sin resorte ni voz</h2>
+        </div>
+        <div class="metrics mono">
+          <span>Ancho: <strong id="before-avg">0.0px</strong></span>
+          <span>Alto: <strong id="before-h">0px</strong></span>
+        </div>
+      </header>
+      <div class="chat-frame">
+        <div class="rail-zone" id="rail-before" tabindex="0" role="group" aria-label="Línea de tiempo anterior. Usa flechas arriba y abajo para explorar.">
+          <svg class="rail-svg" id="svg-before" viewBox="0 0 36 260" aria-hidden="true"></svg>
+        </div>
+        <div class="hover-card" id="card-before" aria-hidden="true"></div>
+        <div class="feed" id="feed-before"></div>
+      </div>
+    </article>
+
+    <article class="pane pane-after" data-pane="after">
+      <header class="pane-head">
+        <div>
+          <span class="pane-tag adaptive">DESPUÉS · Reutilizable en Rust</span>
+          <h2>Compacta en reposo · resorte hover · voz y notas</h2>
+        </div>
+        <div class="metrics mono">
+          <span>Ancho: <strong id="after-avg">0.0px</strong> <em class="delta" id="delta-w">-0%</em></span>
+          <span>Alto: <strong id="after-h">0px</strong> <em class="delta" id="delta-h">-0%</em></span>
+        </div>
+      </header>
+      <div class="chat-frame">
+        <div class="rail-zone" id="rail-after" tabindex="0" role="group" aria-label="Nueva línea de tiempo adaptativa. Usa flechas arriba y abajo para explorar.">
+          <svg class="rail-svg" id="svg-after" viewBox="0 0 36 260" aria-hidden="true"></svg>
+        </div>
+        <div class="hover-card" id="card-after" aria-hidden="true"></div>
+        <div class="feed" id="feed-after"></div>
+      </div>
+    </article>
+  </main>
+
+  <footer class="telemetry mono">
+    <span>Pasa el cursor por cualquiera de las 2 líneas laterales (o haz clic en una nota de voz del chat) para comparar en vivo.</span>
+    <span id="spring-readout">expand: 0.00 · wake: 0.00 · pitch: 0.0px</span>
+  </footer>
+</div>
+<script type="module" src="/app.js"></script>
+</body>
+</html>
