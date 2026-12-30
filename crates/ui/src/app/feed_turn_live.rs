@@ -14,6 +14,7 @@ impl AgentCockpitApp {
         real_tool_count: usize,
         has_steers: bool,
         has_activity_entries: bool,
+        show_live_activity: bool,
         analyzed_count: usize,
         analyzed_tip: String,
         has_thought: bool,
@@ -45,13 +46,14 @@ impl AgentCockpitApp {
                     cx,
                 ))
             })
-            .when(has_activity_entries, |col| {
-                // Barra de actividad separada y ligera (1 línea desplegable cuando ya hay plan o al terminar).
+            .when(show_live_activity, |col| {
+                // Rastro progresivo en vivo (1..3 líneas animadas; Pensando… antes de las herramientas).
                 col.child(self.render_turn_activity_section(
                     thread_id,
                     turn_ix,
                     turn,
                     has_plan,
+                    has_activity_entries,
                     real_tool_count,
                     has_steers,
                     analyzed_count,

@@ -1,5 +1,8 @@
 //! Rastro progresivo en vivo (últimas 3 acciones, no desplegable) con Brillo editorial.
 
+#[path = "feed_turn_trail.rs"]
+mod trail;
+
 use crate::readability::ui_px;
 use super::*;
 
@@ -78,6 +81,7 @@ impl AgentCockpitApp {
         _turn_ix: usize,
         turn: &ChatTurn,
         _has_plan: bool,
+        show_tool_trail: bool,
         real_tool_count: usize,
         has_steers: bool,
         _analyzed_count: usize,
@@ -95,86 +99,30 @@ impl AgentCockpitApp {
         let err_col: gpui::Hsla = gpui::rgb_to_hsla(pal.err);
         let is_turn_error = turn.status == orchestrator_core::agent::AgentStatus::Error;
         let is_en = crate::i18n::current() == crate::i18n::UiLanguage::En;
-        let trail = recent_activity_trail(&turn.tools, is_en);
+        let trail = if show_tool_trail {
+            recent_activity_trail(&turn.tools, is_en)
+        } else {
+            Vec::new()
+        };
 
         let mut col = v_flex().w_full().min_w_0().gap(ui_px(3.)).px_0p5().py(ui_px(2.));
 
         if is_active {
-            if trail.is_empty() {
-                let heading = crate::i18n::t("Thinking…", "Pensando…");
-                col = col.child(
-                    h_flex()
-                        .w_full()
-                        .min_w_0()
-                        .items_center()
-                        .gap_2()
-                        .child(crate::usage_ring::thinking_breath_dot(("think-breath-empty", turn.id), fg))
-                        .child(crate::usage_ring::editorial_shimmer_text(("think-verb-empty", turn.id), heading, fg)),
-                );
+            let live_items: Vec<trail::LiveTrailItem> = if trail.is_empty() {
+                vec![trail::LiveTrailItem {
+                    verb: crate::i18n::t("Thinking…", "Pensando…").into(),
+                    detail: None,
+                }]
             } else {
-                let len = trail.len();
-                for (ix, item) in trail.into_iter().enumerate() {
-                    let is_current = ix + 1 == len;
-                    if is_current {
-                        col = col.child(
-                            h_flex()
-                                .w_full()
-                                .min_w_0()
-                                .items_center()
-                                .gap_2()
-                                .child(crate::usage_ring::thinking_breath_dot(("think-breath", turn.id), fg))
-                                .child(crate::usage_ring::editorial_shimmer_text(
-                                    ("think-verb", turn.id),
-                                    item.verb,
-                                    fg,
-                                ))
-                                .when_some(item.detail, |row, det| {
-                                    row.child(
-                                        div()
-                                            .flex_1()
-                                            .min_w_0()
-                                            .truncate()
-                                            .text_xs()
-                                            .text_color(muted)
-                                            .child(det),
-                                    )
-                                }),
-                        );
-                    } else {
-                        let fade = if len == 3 && ix == 0 { 0.44 } else { 0.68 };
-                        let dot_col = gpui::Hsla { alpha: fade * 0.72, ..muted };
-                        let txt_col = gpui::Hsla { alpha: fade, ..muted };
-                        col = col.child(
-                            h_flex()
-                                .w_full()
-                                .min_w_0()
-                                .items_center()
-                                .gap_2()
-                                .child(
-                                    div()
-                                        .size(ui_px(15.))
-                                        .flex_shrink_0()
-                                        .flex()
-                                        .items_center()
-                                        .justify_center()
-                                        .child(div().size(ui_px(5.)).rounded_full().bg(dot_col)),
-                                )
-                                .child(div().flex_shrink_0().text_xs().text_color(txt_col).child(item.verb))
-                                .when_some(item.detail, |row, det| {
-                                    row.child(
-                                        div()
-                                            .flex_1()
-                                            .min_w_0()
-                                            .truncate()
-                                            .text_xs()
-                                            .text_color(txt_col)
-                                            .child(det),
-                                    )
-                                }),
-                        );
-                    }
-                }
-            }
+                trail
+                    .into_iter()
+                    .map(|item| trail::LiveTrailItem {
+                        verb: item.verb.into(),
+                        detail: item.detail.map(Into::into),
+                    })
+                    .collect()
+            };
+            col = col.child(trail::live_activity_trail(turn.id, live_items, fg, muted));
         } else if is_turn_error {
             let last_detail = trail.last().and_then(|i| i.detail.clone());
             col = col.child(

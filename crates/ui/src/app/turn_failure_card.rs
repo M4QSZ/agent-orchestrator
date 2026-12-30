@@ -3,21 +3,9 @@
 use crate::readability::ui_px;
 use super::*;
 
-/// Superficie y borde hairline compartidos para tarjetas del chat (Tareas, Archivos, Saldo/Fallos).
+/// Superficie y borde nativos del tema para tarjetas del chat (Tareas, Fallos/Saldo, Subagentes).
 pub(super) fn turn_card_chrome(pal: crate::theme::ActivePalette) -> (gpui::Rgba, gpui::Rgba) {
-    let bg = if pal.high_contrast {
-        pal.card
-    } else if pal.glass {
-        pal.glass_card_bg()
-    } else {
-        gpui::Rgba { alpha: if pal.is_dark { 0.30 } else { 0.70 }, ..pal.card }
-    };
-    let border = if pal.high_contrast {
-        pal.border
-    } else {
-        gpui::Rgba { alpha: if pal.is_dark { 0.58 } else { 0.72 }, ..pal.border }
-    };
-    (bg, border)
+    (pal.glass_card_bg(), pal.border)
 }
 
 impl AgentCockpitApp {
@@ -96,7 +84,7 @@ impl AgentCockpitApp {
         let is_dark = pal.is_dark;
         let muted = cx.theme().muted_foreground;
         let fg = cx.theme().foreground;
-        let (card_bg, base_border) = turn_card_chrome(pal);
+        let (card_bg, card_border) = turn_card_chrome(pal);
         let accent: gpui::Hsla = if is_interrupted {
             muted
         } else if is_warn {
@@ -104,19 +92,11 @@ impl AgentCockpitApp {
         } else {
             gpui::rgb_to_hsla(pal.err)
         };
-        let card_border: gpui::Hsla = if pal.high_contrast || is_interrupted {
-            gpui::rgb_to_hsla(base_border)
-        } else {
-            gpui::Hsla { alpha: if is_dark { 0.34 } else { 0.42 }, ..accent }
-        };
         let tag_bg: gpui::Hsla = if is_interrupted {
             gpui::rgb_to_hsla(pal.pill_active_bg)
         } else {
             gpui::Hsla { alpha: if is_dark { 0.14 } else { 0.12 }, ..accent }
         };
-        let action_bg = gpui::Rgba { alpha: if is_dark { 0.62 } else { 0.78 }, ..pal.pill_bg };
-        let action_hover = pal.pill_active_bg;
-        let row_hover = pal.row_hover;
 
         let redacted_err = orchestrator_runtime::diagnostics::redact_secrets(error);
         let first_line = redacted_err
@@ -184,11 +164,10 @@ impl AgentCockpitApp {
             .border_1()
             .border_color(card_border)
             .bg(card_bg)
-            .overflow_hidden()
             .child(
                 h_flex()
                     .w_full()
-                    .px_2p5()
+                    .px_3()
                     .py_1p5()
                     .items_center()
                     .justify_between()
@@ -198,13 +177,9 @@ impl AgentCockpitApp {
                             .id(("turn-error-hdr-toggle", turn_id))
                             .flex_1()
                             .min_w_0()
-                            .px_1()
-                            .py(ui_px(2.5))
-                            .rounded(crate::theme::radius::compact())
                             .items_center()
                             .gap_2()
                             .cursor_pointer()
-                            .hover(move |s| s.bg(row_hover))
                             .tooltip(move |w, cx| make_wrapped_tooltip(toggle_tip.into(), w, cx))
                             .on_click(cx.listener(move |this, _, _, cx| {
                                 if !this.expanded_failures.remove(&turn_id) {
@@ -258,68 +233,39 @@ impl AgentCockpitApp {
                             .items_center()
                             .gap_1()
                             .child(
-                                h_flex()
-                                    .id(("turn-error-retry", turn_id))
-                                    .px_2()
-                                    .py(ui_px(3.5))
-                                    .rounded(crate::theme::radius::compact())
-                                    .bg(action_bg)
-                                    .items_center()
-                                    .gap_1p5()
-                                    .cursor_pointer()
-                                    .hover(move |s| s.bg(action_hover))
-                                    .tooltip(|w, cx| {
-                                        make_wrapped_tooltip(
-                                            crate::i18n::t(
-                                                "Resume or retry from where it left off",
-                                                "Reanudar o reintentar desde donde quedó",
-                                            )
-                                            .into(),
-                                            w,
-                                            cx,
-                                        )
+                                Button::new(("turn-error-retry", turn_id))
+                                    .xsmall()
+                                    .ghost()
+                                    .icon(LucideIconName::RefreshCw)
+                                    .label(if is_interrupted {
+                                        crate::i18n::t("Continue", "Continuar")
+                                    } else {
+                                        crate::i18n::t("Retry", "Reintentar")
                                     })
+                                    .tooltip(crate::i18n::t(
+                                        "Resume or retry from where it left off",
+                                        "Reanudar o reintentar desde donde quedó",
+                                    ))
                                     .on_click(cx.listener(move |this, _, window, cx| {
                                         this.continue_from_partial_turn(turn_id, window, cx);
-                                    }))
-                                    .child(Icon::new(LucideIconName::RefreshCw).size(ui_px(11.5)).text_color(fg))
-                                    .child(
-                                        div()
-                                            .text_xs()
-                                            .font_weight(gpui::FontWeight::MEDIUM)
-                                            .text_color(fg)
-                                            .child(if is_interrupted {
-                                                crate::i18n::t("Continue", "Continuar")
-                                            } else {
-                                                crate::i18n::t("Retry", "Reintentar")
-                                            }),
-                                    ),
+                                    })),
                             )
                             .child(
-                                h_flex()
-                                    .id(("turn-error-toggle", turn_id))
-                                    .size(ui_px(26.))
-                                    .rounded(crate::theme::radius::compact())
-                                    .items_center()
-                                    .justify_center()
-                                    .cursor_pointer()
-                                    .hover(move |s| s.bg(row_hover))
-                                    .tooltip(move |w, cx| make_wrapped_tooltip(toggle_tip.into(), w, cx))
+                                Button::new(("turn-error-toggle", turn_id))
+                                    .xsmall()
+                                    .ghost()
+                                    .icon(if expanded {
+                                        LucideIconName::ChevronUp
+                                    } else {
+                                        LucideIconName::ChevronDown
+                                    })
+                                    .tooltip(toggle_tip)
                                     .on_click(cx.listener(move |this, _, _, cx| {
                                         if !this.expanded_failures.remove(&turn_id) {
                                             this.expanded_failures.insert(turn_id);
                                         }
                                         cx.notify();
-                                    }))
-                                    .child(
-                                        Icon::new(if expanded {
-                                            LucideIconName::ChevronUp
-                                        } else {
-                                            LucideIconName::ChevronDown
-                                        })
-                                        .size(ui_px(12.5))
-                                        .text_color(muted),
-                                    ),
+                                    })),
                             ),
                     ),
             )

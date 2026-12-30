@@ -7,38 +7,6 @@ use super::*;
 #[derive(Clone, Copy)]
 pub(in crate::app) struct ResolvedTurnPlan<'a> {
     pub(in crate::app) plan: &'a orchestrator_core::TaskPlan,
-    pub(in crate::app) expanded: bool,
-    pub(in crate::app) uses_thread_plan: bool,
-    pub(in crate::app) is_last_assistant: bool,
-}
-
-/// Temporary progress for engines without tool support. Never merge these
-/// rows into a user plan or mark the actual request complete on process exit.
-pub(in crate::app) fn live_progress(working: bool, responding: bool) -> orchestrator_core::TaskPlan {
-    use orchestrator_core::{TaskNode, TaskPlan, TaskStatus};
-    let phase = if responding { 2 } else { usize::from(working) };
-    let labels = [
-        crate::i18n::t("Review the request", "Revisar la solicitud"),
-        crate::i18n::t("Work on the request", "Trabajar en la solicitud"),
-        crate::i18n::t("Prepare the reply", "Preparar la respuesta"),
-    ];
-    TaskPlan {
-        title: None,
-        tasks: labels.into_iter().enumerate()
-            .filter(|(i, _)| *i != 1 || working)
-            .map(|(i, label)| TaskNode {
-                id: format!("live-{i}"),
-                title: label.into(),
-                status: match i.cmp(&phase) {
-                    std::cmp::Ordering::Less => TaskStatus::Completed,
-                    std::cmp::Ordering::Equal => TaskStatus::InProgress,
-                    std::cmp::Ordering::Greater => TaskStatus::Pending,
-                },
-                active_label: None,
-                blocked_by: Vec::new(),
-                children: Vec::new(),
-            }).collect(),
-    }
 }
 
 /// Pure helper that decides whether a turn inherits the thread's living `action_plan`.
@@ -85,12 +53,7 @@ impl AgentCockpitApp {
         let is_last_assistant = last_assistant_ix == Some(turn_ix);
 
         if let Some(own) = turn.task_plan.as_ref().filter(|p| !p.is_empty()) {
-            return Some(ResolvedTurnPlan {
-                plan: own,
-                expanded: turn.show_tasks,
-                uses_thread_plan: false,
-                is_last_assistant,
-            });
+            return Some(ResolvedTurnPlan { plan: own });
         }
 
         let thread_plan = thread.action_plan.as_ref().filter(|p| !p.is_empty())?;
@@ -102,22 +65,17 @@ impl AgentCockpitApp {
             .any(|t| t.task_plan.as_ref().is_some_and(|p| !p.is_empty()));
 
         if should_inherit_thread_plan(false, is_last_assistant, done, total, reopened, any_turn_has_plan) {
-            Some(ResolvedTurnPlan {
-                plan: thread_plan,
-                expanded: !thread.action_plan_collapsed,
-                uses_thread_plan: true,
-                is_last_assistant,
-            })
+            Some(ResolvedTurnPlan { plan: thread_plan })
         } else {
             None
         }
     }
 
-    /// Compact half-width clean task card (no internal divider, no 46px bar, sober glyphs).
+    /// Compact half-width task card — always expanded, native card surface & hairline border.
     pub(in crate::app) fn render_turn_task_plan_section(
         &self,
         thread_id: ThreadId,
-        turn_ix: usize,
+        _turn_ix: usize,
         turn_id: usize,
         resolved: ResolvedTurnPlan<'_>,
         header_hover: gpui::Rgba,
@@ -126,9 +84,6 @@ impl AgentCockpitApp {
         use orchestrator_core::{TaskNode, TaskPlan, TaskStatus};
 
         let plan = resolved.plan;
-        let expanded = resolved.expanded;
-        let uses_thread_plan = resolved.uses_thread_plan;
-        let is_last_assistant = resolved.is_last_assistant;
 
         let (done, total) = plan.leaf_counts();
         let reopened_count = plan.reopened_labels().len();
@@ -167,23 +122,19 @@ impl AgentCockpitApp {
         let muted = cx.theme().muted_foreground;
         let primary = cx.theme().primary;
         let ok_col: gpui::Hsla = gpui::rgb_to_hsla(pal.ok);
+        let icon_col: gpui::Hsla = if all_done {
+            ok_col
+        } else if plan.active_task_label().is_some() {
+            primary
+        } else {
+            muted
+        };
         let (card_bg, card_border) = super::turn_failure_card::turn_card_chrome(pal);
 
         let title = plan.title.as_deref()
             .filter(|s| !s.trim().is_empty())
             .unwrap_or_else(|| crate::i18n::t("Task list", "Lista de tareas"))
             .to_string();
-        let active_label = plan.active_task_label();
-        let collapsed_hint: Option<String> = if expanded {
-            None
-        } else if let Some(act) = active_label {
-            Some(clip_chars(&act, 42))
-        } else if all_done {
-            Some(crate::i18n::t("Completed", "Completado").to_string())
-        } else {
-            let rem = total.saturating_sub(done);
-            Some(if is_en { format!("{rem} left") } else { format!("{rem} pendiente{}", if rem == 1 { "" } else { "s" }) })
-        };
 
         let first_open_part_id = if multi_parts {
             plan.tasks.iter()
@@ -205,13 +156,13 @@ impl AgentCockpitApp {
             if toggled { !default_open } else { default_open }
         };
 
-        let toggle_tip = if expanded {
-            crate::i18n::t("Collapse task list", "Minimizar lista de tareas")
-        } else {
-            crate::i18n::t("Expand task list", "Expandir lista de tareas")
-        };
+        let items = render_task_nodes(
+            &plan.tasks, 0, thread_id, turn_id, fg, muted, primary, ok_col,
+            header_hover, pal, &is_part_expanded, cx,
+        );
+        let body = v_flex().w_full().flex_shrink_0().gap(ui_px(2.)).children(items);
 
-        v_flex()
+        let card = v_flex()
             .w_full()
             .max_w(ui_px(440.))
             .rounded(crate::theme::radius::surface())
@@ -219,44 +170,29 @@ impl AgentCockpitApp {
             .border_1()
             .border_color(card_border)
             .bg(card_bg)
-            .overflow_hidden()
             .child(
                 h_flex()
-                    .id(("turn-plan-hdr", turn_id))
                     .w_full()
                     .px_3()
                     .py_2()
                     .items_center()
                     .justify_between()
                     .gap_2()
-                    .cursor_pointer()
-                    .hover(move |s| s.bg(header_hover))
-                    .tooltip(move |w, cx| make_wrapped_tooltip(toggle_tip.into(), w, cx))
-                    .on_click(cx.listener(move |this, _, _, cx| {
-                        let mut save = false;
-                        if let Some(th) = this.threads.iter_mut().find(|t| t.id == thread_id) {
-                            if uses_thread_plan {
-                                th.action_plan_collapsed = !th.action_plan_collapsed;
-                                save = true;
-                            } else if let Some(tu) = th.turns.get_mut(turn_ix) {
-                                tu.show_tasks = !tu.show_tasks;
-                                if is_last_assistant {
-                                    th.action_plan_collapsed = !tu.show_tasks;
-                                    save = true;
-                                }
-                            }
-                        }
-                        if save {
-                            this.save_workspace_snapshot();
-                        }
-                        cx.notify();
-                    }))
                     .child(
                         h_flex()
                             .flex_1()
                             .min_w_0()
                             .items_center()
                             .gap_1p5()
+                            .child(
+                                Icon::new(if all_done {
+                                    LucideIconName::Check
+                                } else {
+                                    LucideIconName::List
+                                })
+                                .size(ui_px(12.))
+                                .text_color(icon_col),
+                            )
                             .child(
                                 div()
                                     .flex_shrink_0()
@@ -266,25 +202,14 @@ impl AgentCockpitApp {
                                     .font_weight(gpui::FontWeight::SEMIBOLD)
                                     .text_color(fg)
                                     .child(title),
-                            )
-                            .when_some(collapsed_hint, |row, hint| {
-                                row.child(
-                                    div()
-                                        .flex_1()
-                                        .min_w_0()
-                                        .truncate()
-                                        .text_size(ui_px(11.))
-                                        .text_color(muted)
-                                        .child(format!("· {hint}")),
-                                )
-                            }),
+                            ),
                     )
                     .child(
                         h_flex()
                             .flex_shrink_0()
                             .items_center()
                             .gap_2()
-                            .when(reopened_count > 0 && expanded, |r| {
+                            .when(reopened_count > 0, |r| {
                                 r.child(
                                     div()
                                         .text_size(ui_px(10.))
@@ -308,42 +233,27 @@ impl AgentCockpitApp {
                                     .font_weight(gpui::FontWeight::MEDIUM)
                                     .text_color(if all_done { ok_col } else { muted })
                                     .child(format!("{done}/{total}")),
-                            )
-                            .child(
-                                Icon::new(if expanded {
-                                    LucideIconName::ChevronUp
-                                } else {
-                                    LucideIconName::ChevronDown
-                                })
-                                .size(ui_px(12.))
-                                .text_color(muted),
                             ),
                     ),
-            )
-            .when(expanded, |section| {
-                let items = render_task_nodes(
-                    &plan.tasks, 0, thread_id, turn_id, fg, muted, primary, ok_col,
-                    header_hover, pal, &is_part_expanded, cx,
-                );
-                let body = v_flex().w_full().flex_shrink_0().gap(ui_px(2.)).children(items);
-                if total > 8 {
-                    section
-                        .on_scroll_wheel(|_, _, cx| cx.stop_propagation())
-                        .child(
-                            div()
-                                .id(("turn-plan-scroll", turn_id))
-                                .w_full()
-                                .max_h(ui_px(268.))
-                                .overflow_y_scroll()
-                                .px_1p5()
-                                .pb_2()
-                                .child(body),
-                        )
-                } else {
-                    section.child(div().w_full().px_1p5().pb_2().child(body))
-                }
-            })
-            .into_any_element()
+            );
+
+        if total > 8 {
+            card.on_scroll_wheel(|_, _, cx| cx.stop_propagation())
+                .child(
+                    div()
+                        .id(("turn-plan-scroll", turn_id))
+                        .w_full()
+                        .max_h(ui_px(268.))
+                        .overflow_y_scroll()
+                        .px_1p5()
+                        .pb_2()
+                        .child(body),
+                )
+                .into_any_element()
+        } else {
+            card.child(div().w_full().px_1p5().pb_2().child(body))
+                .into_any_element()
+        }
     }
 
     #[allow(dead_code)]
@@ -371,19 +281,7 @@ impl AgentCockpitApp {
 
 #[cfg(test)]
 mod tests {
-    use super::{live_progress, should_inherit_thread_plan};
-
-    #[test]
-    fn progress_stays_active_until_a_real_plan_or_reply_arrives() {
-        for (work, reply, counts) in [
-            (false, false, (0, 2)), (true, false, (1, 3)),
-            (false, true, (1, 2)), (true, true, (2, 3)),
-        ] {
-            let plan = live_progress(work, reply);
-            assert_eq!(plan.leaf_counts(), counts);
-            assert!(plan.active_task_label().is_some());
-        }
-    }
+    use super::should_inherit_thread_plan;
 
     #[test]
     fn latest_turn_inherits_unfinished_thread_plan() {

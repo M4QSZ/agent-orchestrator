@@ -227,22 +227,10 @@ impl AgentCockpitApp {
                             };
                             let fg = cx.theme().foreground;
                             let header_hover = if is_dark { rgba(0xffffff0c) } else { rgba(0x00000008) };
-                            let existing = Self::resolve_turn_plan(thread, turn_ix);
-                            let live = (existing.is_none() && is_active).then(|| {
-                                super::turn_plan::live_progress(
-                                    has_activity_entries || !turn.modified_files.is_empty(),
-                                    !turn.markdown_text.trim().is_empty() && !has_activity_entries,
-                                )
-                            });
-                            let resolved_plan = existing.or_else(|| live.as_ref().map(|plan| {
-                                super::turn_plan::ResolvedTurnPlan {
-                                    plan,
-                                    expanded: turn.show_tasks,
-                                    uses_thread_plan: false,
-                                    is_last_assistant: false,
-                                }
-                            }));
-                            let has_exec_card = resolved_plan.is_some() || has_activity_entries;
+                            let resolved_plan = Self::resolve_turn_plan(thread, turn_ix);
+                            let show_live_activity = has_activity_entries
+                                || (!show_raw && is_active && turn.markdown_text.is_empty());
+                            let has_exec_card = resolved_plan.is_some() || show_live_activity;
 
                             v_flex()
                                 .w_full()
@@ -323,6 +311,7 @@ impl AgentCockpitApp {
                                             real_tool_count,
                                             has_steers,
                                             has_activity_entries,
+                                            show_live_activity,
                                             analyzed_count,
                                             analyzed_tip,
                                             has_thought,
@@ -462,35 +451,6 @@ impl AgentCockpitApp {
                                         cx,
                                     ))
                                 })
-                                .when(
-                                    !show_raw
-                                        && turn.markdown_text.is_empty()
-                                        && turn.status.is_active()
-                                        && !has_activity_entries,
-                                    |col| {
-                                        let status_heading = crate::i18n::t("Thinking…", "Pensando…").to_string();
-                                        col.child(
-                                            h_flex()
-                                                .id(("live-thinking-pill", turn.id))
-                                                .w_full()
-                                                .min_w_0()
-                                                .items_center()
-                                                .gap_2()
-                                                .px_0p5()
-                                                .py(ui_px(2.))
-                                                // Brillo editorial: breathing core + smooth shimmer (non-expandable)
-                                                .child(crate::usage_ring::thinking_breath_dot(
-                                                    ("live-think-dot", turn.id),
-                                                    fg,
-                                                ))
-                                                .child(crate::usage_ring::editorial_shimmer_text(
-                                                    ("live-think-word", turn.id),
-                                                    status_heading,
-                                                    fg,
-                                                )),
-                                        )
-                                    },
-                                )
                                 .when_some(turn.error_text.as_deref(), |col, error| {
                                     col.child(self.render_failure_card(turn, error, cx))
                                 })

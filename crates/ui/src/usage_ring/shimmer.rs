@@ -24,8 +24,10 @@ enum EditorialSpec {
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub(super) struct BreathDotMetrics {
-    pub halo_size: f32,
-    pub halo_alpha: f32,
+    pub outer_halo_size: f32,
+    pub outer_halo_alpha: f32,
+    pub inner_halo_size: f32,
+    pub inner_halo_alpha: f32,
     pub core_size: f32,
     pub core_alpha: f32,
 }
@@ -34,14 +36,18 @@ pub(super) fn breath_dot_metrics(size_px: f32, elapsed_secs: f64, paused: bool) 
     let wave = if paused {
         0.55_f32
     } else {
-        let phase = ((elapsed_secs / 2.2).fract() as f32) * std::f32::consts::TAU;
+        let phase = ((elapsed_secs / 2.0).fract() as f32) * std::f32::consts::TAU;
         0.5 - 0.5 * phase.cos()
     };
+    // Fixed concentric diameters (13/9/5 on 15px) prevent 1px PaintQuad stepping;
+    // quadratic outer bloom breathes radially in pure GPU alpha at 60 FPS.
     BreathDotMetrics {
-        halo_size: size_px * (0.54 + 0.34 * wave),
-        halo_alpha: 0.14 + 0.24 * wave,
-        core_size: size_px * (0.34 + 0.08 * wave),
-        core_alpha: 0.74 + 0.26 * wave,
+        outer_halo_size: size_px * (13.0 / 15.0),
+        outer_halo_alpha: 0.02 + 0.16 * wave * wave,
+        inner_halo_size: size_px * (9.0 / 15.0),
+        inner_halo_alpha: 0.10 + 0.24 * wave,
+        core_size: size_px * (5.0 / 15.0),
+        core_alpha: 0.70 + 0.30 * wave,
     }
 }
 
@@ -107,14 +113,15 @@ impl Render for EditorialAnimView {
                 EditorialSpec::BreathDot { .. } => "editorial_breath",
                 EditorialSpec::ShimmerText { .. } => "editorial_shimmer",
             };
-            subscribe_shared_anim_entity_with(self.id, label, AnimCadence::Smooth, cx);
+            subscribe_shared_anim_entity_with(self.id, label, AnimCadence::Interactive, cx);
             shared_anim_elapsed_secs()
         };
 
         match spec {
             EditorialSpec::BreathDot { size: side, color } => {
                 let m = breath_dot_metrics(side, elapsed_secs, paused);
-                let halo_col = Hsla { alpha: (color.alpha * m.halo_alpha).clamp(0.0, 1.0), ..color };
+                let outer_col = Hsla { alpha: (color.alpha * m.outer_halo_alpha).clamp(0.0, 1.0), ..color };
+                let inner_col = Hsla { alpha: (color.alpha * m.inner_halo_alpha).clamp(0.0, 1.0), ..color };
                 let core_col = Hsla { alpha: (color.alpha * m.core_alpha).clamp(0.0, 1.0), ..color };
                 div()
                     .size(ui_px(side))
@@ -124,24 +131,16 @@ impl Render for EditorialAnimView {
                             |_, _, _| (),
                             move |bounds, _, window, _| {
                                 let center = bounds.center();
-                                let halo = Bounds::centered_at(
-                                    center,
-                                    size(ui_px(m.halo_size), ui_px(m.halo_size)),
-                                );
-                                let core = Bounds::centered_at(
-                                    center,
-                                    size(ui_px(m.core_size), ui_px(m.core_size)),
-                                );
-                                window.paint_quad(
-                                    PaintQuad::new(halo)
-                                        .corner_radii(ui_px(m.halo_size * 0.5))
-                                        .background(halo_col),
-                                );
-                                window.paint_quad(
-                                    PaintQuad::new(core)
-                                        .corner_radii(ui_px(m.core_size * 0.5))
-                                        .background(core_col),
-                                );
+                                for (diam, bg) in [
+                                    (m.outer_halo_size, outer_col),
+                                    (m.inner_halo_size, inner_col),
+                                    (m.core_size, core_col),
+                                ] {
+                                    let q = Bounds::centered_at(center, size(ui_px(diam), ui_px(diam)));
+                                    window.paint_quad(
+                                        PaintQuad::new(q).corner_radii(ui_px(diam * 0.5)).background(bg),
+                                    );
+                                }
                             },
                         )
                         .size_full(),
@@ -198,15 +197,27 @@ impl Element for EditorialElement {
         window: &mut Window,
         cx: &mut App,
     ) -> (LayoutId, Self::RequestLayoutState) {
-        let spec = self.spec.clone();
+        let next_spec = self.spec.clone();
         window.with_element_state::<EditorialSlot, _>(global_id.unwrap(), |existing, window| {
             let slot = match existing {
                 Some(slot) => {
-                    *slot.spec.borrow_mut() = spec;
+                    let changed = {
+                        let mut guard = slot.spec.borrow_mut();
+                        if *guard != next_spec {
+                            *guard = next_spec;
+                            true
+                        } else {
+                            false
+                        }
+                    };
+                    if changed {
+                        let ent = slot.entity.clone();
+                        cx.defer(move |cx| ent.update(cx, |_, cx| cx.notify()));
+                    }
                     slot
                 }
                 None => {
-                    let shared = Rc::new(RefCell::new(spec));
+                    let shared = Rc::new(RefCell::new(next_spec));
                     let view_spec = shared.clone();
                     let entity = cx.new(|cx| {
                         cx.observe_window_activation(window, |_, _, cx| cx.notify()).detach();
@@ -281,16 +292,23 @@ mod tests {
     use gpui::hsla;
 
     #[test]
-    fn breath_dot_stays_within_bounds_and_holds_paused_frame() {
+    fn breath_dot_keeps_constant_geometry_and_holds_paused_frame() {
+        let mut min_core_a = f32::MAX;
+        let mut max_core_a = f32::MIN;
         for step in 0..24 {
-            let m = breath_dot_metrics(15.0, step as f64 * 0.13, false);
-            assert!(m.halo_size >= 8.0 && m.halo_size <= 14.0);
-            assert!(m.core_size >= 5.0 && m.core_size <= 6.5);
-            assert!(m.halo_alpha > 0.1 && m.halo_alpha <= 0.4);
-            assert!(m.core_alpha >= 0.74 && m.core_alpha <= 1.0);
+            let m = breath_dot_metrics(15.0, step as f64 * 0.09, false);
+            assert!((m.outer_halo_size - 13.0).abs() < 1e-4);
+            assert!((m.inner_halo_size - 9.0).abs() < 1e-4);
+            assert!((m.core_size - 5.0).abs() < 1e-4);
+            assert!(m.outer_halo_alpha >= 0.02 && m.outer_halo_alpha <= 0.19);
+            assert!(m.inner_halo_alpha >= 0.10 && m.inner_halo_alpha <= 0.35);
+            assert!(m.core_alpha >= 0.70 && m.core_alpha <= 1.0);
+            min_core_a = min_core_a.min(m.core_alpha);
+            max_core_a = max_core_a.max(m.core_alpha);
         }
+        assert!(max_core_a - min_core_a > 0.25);
         let p = breath_dot_metrics(15.0, 99.0, true);
-        assert!(p.halo_alpha > 0.2 && p.core_alpha > 0.85);
+        assert!(p.inner_halo_alpha > 0.20 && p.core_alpha > 0.85);
     }
 
     #[test]

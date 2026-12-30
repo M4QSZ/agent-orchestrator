@@ -435,13 +435,10 @@ impl AgentCockpitApp {
                     .map(|dt| dt.with_timezone(&chrono::Local).format("%H:%M:%S").to_string())
                     .unwrap_or_default();
                 let pal = crate::theme::current_palette();
-                let (card_bg, _) = super::turn_failure_card::turn_card_chrome(pal);
+                let (card_bg, card_border) = super::turn_failure_card::turn_card_chrome(pal);
                 let warn_hsla = gpui::rgb_to_hsla(pal.warn);
-                let warn_border = gpui::Hsla { alpha: if is_dark { 0.34 } else { 0.44 }, ..warn_hsla };
                 let warn_tag_bg = gpui::Hsla { alpha: if is_dark { 0.14 } else { 0.12 }, ..warn_hsla };
                 let fg = cx.theme().foreground;
-                let action_bg = gpui::Rgba { alpha: if is_dark { 0.62 } else { 0.78 }, ..pal.pill_bg };
-                let action_hover = pal.pill_active_bg;
                 col.child(
                     h_flex()
                         .w_full()
@@ -451,7 +448,7 @@ impl AgentCockpitApp {
                         .rounded(crate::theme::radius::surface())
                         .when(!cfg!(target_os = "windows"), |d| d.rounded_smoothing_ios())
                         .border_1()
-                        .border_color(warn_border)
+                        .border_color(card_border)
                         .bg(card_bg)
                         .justify_between()
                         .items_center()
@@ -502,27 +499,14 @@ impl AgentCockpitApp {
                                 .items_center()
                                 .gap_1()
                                 .child(
-                                    h_flex()
-                                        .id("auto-resume-now-btn")
-                                        .px_2()
-                                        .py(ui_px(3.5))
-                                        .rounded(crate::theme::radius::compact())
-                                        .bg(action_bg)
-                                        .items_center()
-                                        .gap_1p5()
-                                        .cursor_pointer()
-                                        .hover(move |s| s.bg(action_hover))
+                                    Button::new("auto-resume-now-btn")
+                                        .xsmall()
+                                        .ghost()
+                                        .icon(LucideIconName::RefreshCw)
+                                        .label(crate::i18n::t("Retry now", "Reintentar"))
                                         .on_click(cx.listener(move |this, _, _, cx| {
                                             this.run_auto_resume_for_thread(ar_tid, cx);
-                                        }))
-                                        .child(Icon::new(LucideIconName::RefreshCw).size(ui_px(11.5)).text_color(fg))
-                                        .child(
-                                            div()
-                                                .text_xs()
-                                                .font_weight(gpui::FontWeight::MEDIUM)
-                                                .text_color(fg)
-                                                .child(crate::i18n::t("Retry now", "Reintentar")),
-                                        ),
+                                        })),
                                 )
                                 .child(
                                     Button::new("auto-resume-cancel-btn")

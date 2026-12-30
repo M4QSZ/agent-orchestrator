@@ -63,10 +63,7 @@ impl AgentCockpitApp {
         let pal = crate::theme::current_palette();
         let (total_add, total_del) = cached_turn_diff_totals(turn, modified_count);
 
-        let (card_bg, card_border) = super::turn_failure_card::turn_card_chrome(pal);
-        let review_bg = gpui::Rgba { alpha: if pal.is_dark { 0.62 } else { 0.78 }, ..pal.pill_bg };
-        let review_hover = pal.pill_active_bg;
-        let row_btn_border = gpui::Rgba { alpha: if pal.is_dark { 0.55 } else { 0.72 }, ..pal.border };
+        let card_border = pal.border;
         let row_divider = pal.hairline;
         let row_hover = pal.row_hover;
         let count_bg = pal.pill_active_bg;
@@ -95,13 +92,17 @@ impl AgentCockpitApp {
             .when(!cfg!(target_os = "windows"), |d| d.rounded_smoothing_ios())
             .border_1()
             .border_color(card_border)
-            .bg(card_bg)
-            .overflow_hidden()
             .child(
                 h_flex()
                     .w_full()
-                    .px_2p5()
+                    .px_3()
                     .py_1p5()
+                    .rounded_tl(crate::theme::radius::surface_inner())
+                    .rounded_tr(crate::theme::radius::surface_inner())
+                    .when(!show_diffs, |h| {
+                        h.rounded_bl(crate::theme::radius::surface_inner())
+                            .rounded_br(crate::theme::radius::surface_inner())
+                    })
                     .justify_between()
                     .items_center()
                     .gap_2()
@@ -110,13 +111,9 @@ impl AgentCockpitApp {
                             .id(("toggle-mod-files-dd", turn.id))
                             .flex_1()
                             .min_w_0()
-                            .px_1()
-                            .py(ui_px(2.5))
-                            .rounded(crate::theme::radius::compact())
                             .items_center()
-                            .gap_2()
+                            .gap_1p5()
                             .cursor_pointer()
-                            .hover(move |s| s.bg(row_hover))
                             .tooltip(move |w, cx| make_wrapped_tooltip(toggle_tip.into(), w, cx))
                             .on_click(cx.listener(move |this, _, _, cx| {
                                 if let Some(th) = this.threads.iter_mut().find(|t| t.id == thread_id)
@@ -126,11 +123,11 @@ impl AgentCockpitApp {
                                 }
                                 cx.notify();
                             }))
-                            .child(Icon::new(LucideIconName::FileText).size(ui_px(13.)).text_color(muted))
+                            .child(Icon::new(LucideIconName::FileText).size(ui_px(12.5)).text_color(muted))
                             .child(
                                 div()
                                     .text_xs()
-                                    .font_weight(gpui::FontWeight::SEMIBOLD)
+                                    .font_weight(gpui::FontWeight::MEDIUM)
                                     .text_color(fg)
                                     .child(crate::i18n::t("Modified files", "Archivos modificados")),
                             )
@@ -140,7 +137,7 @@ impl AgentCockpitApp {
                                     .py(ui_px(0.5))
                                     .rounded_full()
                                     .bg(count_bg)
-                                    .text_size(ui_px(10.5))
+                                    .text_size(ui_px(10.))
                                     .font_weight(gpui::FontWeight::MEDIUM)
                                     .text_color(muted)
                                     .child(modified_count.to_string()),
@@ -148,7 +145,7 @@ impl AgentCockpitApp {
                             .when(total_add > 0, |r| {
                                 r.child(
                                     div()
-                                        .text_size(ui_px(11.))
+                                        .text_size(ui_px(10.))
                                         .font_weight(gpui::FontWeight::MEDIUM)
                                         .text_color(ok_col)
                                         .child(format!("+{total_add}")),
@@ -157,7 +154,7 @@ impl AgentCockpitApp {
                             .when(total_del > 0, |r| {
                                 r.child(
                                     div()
-                                        .text_size(ui_px(11.))
+                                        .text_size(ui_px(10.))
                                         .font_weight(gpui::FontWeight::MEDIUM)
                                         .text_color(err_col)
                                         .child(format!("-{total_del}")),
@@ -170,66 +167,65 @@ impl AgentCockpitApp {
                             .items_center()
                             .gap_1()
                             .child(
-                                h_flex()
-                                    .id(("card-review-right", turn.id))
-                                    .px_2()
-                                    .py(ui_px(3.5))
-                                    .rounded(crate::theme::radius::compact())
-                                    .bg(review_bg)
-                                    .items_center()
-                                    .gap_1p5()
-                                    .cursor_pointer()
-                                    .hover(move |s| s.bg(review_hover))
-                                    .tooltip(|w, cx| {
-                                        make_wrapped_tooltip(
-                                            crate::i18n::t(
-                                                "Open code review panel on the right",
-                                                "Abrir panel de code review a la derecha",
-                                            )
-                                            .into(),
-                                            w,
-                                            cx,
-                                        )
-                                    })
+                                Button::new(("card-review-right", turn.id))
+                                    .xsmall()
+                                    .ghost()
+                                    .icon(LucideIconName::PanelRightOpen)
+                                    .label(crate::i18n::t("Review", "Revisar"))
+                                    .tooltip(crate::i18n::t(
+                                        "Open code review panel on the right",
+                                        "Abrir panel de code review a la derecha",
+                                    ))
                                     .on_click(cx.listener(move |this, _, _, cx| {
                                         this.open_file_in_changes_panel(first_mod.clone(), cx);
-                                    }))
-                                    .child(Icon::new(LucideIconName::PanelRightOpen).size(ui_px(12.)).text_color(fg))
-                                    .child(
-                                        div()
-                                            .text_xs()
-                                            .font_weight(gpui::FontWeight::MEDIUM)
-                                            .text_color(fg)
-                                            .child(crate::i18n::t("Review", "Revisar")),
-                                    ),
+                                    })),
                             )
                             .child(
-                                h_flex()
-                                    .id(("toggle-mod-files-chev", turn.id))
-                                    .size(ui_px(26.))
-                                    .rounded(crate::theme::radius::compact())
-                                    .items_center()
-                                    .justify_center()
-                                    .cursor_pointer()
-                                    .hover(move |s| s.bg(row_hover))
-                                    .tooltip(move |w, cx| make_wrapped_tooltip(toggle_tip.into(), w, cx))
+                                Button::new(("copy-diffs-all", turn.id))
+                                    .xsmall()
+                                    .ghost()
+                                    .icon(LucideIconName::Copy)
+                                    .tooltip(crate::i18n::t(
+                                        "Copy changes report",
+                                        "Copiar reporte de cambios",
+                                    ))
                                     .on_click(cx.listener(move |this, _, _, cx| {
-                                        if let Some(th) = this.threads.iter_mut().find(|t| t.id == thread_id)
+                                        if let Some(th) =
+                                            this.threads.iter().find(|t| t.id == thread_id)
+                                            && let Some(tu) = th.turns.get(turn_ix)
+                                        {
+                                            let report = tu
+                                                .modified_files
+                                                .iter()
+                                                .map(|mf| match &mf.snippet {
+                                                    Some(sn) => format!("=== {} ===\n{sn}", mf.path),
+                                                    None => mf.path.clone(),
+                                                })
+                                                .collect::<Vec<_>>()
+                                                .join("\n\n");
+                                            cx.write_to_clipboard(gpui::ClipboardItem::new_string(report));
+                                        }
+                                    })),
+                            )
+                            .child(
+                                Button::new(("toggle-mod-files-chev", turn.id))
+                                    .xsmall()
+                                    .ghost()
+                                    .icon(if show_diffs {
+                                        LucideIconName::ChevronUp
+                                    } else {
+                                        LucideIconName::ChevronDown
+                                    })
+                                    .tooltip(toggle_tip)
+                                    .on_click(cx.listener(move |this, _, _, cx| {
+                                        if let Some(th) =
+                                            this.threads.iter_mut().find(|t| t.id == thread_id)
                                             && let Some(tu) = th.turns.get_mut(turn_ix)
                                         {
                                             tu.show_diffs = !tu.show_diffs;
                                         }
                                         cx.notify();
-                                    }))
-                                    .child(
-                                        Icon::new(if show_diffs {
-                                            LucideIconName::ChevronUp
-                                        } else {
-                                            LucideIconName::ChevronDown
-                                        })
-                                        .size(ui_px(12.5))
-                                        .text_color(muted),
-                                    ),
+                                    })),
                             ),
                     ),
             )
@@ -339,22 +335,13 @@ impl AgentCockpitApp {
                                             )
                                         })
                                         .child(
-                                            div()
-                                                .id(("row-review-file", turn.id * 64 + mf_ix))
-                                                .px_2()
-                                                .py(ui_px(2.))
-                                                .rounded(crate::theme::radius::compact())
-                                                .border_1()
-                                                .border_color(row_btn_border)
-                                                .cursor_pointer()
-                                                .text_size(ui_px(10.5))
-                                                .font_weight(gpui::FontWeight::MEDIUM)
-                                                .text_color(muted)
-                                                .hover(move |s| s.bg(review_hover).text_color(fg))
+                                            Button::new(("row-review-file", turn.id * 64 + mf_ix))
+                                                .xsmall()
+                                                .ghost()
+                                                .label(crate::i18n::t("Review", "Revisar"))
                                                 .on_click(cx.listener(move |this, _, _, cx| {
                                                     this.open_file_in_changes_panel(Some(row_review_path.clone()), cx);
-                                                }))
-                                                .child(crate::i18n::t("Review", "Revisar")),
+                                                })),
                                         ),
                                 )
                         })),
