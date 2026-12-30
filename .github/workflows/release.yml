@@ -179,7 +179,10 @@ jobs:
 
   build-macos-fallback:
     needs: [build-macos]
-    if: failure() && needs.build-macos.result == 'failure'
+    if: |
+      always() &&
+      !cancelled() &&
+      (needs.build-macos.result == 'failure' || needs.build-macos.result == 'cancelled')
     uses: ./.github/workflows/_build-macos.yml
     with:
       runner: macos-15
@@ -189,7 +192,11 @@ jobs:
 
   build-macos-retry:
     needs: [build-macos, build-macos-fallback]
-    if: failure() && needs.build-macos.result == 'failure' && needs.build-macos-fallback.result == 'failure'
+    if: |
+      always() &&
+      !cancelled() &&
+      (needs.build-macos.result == 'failure' || needs.build-macos.result == 'cancelled') &&
+      (needs.build-macos-fallback.result == 'failure' || needs.build-macos-fallback.result == 'cancelled')
     uses: ./.github/workflows/_build-macos.yml
     with:
       runner: macos-latest
@@ -200,10 +207,11 @@ jobs:
   build-macos-retry-macos15:
     needs: [build-macos, build-macos-fallback, build-macos-retry]
     if: |
-      failure() &&
-      needs.build-macos.result == 'failure' &&
-      needs.build-macos-fallback.result == 'failure' &&
-      needs.build-macos-retry.result == 'failure'
+      always() &&
+      !cancelled() &&
+      (needs.build-macos.result == 'failure' || needs.build-macos.result == 'cancelled') &&
+      (needs.build-macos-fallback.result == 'failure' || needs.build-macos-fallback.result == 'cancelled') &&
+      (needs.build-macos-retry.result == 'failure' || needs.build-macos-retry.result == 'cancelled')
     uses: ./.github/workflows/_build-macos.yml
     with:
       runner: macos-15
