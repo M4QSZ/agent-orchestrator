@@ -217,6 +217,8 @@ pub struct SavedThread {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub epoch_base_sha: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub needs_attention: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub attention_dismissed_turns: Option<usize>,
     #[serde(default)]
     pub turns: Vec<SavedTurn>,

@@ -911,6 +911,7 @@ impl AgentCockpitApp {
                         marathon: t.marathon.clone(),
                         compaction_anchor: t.compaction_anchor.clone(),
                         epoch_base_sha: t.epoch_base_sha.clone(),
+                        needs_attention: t.needs_attention.clone(),
                         attention_dismissed_turns: t.attention_dismissed_turns,
                         turns: Vec::new(),
                     });

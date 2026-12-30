@@ -68,6 +68,7 @@ fn dummy_thread(id: &str, title: &str, turns: Vec<SavedTurn>) -> SavedThread {
         marathon: None,
         compaction_anchor: None,
         epoch_base_sha: None,
+        needs_attention: None,
         attention_dismissed_turns: None,
         turns,
     }

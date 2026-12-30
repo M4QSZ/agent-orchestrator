@@ -25,9 +25,79 @@ use gpui::{
 
 use super::tooltip::remaining_color;
 
-// 60 FPS (16 ms) suaves para spinners, ondas y barras; el coste raíz queda acotado porque
-// cada micro-animación y los paneles hermanos viven en islas GPUI retenidas independientes.
-const SHARED_TICK_INTERVAL_MS: u64 = 16;
+// Cadencias adaptativas por clase de micro-animación + circuit-breaker en runtime.
+const CIRCUIT_BREAKER_DEGRADED_MS: u64 = 80;
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+pub(crate) enum AnimCadence {
+    /// Hover / scrubbing interactivo (~40 FPS).
+    Interactive = 25,
+    /// Spinners orbitales, ripples, barras de voz/audio y hover líquido (~30 FPS).
+    Smooth = 33,
+    /// Indicadores ambientales pequeños (12–16 px) en sidebar y pulsos en segundo plano (~20 FPS).
+    Ambient = 50,
+}
+
+static ANIM_CIRCUIT_BREAKER_FLOOR_MS: AtomicU64 = AtomicU64::new(0);
+
+/// Activa o desactiva la degradación de emergencia del ticker de animaciones (~12.5 FPS).
+pub(crate) fn set_anim_circuit_breaker(tripped: bool) {
+    let floor = if tripped {
+        CIRCUIT_BREAKER_DEGRADED_MS
+    } else {
+        0
+    };
+    ANIM_CIRCUIT_BREAKER_FLOOR_MS.store(floor, Ordering::Relaxed);
+}
+
+pub(crate) fn is_anim_circuit_breaker_active() -> bool {
+    ANIM_CIRCUIT_BREAKER_FLOOR_MS.load(Ordering::Relaxed) > 0
+}
+
+pub(crate) fn effective_anim_interval_ms(cadence: AnimCadence) -> u64 {
+    (cadence as u64).max(ANIM_CIRCUIT_BREAKER_FLOOR_MS.load(Ordering::Relaxed))
+}
+
+/// Estado puro del circuit-breaker de jank UI (2 ventanas calientes -> degrada; 1 sana -> recupera).
+#[derive(Debug, Clone, Copy, Default)]
+pub(crate) struct UiJankCircuitBreaker {
+    hot_streak: u8,
+    tripped: bool,
+}
+
+impl UiJankCircuitBreaker {
+    pub(crate) const HOT_REDRAWS_10S: u32 = 350;
+    pub(crate) const HOT_SLOW_FRAMES: u32 = 5;
+    pub(crate) const HEALTHY_REDRAWS_10S: u32 = 200;
+    pub(crate) const HEALTHY_SLOW_FRAMES: u32 = 1;
+
+    /// Evalúa una ventana de 10 s y devuelve `Some(true)` al dispararse o `Some(false)` al recuperarse.
+    pub(crate) fn record_window(&mut self, redraws_10s: u32, slow_frames: u32) -> Option<bool> {
+        let hot = redraws_10s > Self::HOT_REDRAWS_10S || slow_frames > Self::HOT_SLOW_FRAMES;
+        let healthy =
+            redraws_10s <= Self::HEALTHY_REDRAWS_10S && slow_frames <= Self::HEALTHY_SLOW_FRAMES;
+        if hot {
+            self.hot_streak = self.hot_streak.saturating_add(1);
+            if self.hot_streak >= 2 && !self.tripped {
+                self.tripped = true;
+                return Some(true);
+            }
+        } else if healthy {
+            self.hot_streak = 0;
+            if self.tripped {
+                self.tripped = false;
+                return Some(false);
+            }
+        } else {
+            self.hot_streak = 0;
+        }
+        None
+    }
+
+    pub(crate) fn is_tripped(self) -> bool {
+        self.tripped
+    }
+}
 
 pub(crate) fn shared_anim_elapsed_secs() -> f64 {
     anim_epoch().elapsed().as_secs_f64()
@@ -58,9 +128,16 @@ pub(crate) fn next_shared_anim_id() -> u64 {
     NEXT_ANIM_VIEW_ID.fetch_add(1, Ordering::Relaxed)
 }
 
+struct AnimSubscriber {
+    label: &'static str,
+    cadence: AnimCadence,
+    last_fired_ms: u64,
+    notify: Box<dyn Fn(&mut App) -> bool>,
+}
+
 #[derive(Default)]
 struct SharedAnimTicker {
-    subscribers: HashMap<u64, Box<dyn Fn(&mut App) -> bool>>,
+    subscribers: HashMap<u64, AnimSubscriber>,
     running: bool,
 }
 
@@ -69,24 +146,59 @@ thread_local! {
         RefCell::new(SharedAnimTicker::default());
 }
 
-/// Registers any GPUI view entity on the single shared phase-aligned animation ticker so
-/// spinners, equalizer bars, and timeline pulses coalesce into one wakeup per tick instead
-/// of running parallel unaligned timers that multiply root GPUI redraws.
-pub(crate) fn subscribe_shared_anim_entity<T: 'static>(id: u64, cx: &mut Context<T>) {
+/// Resume qué vistas están suscritas al ticker compartido (diagnóstico para el circuit-breaker).
+pub(crate) fn active_anim_subscriber_summary() -> String {
+    SHARED_ANIM_TICKER.with(|cell| {
+        let ticker = cell.borrow();
+        if ticker.subscribers.is_empty() {
+            return "none".to_string();
+        }
+        let mut counts: std::collections::BTreeMap<&'static str, usize> =
+            std::collections::BTreeMap::new();
+        for sub in ticker.subscribers.values() {
+            *counts.entry(sub.label).or_insert(0) += 1;
+        }
+        counts
+            .into_iter()
+            .map(|(k, v)| format!("{k}={v}"))
+            .collect::<Vec<_>>()
+            .join(", ")
+    })
+}
+
+/// Registers any GPUI view entity on the single shared phase-aligned animation ticker with an
+/// explicit diagnostic label and adaptive cadence (`Interactive`, `Smooth`, or `Ambient`).
+pub(crate) fn subscribe_shared_anim_entity_with<T: 'static>(
+    id: u64,
+    label: &'static str,
+    cadence: AnimCadence,
+    cx: &mut Context<T>,
+) {
     let weak = cx.weak_entity();
+    let now_ms = anim_epoch().elapsed().as_millis() as u64;
     let should_spawn = SHARED_ANIM_TICKER.with(|cell| {
         let mut ticker = cell.borrow_mut();
-        ticker.subscribers.insert(
-            id,
-            Box::new(move |app: &mut App| {
-                if let Some(entity) = weak.upgrade() {
-                    entity.update(app, |_, cx| cx.notify());
-                    true
-                } else {
-                    false
-                }
-            }),
-        );
+        if let Some(existing) = ticker.subscribers.get_mut(&id) {
+            existing.label = label;
+            existing.cadence = cadence;
+        } else {
+            ticker.subscribers.insert(
+                id,
+                AnimSubscriber {
+                    label,
+                    cadence,
+                    last_fired_ms: now_ms,
+                    notify: Box::new(move |app: &mut App| {
+                        if let Some(entity) = weak.upgrade() {
+                            entity.update(app, |_, cx| cx.notify());
+                            true
+                        } else {
+                            false
+                        }
+                    }),
+                },
+            );
+        }
         if ticker.running {
             false
         } else {
@@ -97,48 +209,73 @@ pub(crate) fn subscribe_shared_anim_entity<T: 'static>(id: u64, cx: &mut Context
     if should_spawn {
         cx.spawn(async move |_weak, cx| {
             loop {
+                let tick_interval_ms = SHARED_ANIM_TICKER.with(|cell| {
+                    let ticker = cell.borrow();
+                    ticker
+                        .subscribers
+                        .values()
+                        .map(|s| effective_anim_interval_ms(s.cadence))
+                        .min()
+                        .unwrap_or(effective_anim_interval_ms(AnimCadence::Ambient))
+                });
                 let delay_ms = next_aligned_tick_delay_ms(
                     anim_epoch().elapsed().as_millis() as u64,
-                    SHARED_TICK_INTERVAL_MS,
+                    tick_interval_ms,
                 );
                 cx.background_executor()
                     .timer(Duration::from_millis(delay_ms))
                     .await;
                 let keep_running = cx.update(|app| {
-                    let ids: Vec<u64> = SHARED_ANIM_TICKER.with(|cell| {
+                    let fire_now_ms = anim_epoch().elapsed().as_millis() as u64;
+                    let due_ids: Vec<u64> = SHARED_ANIM_TICKER.with(|cell| {
                         let mut ticker = cell.borrow_mut();
                         if ticker.subscribers.is_empty() {
                             ticker.running = false;
                             return Vec::new();
                         }
-                        ticker.subscribers.keys().copied().collect()
+                        ticker
+                            .subscribers
+                            .iter()
+                            .filter(|(_, sub)| {
+                                fire_now_ms.saturating_sub(sub.last_fired_ms) + 2
+                                    >= effective_anim_interval_ms(sub.cadence)
+                            })
+                            .map(|(&id, _)| id)
+                            .collect()
                     });
-                    if ids.is_empty() {
-                        return false;
+                    if due_ids.is_empty() {
+                        return SHARED_ANIM_TICKER.with(|cell| {
+                            let mut ticker = cell.borrow_mut();
+                            if ticker.subscribers.is_empty() {
+                                ticker.running = false;
+                                false
+                            } else {
+                                true
+                            }
+                        });
                     }
-                    // Extract callbacks before invoking `entity.update` so re-entrant
+                    // Extract due subscribers before invoking `entity.update` so re-entrant
                     // subscribe/unsubscribe calls inside render/drop never borrow-conflict.
-                    let mut batch: Vec<(u64, Box<dyn Fn(&mut App) -> bool>)> =
-                        Vec::with_capacity(ids.len());
+                    let mut batch: Vec<(u64, AnimSubscriber)> = Vec::with_capacity(due_ids.len());
                     SHARED_ANIM_TICKER.with(|cell| {
                         let mut ticker = cell.borrow_mut();
-                        for id in ids {
-                            if let Some(cb) = ticker.subscribers.remove(&id) {
-                                batch.push((id, cb));
+                        for id in due_ids {
+                            if let Some(sub) = ticker.subscribers.remove(&id) {
+                                batch.push((id, sub));
                             }
                         }
                     });
-                    let mut alive: Vec<(u64, Box<dyn Fn(&mut App) -> bool>)> =
-                        Vec::with_capacity(batch.len());
-                    for (id, cb) in batch {
-                        if cb(app) {
-                            alive.push((id, cb));
+                    let mut alive: Vec<(u64, AnimSubscriber)> = Vec::with_capacity(batch.len());
+                    for (id, mut sub) in batch {
+                        sub.last_fired_ms = fire_now_ms;
+                        if (sub.notify)(app) {
+                            alive.push((id, sub));
                         }
                     }
                     SHARED_ANIM_TICKER.with(|cell| {
                         let mut ticker = cell.borrow_mut();
-                        for (id, cb) in alive {
-                            ticker.subscribers.entry(id).or_insert(cb);
+                        for (id, sub) in alive {
+                            ticker.subscribers.entry(id).or_insert(sub);
                         }
                         if ticker.subscribers.is_empty() {
                             ticker.running = false;
@@ -186,6 +323,7 @@ impl Drop for IsolatedAnimView {
 
 impl Render for IsolatedAnimView {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let spec = self.spec.get();
         let paused = !window.is_window_active()
             || cx.reduce_motion()
             || crate::tray::is_hidden_in_tray();
@@ -193,11 +331,16 @@ impl Render for IsolatedAnimView {
             unsubscribe_shared_anim(self.id);
             0.0
         } else {
-            subscribe_shared_anim_entity(self.id, cx);
+            let (label, cadence) = match spec {
+                AnimKind::OrbitalArc { .. } => ("orbital_arc", AnimCadence::Smooth),
+                AnimKind::ThinkingRipple { .. } => ("thinking_ripple", AnimCadence::Smooth),
+                AnimKind::SidebarEqBars { .. } => ("sidebar_eq_bars", AnimCadence::Ambient),
+            };
+            subscribe_shared_anim_entity_with(self.id, label, cadence, cx);
             anim_epoch().elapsed().as_secs_f64()
         };
 
-        match self.spec.get() {
+        match spec {
             AnimKind::OrbitalArc {
                 size,
                 color,

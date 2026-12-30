@@ -117,9 +117,9 @@ impl AgentCockpitApp {
                         }
                         self.sync_discovered_models_async(cx);
                     }
-                    if !is_active
-                        && let Some(th) = self.threads.iter_mut().find(|t| t.id == t_id)
-                    {
+                    let _ = is_active;
+                    if let Some(th) = self.threads.iter_mut().find(|t| t.id == t_id) {
+                        th.attention_dismissed_turns = None;
                         th.needs_attention = Some("Error".into());
                     }
                     self.sync_tray_attention_badge();

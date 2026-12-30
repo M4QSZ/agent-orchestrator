@@ -162,7 +162,19 @@ impl Render for TimelineAdaptiveBarsView {
         let frame = self.animator.step(&spec.slots, config, input, dt);
 
         if window_active && !reduce_motion && frame.animating {
-            crate::usage_ring::subscribe_shared_anim_entity(self.anim_id, cx);
+            let cadence = if spec.hovered {
+                crate::usage_ring::AnimCadence::Interactive
+            } else if spec.voice != VoiceActivity::Idle || system_active {
+                crate::usage_ring::AnimCadence::Smooth
+            } else {
+                crate::usage_ring::AnimCadence::Ambient
+            };
+            crate::usage_ring::subscribe_shared_anim_entity_with(
+                self.anim_id,
+                "timeline_bars",
+                cadence,
+                cx,
+            );
         } else {
             crate::usage_ring::unsubscribe_shared_anim(self.anim_id);
         }

@@ -91,11 +91,23 @@ jobs:
         with:
           cache-on-failure: true
 
+      - name: Check UI performance guardrails
+        shell: bash
+        run: |
+          if command -v python3 >/dev/null 2>&1; then
+            python3 scripts/check_ui_perf_guardrails.py
+          else
+            python scripts/check_ui_perf_guardrails.py
+          fi
+
       - name: Run core, predictive, cli-shims & runtime unit tests
         run: cargo test -p orchestrator-core -p cockpit-predictive -p cockpit-cli-shims -p orchestrator-runtime --lib
 
       - name: Check desktop UI binary and unit tests (no heavy link)
         run: cargo check -p orchestrator-ui --tests
+
+      - name: Run GPUI retained-rendering regression tests (headless TestApp)
+        run: cargo test -p orchestrator-ui --bin orchestrator-ui perf_retention -- --nocapture
 
   license-check:
     runs-on: ubuntu-latest

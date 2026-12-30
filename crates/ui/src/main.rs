@@ -438,8 +438,11 @@ fn main() {
                         true
                     }
                 });
+                // Mount `AppRootShell` (not `AgentCockpitApp`) as the root GPUI view so descendant
+                // micro-animations never mark the model entity dirty across sibling retained islands.
+                let root_shell = cx.new(|_| crate::app::AppRootShell::new(app_entity));
                 // The app paints its own backdrop, including transparent glass and WebView areas.
-                cx.new(|cx| gpui_kit::base::Root::new(app_entity, window, cx).bg(gpui::transparent_black()))
+                cx.new(|cx| gpui_kit::base::Root::new(root_shell, window, cx).bg(gpui::transparent_black()))
             })
             .expect("Failed to open main window");
 

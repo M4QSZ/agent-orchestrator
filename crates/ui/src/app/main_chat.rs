@@ -514,10 +514,48 @@ impl AgentCockpitApp {
         }
     }
 
+    pub(in crate::app) fn render_chat_feed_island(
+        &self,
+        thread_id: ThreadId,
+        left_gutter: f32,
+        right_gutter: f32,
+        has_top_tasks_bar: bool,
+        scrim_alpha: f32,
+        cx: &mut Context<Self>,
+    ) -> gpui::AnyElement {
+        let Some(thread) = self.threads.iter().find(|t| t.id == thread_id) else {
+            return div().into_any_element();
+        };
+        let bg_opaque = gpui::Hsla {
+            alpha: 1.0,
+            ..cx.theme().background
+        };
+        let pet_top_scrim =
+            (scrim_alpha > 0.001).then(|| chat_scrim(bg_opaque, scrim_alpha, 24., true));
+        let feed = self.render_messages_feed(
+            thread,
+            left_gutter,
+            right_gutter,
+            has_top_tasks_bar,
+            cx,
+        );
+        div()
+            .relative()
+            .size_full()
+            .min_w_0()
+            .min_h_0()
+            .flex()
+            .flex_col()
+            .child(feed)
+            .when_some(pet_top_scrim, |el, scrim| el.child(scrim))
+            .into_any_element()
+    }
+
     pub(in crate::app) fn render_main_chat(
         &self,
         chat_area_width: f32,
         viewport_height: f32,
+        use_sub_islands: bool,
         cx: &mut Context<Self>,
     ) -> impl IntoElement {
         if let Some(hub_dir) = self.project_hub_dir.clone() {
@@ -688,26 +726,27 @@ impl AgentCockpitApp {
                                     scrolled_px,
                                     chat_translucent || self.has_wallpaper(),
                                 );
-                                let pet_top_scrim = (scrim_alpha > 0.001)
-                                    .then(|| chat_scrim(bg_opaque, scrim_alpha, 24., true));
-                                let feed = self.render_messages_feed(
-                                    thread,
-                                    left_gutter,
-                                    gutter,
-                                    active_tasks_tid.is_some() || thread.is_assistant_bot,
-                                    cx,
-                                );
-                                let wrapped_feed = div()
-                                    .relative()
-                                    .size_full()
-                                    .min_w_0()
-                                    .min_h_0()
-                                    .flex()
-                                    .flex_col()
-                                    .child(feed)
-                                    .when_some(pet_top_scrim, |el, scrim| el.child(scrim));
+                                let has_top_tasks_bar =
+                                    active_tasks_tid.is_some() || thread.is_assistant_bot;
                                 if animate_dock_settle {
-                                    wrapped_feed
+                                    let pet_top_scrim = (scrim_alpha > 0.001)
+                                        .then(|| chat_scrim(bg_opaque, scrim_alpha, 24., true));
+                                    let feed = self.render_messages_feed(
+                                        thread,
+                                        left_gutter,
+                                        gutter,
+                                        has_top_tasks_bar,
+                                        cx,
+                                    );
+                                    div()
+                                        .relative()
+                                        .size_full()
+                                        .min_w_0()
+                                        .min_h_0()
+                                        .flex()
+                                        .flex_col()
+                                        .child(feed)
+                                        .when_some(pet_top_scrim, |el, scrim| el.child(scrim))
                                         .with_spring(
                                             ("chat-first-feed-in", anim_seq),
                                             gpui::SpringAnimation::new(dock_settle_spring())
@@ -719,8 +758,33 @@ impl AgentCockpitApp {
                                             },
                                         )
                                         .into_any_element()
+                                } else if use_sub_islands {
+                                    div()
+                                        .relative()
+                                        .flex_1()
+                                        .w_full()
+                                        .min_w_0()
+                                        .min_h_0()
+                                        .child(self.view_islands.chat_feed(
+                                            view_islands::ChatFeedIslandProps {
+                                                thread_id: Some(thread.id),
+                                                left_gutter_bits: left_gutter.to_bits(),
+                                                right_gutter_bits: gutter.to_bits(),
+                                                has_top_tasks_bar,
+                                                scrim_alpha_bits: scrim_alpha.to_bits(),
+                                            },
+                                            cx,
+                                        ))
+                                        .into_any_element()
                                 } else {
-                                    wrapped_feed.into_any_element()
+                                    self.render_chat_feed_island(
+                                        thread.id,
+                                        left_gutter,
+                                        gutter,
+                                        has_top_tasks_bar,
+                                        scrim_alpha,
+                                        cx,
+                                    )
                                 }
                             } else {
                                 // Empty Chat (regular AND Assistant Chat): cleanly centered both
@@ -772,6 +836,30 @@ impl AgentCockpitApp {
                                 )
                             })
                             .when(has_turns, |view| {
+                                let dock_child: gpui::AnyElement =
+                                    if use_sub_islands && !animate_dock_settle {
+                                        div()
+                                            .w_full()
+                                            .min_w_0()
+                                            .max_w(ui_px(780.))
+                                            .child(self.view_islands.composer_dock(
+                                                view_islands::ComposerDockIslandProps {
+                                                    popup_below: false,
+                                                    scrolled_up,
+                                                    chat_area_w_bits: chat_area_width.to_bits(),
+                                                },
+                                                cx,
+                                            ))
+                                            .into_any_element()
+                                    } else {
+                                        self.render_composer_dock(
+                                            false,
+                                            scrolled_up,
+                                            chat_area_width,
+                                            cx,
+                                        )
+                                        .into_any_element()
+                                    };
                                 let dock = v_flex()
                                     .absolute()
                                     .left_0()
@@ -783,7 +871,7 @@ impl AgentCockpitApp {
                                     .px(dock_px)
                                     .pb(ui_px(8.))
                                     .pt_1p5()
-                                    .child(self.render_composer_dock(false, scrolled_up, chat_area_width, cx));
+                                    .child(dock_child);
                                 let dock_el = if animate_dock_settle {
                                     dock.with_spring(
                                         ("composer-dock-settle", anim_seq),
@@ -817,7 +905,29 @@ impl AgentCockpitApp {
                     }),
             )
             .when_some(show_timeline, |row, thread| {
-                row.child(self.render_chat_timeline(thread, rail_width, viewport_height, cx))
+                let timeline_el: gpui::AnyElement = if use_sub_islands {
+                    self.view_islands.chat_timeline(
+                        view_islands::ChatTimelineIslandProps {
+                            thread_id: Some(thread.id),
+                            rail_width_bits: rail_width.to_bits(),
+                            viewport_height_bits: viewport_height.to_bits(),
+                        },
+                        cx,
+                    )
+                } else {
+                    self.render_chat_timeline(thread, rail_width, viewport_height, cx)
+                        .into_any_element()
+                };
+                row.child(
+                    div()
+                        .absolute()
+                        .left(ui_px(8.))
+                        .top(ui_px(56.))
+                        .bottom(ui_px(56.))
+                        .w(ui_px(rail_width))
+                        .min_h_0()
+                        .child(timeline_el),
+                )
             })
             .into_any_element()
     }

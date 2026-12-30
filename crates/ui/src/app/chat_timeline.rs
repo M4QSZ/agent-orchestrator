@@ -370,11 +370,8 @@ impl AgentCockpitApp {
                 cx.stop_propagation();
                 cx.notify();
             }))
-            .absolute()
-            .left(ui_px(8.))
-            .top(ui_px(56.))
-            .bottom(ui_px(56.))
-            .w(ui_px(rail_width))
+            .relative()
+            .size_full()
             .min_h_0()
             .items_start()
             .justify_center()

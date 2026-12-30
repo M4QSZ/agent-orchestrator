@@ -1,39 +1,64 @@
 use super::*;
 
 impl AgentCockpitApp {
-    fn is_folder_usable_cached(&self, folder: &PathBuf) -> bool {
+    fn is_folder_usable_cached(&self, folder: &PathBuf, cx: &mut Context<Self>) -> bool {
         const TTL: std::time::Duration = std::time::Duration::from_secs(10);
         let now = std::time::Instant::now();
-        let mut cache = self.folder_usable_cache.borrow_mut();
-        if let Some(&(usable, checked_at)) = cache.get(folder)
+        let cached_entry = {
+            let mut cache = self.folder_usable_cache.borrow_mut();
+            if cache.len() >= 128 {
+                cache.retain(|_, &mut (_, ts)| now.saturating_duration_since(ts) < TTL);
+                if cache.len() >= 128 {
+                    cache.clear();
+                }
+            }
+            cache.get(folder).copied()
+        };
+        if let Some((usable, checked_at)) = cached_entry
             && now.saturating_duration_since(checked_at) < TTL
         {
             return usable;
         }
-        if cache.len() >= 128 {
-            cache.retain(|_, &mut (_, ts)| now.saturating_duration_since(ts) < TTL);
-            if cache.len() >= 128 {
-                cache.clear();
-            }
+        let current_val = cached_entry.map_or(true, |(u, _)| u);
+        if self.folder_usable_probing.borrow_mut().insert(folder.clone()) {
+            let path = folder.clone();
+            let weak = cx.weak_entity();
+            cx.spawn(async move |_this, cx| {
+                let probe_path = path.clone();
+                let usable = cx
+                    .background_executor()
+                    .spawn(async move { usable_working_dir(&probe_path) })
+                    .await;
+                let _ = weak.update(cx, |this, cx| {
+                    this.folder_usable_probing.borrow_mut().remove(&path);
+                    let prev = this
+                        .folder_usable_cache
+                        .borrow_mut()
+                        .insert(path, (usable, std::time::Instant::now()))
+                        .map_or(true, |(u, _)| u);
+                    if prev != usable {
+                        cx.notify();
+                    }
+                });
+            })
+            .detach();
         }
-        let usable = usable_working_dir(folder);
-        cache.insert(folder.clone(), (usable, now));
-        usable
+        current_val
     }
 
     #[allow(clippy::too_many_arguments)]
-    pub(in crate::app) fn render_sidebar_project_folder(
+    pub(in crate::app) fn render_sidebar_project_folder_header(
         &self,
         f_ix: usize,
         folder: PathBuf,
-        section_id: Option<String>,
-        pos_in_group: usize,
-        group_len: usize,
+        total_in_folder: usize,
+        unread_ready: usize,
+        any_error: bool,
+        any_running: bool,
+        count: usize,
         can_close_project: bool,
-        is_dark: bool,
         row_hover_bg: gpui::Rgba,
         muted: gpui::Hsla,
-        folder_buckets: &HashMap<&Path, FolderThreadBucket<'_>>,
         cx: &mut Context<Self>,
     ) -> gpui::AnyElement {
         let lang = self.ui_language;
@@ -43,23 +68,13 @@ impl AgentCockpitApp {
             .filter(|s| !s.is_empty())
             .unwrap_or_else(|| folder.display().to_string());
         let folder_path_tip = folder.display().to_string();
-        let folder_missing = !self.is_folder_usable_cached(&folder);
+        let folder_missing = !self.is_folder_usable_cached(&folder, cx);
         let collapsed = self.collapsed_folders.contains(&folder);
         let is_cur_folder = self.working_dir == folder;
         let is_expanded = !collapsed;
 
-        let bucket = folder_buckets.get(folder.as_path());
-        let folder_threads: &[&ChatThread] = bucket.map_or(&[], |b| b.threads.as_slice());
-        let total_in_folder = bucket.map_or(0, |b| b.total_in_folder);
-        let unread_ready = bucket.map_or(0, |b| b.unread_ready);
-        let any_error = bucket.is_some_and(|b| b.any_error);
-        let any_running = bucket.is_some_and(|b| b.any_running);
-        let count = folder_threads.len();
-        let show_all_in_folder = self.expanded_folder_all.contains(&folder);
-        let visible_limit = 7usize;
         let project_icon = self.spaces.project_icons.get(folder.to_string_lossy().as_ref())
             .and_then(|key| crate::app::spaces::project_glyph(key));
-        let f_more = folder.clone();
         let f_toggle = folder.clone();
         let f_dbl = folder.clone();
         let f_pin = folder.clone();
@@ -71,7 +86,6 @@ impl AgentCockpitApp {
         let f_drop = folder.clone();
         let f_drop_proj = folder.clone();
         let is_pinned_folder = self.pinned_projects.contains(&folder);
-        let _ = (section_id, pos_in_group, group_len);
         let drag_folder_payload = DraggedProjectFolder {
             path: folder.clone(),
             name: folder_name.clone(),
@@ -85,10 +99,7 @@ impl AgentCockpitApp {
         let err_dot_col = pal.err;
         let is_folder_hovered = self.hovered_folder_ix == Some(f_ix);
 
-        v_flex()
-            .gap(ui_px(crate::theme::controls::ROW_GAP))
-            .child(
-                h_flex()
+        h_flex()
                     .id(("folder-grp", f_ix))
                     .child(crate::pet_surfaces::edge(("folder-grp", f_ix)))
                     .relative()
@@ -416,68 +427,7 @@ impl AgentCockpitApp {
                                 )
                             }),
                         )
-                    }),
-            )
-            // Hijos de la carpeta indentados limpiamente sin línea vertical.
-            .when(is_expanded && count > 0, |grp| {
-                let visible_iter: Vec<&ChatThread> = if show_all_in_folder {
-                    folder_threads.to_vec()
-                } else {
-                    let mut shown: Vec<&ChatThread> =
-                        folder_threads.iter().copied().take(visible_limit).collect();
-                    if let Some(active_id) = self.active_thread
-                        && !shown.iter().any(|t| t.id == active_id)
-                        && let Some(active_th) =
-                            folder_threads.iter().copied().find(|t| t.id == active_id)
-                    {
-                        shown.push(active_th);
-                    }
-                    shown
-                };
-                let hidden_count = if show_all_in_folder {
-                    0
-                } else {
-                    count.saturating_sub(visible_iter.len())
-                };
-                grp.child(
-                    v_flex()
-                        .pl(ui_px(14.))
-                        .mt(ui_px(1.5))
-                        .mb(ui_px(3.))
-                        .gap(ui_px(crate::theme::controls::ROW_GAP))
-                        .children(visible_iter.into_iter().map(|t| {
-                            self.render_sidebar_thread_row(t, 1, is_dark, cx)
-                        }))
-                        .when(hidden_count > 0 || (show_all_in_folder && count > visible_limit), |list| {
-                            list.child(
-                                div()
-                                    .id(("folder-toggle-all", f_ix))
-                                    .px_3()
-                                    .py(ui_px(3.5))
-                                    .rounded_full()
-                                    .cursor_pointer()
-                                    .text_size(ui_px(10.))
-                                    .text_color(gpui::Hsla { alpha: 0.65, ..muted })
-                                    .hover(move |s| s.bg(row_hover_bg))
-                                    .on_click(cx.listener(move |this, _, _, cx| {
-                                        if !this.expanded_folder_all.remove(&f_more) {
-                                            this.expanded_folder_all.insert(f_more.clone());
-                                        }
-                                        cx.notify();
-                                    }))
-                                    .child(if hidden_count > 0 {
-                                        if lang == crate::i18n::UiLanguage::En {
-                                            format!("Show all ({count})")
-                                        } else {
-                                            format!("Ver todos ({count})")
-                                        }
-                                    } else {
-                                        crate::i18n::tr(lang, "Show less", "Mostrar menos").to_string()
-                                    }),
-                            )
-                        }),
-                )
-            })
-            .into_any_element()
+                    })
+                    .into_any_element()
     }
 }

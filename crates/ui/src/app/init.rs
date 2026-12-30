@@ -1530,6 +1530,7 @@ impl AgentCockpitApp {
             unseen_bug_count: 0,
             expanded_failures: HashSet::new(),
             ui_jank_state: std::cell::RefCell::new((std::time::Instant::now(), 0, 0, 0)),
+            ui_jank_breaker: std::cell::RefCell::new(crate::usage_ring::UiJankCircuitBreaker::default()),
             delegation_logged: HashSet::new(),
             pair_check: PairCheck::Idle,
             pair_origin: None,
@@ -1564,6 +1565,8 @@ impl AgentCockpitApp {
             draft_was_empty: restored_input_text.trim().is_empty(),
             copy_parts_cache: std::cell::RefCell::new(HashMap::new()),
             folder_usable_cache: std::cell::RefCell::new(HashMap::new()),
+            folder_usable_probing: std::cell::RefCell::new(HashSet::new()),
+            sidebar_cache: sidebar_cache::SidebarProjectionCache::new(),
             steps_scroll_handles: std::cell::RefCell::new(HashMap::new()),
             _input_sub,
             _keystroke_sub,
@@ -1992,6 +1995,7 @@ impl AgentCockpitApp {
             app.publish_remote_snapshot_if_due(cx);
         }
         app.boot_recover_chat_relays(cx);
+        app.sync_tray_attention_badge();
         app
     }
 

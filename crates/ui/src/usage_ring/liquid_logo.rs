@@ -19,7 +19,7 @@ use gpui::{
 use crate::readability::ui_px;
 
 use super::animations::{
-    next_shared_anim_id, shared_anim_elapsed_secs, subscribe_shared_anim_entity,
+    AnimCadence, next_shared_anim_id, shared_anim_elapsed_secs, subscribe_shared_anim_entity_with,
     unsubscribe_shared_anim,
 };
 
@@ -510,7 +510,7 @@ impl Render for LiquidLogoView {
             unsubscribe_shared_anim(self.id);
             0
         } else {
-            subscribe_shared_anim_entity(self.id, cx);
+            subscribe_shared_anim_entity_with(self.id, "liquid_logo", AnimCadence::Smooth, cx);
             let phase = (shared_anim_elapsed_secs() / HOVER_PERIOD_SECS).fract() as f32;
             ((phase * WAVE_LOOP_FRAMES as f32).floor() as u8) % WAVE_LOOP_FRAMES
         };

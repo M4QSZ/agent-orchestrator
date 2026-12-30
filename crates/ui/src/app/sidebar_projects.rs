@@ -30,16 +30,6 @@ pub(in crate::app) use ordering::{
     reorder_unassigned_project,
 };
 
-/// Pre-aggregated per-folder sidebar thread slice & badges computed in a single `self.threads` pass.
-#[derive(Default)]
-pub(in crate::app) struct FolderThreadBucket<'a> {
-    pub(in crate::app) threads: Vec<&'a ChatThread>,
-    pub(in crate::app) total_in_folder: usize,
-    pub(in crate::app) unread_ready: usize,
-    pub(in crate::app) any_error: bool,
-    pub(in crate::app) any_running: bool,
-}
-
 impl AgentCockpitApp {
     pub(in crate::app) fn reveal_project_in_sidebar(&mut self, dir: &Path) {
         expand_project_and_section(dir, &mut self.collapsed_folders, &mut self.project_sections);

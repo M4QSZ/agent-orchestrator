@@ -42,3 +42,6 @@ objc2-foundation = { version = "0.3", default-features = false, features = ["NSP
 
 [target.'cfg(target_os = "linux")'.dependencies]
 x11rb = "0.13"
+
+[dev-dependencies]
+gpui = { package = "gpui-ce", version = "0.3.0", features = ["test-support"] }

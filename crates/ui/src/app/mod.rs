@@ -162,6 +162,7 @@ mod runtime_events_usage;
 mod spaces;
 mod persistence_mode;
 mod sidebar;
+mod sidebar_cache;
 mod sidebar_footer;
 mod sidebar_footer_menu;
 mod sidebar_projects;
@@ -200,6 +201,8 @@ mod worktree_drawer;
 #[cfg(test)]
 mod copy_tests;
 #[cfg(test)]
+mod perf_retention_tests;
+#[cfg(test)]
 mod queue_tests;
 
 use self::cockpit_button::{Button, Clipboard};
@@ -226,8 +229,9 @@ use self::ui_primitives::*;
 use self::usage_grid::*;
 use self::window_chrome::*;
 
-/// Estado principal de la ventana de Cockpit exportado hacia `main.rs`.
+/// Estado principal de la ventana de Cockpit y vista raíz `AppRootShell` exportados hacia `main.rs`.
 pub use self::state::AgentCockpitApp;
+pub use self::view_islands::AppRootShell;
 use self::state::PreviewTab;
 
 /// Clave estable de copiado para tablas Markdown usada desde `markdown_table.rs`.

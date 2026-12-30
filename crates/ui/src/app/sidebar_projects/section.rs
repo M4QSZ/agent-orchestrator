@@ -2,45 +2,36 @@ use super::*;
 
 impl AgentCockpitApp {
     #[allow(clippy::too_many_arguments)]
-    pub(in crate::app) fn render_sidebar_project_section(
+    pub(in crate::app) fn render_sidebar_project_section_header(
         &self,
         s_ix: usize,
-        total_sections: usize,
-        section: &ProjectSection,
-        section_folders: Vec<(usize, PathBuf)>,
-        can_close_project: bool,
-        is_dark: bool,
+        section_id: String,
+        name: String,
+        proj_count: usize,
+        is_collapsed: bool,
         row_hover_bg: gpui::Rgba,
         muted: gpui::Hsla,
-        folder_buckets: &HashMap<&Path, FolderThreadBucket<'_>>,
         cx: &mut Context<Self>,
     ) -> gpui::AnyElement {
         let lang = self.ui_language;
-        let pal = crate::theme::current_palette();
-        let sec_id = section.id.clone();
+        let sec_id = section_id;
         let sec_id_toggle = sec_id.clone();
         let sec_id_hover = sec_id.clone();
         let sec_id_drop = sec_id.clone();
         let sec_id_drop_sec = sec_id.clone();
         let sec_id_rename = sec_id.clone();
         let sec_id_del = sec_id.clone();
-        let sec_name = section.name.clone();
+        let sec_name = name;
+        let is_renaming = self.renaming_section.as_deref() == Some(sec_id.as_str());
         let drag_section_payload = DraggedProjectSection {
             section_id: sec_id,
             name: sec_name.clone(),
         };
-        let _ = total_sections;
-        let is_collapsed = section.collapsed;
-        let is_renaming = self.renaming_section.as_deref() == Some(section.id.as_str());
-        let proj_count = section_folders.len();
         let section_label_col = gpui::Hsla { alpha: 0.78, ..muted };
 
-        v_flex()
-            .gap(ui_px(crate::theme::controls::ROW_GAP))
-            .mt(ui_px(3.))
-            .child(
-                h_flex()
+        h_flex()
                     .id(("proj-sec-hdr", s_ix))
+                    .mt(ui_px(3.))
                     .child(crate::pet_surfaces::edge(("proj-sec-hdr", s_ix)))
                     .relative()
                     .h(ui_px(crate::theme::controls::HEADER_CTRL_SIZE))
@@ -219,59 +210,7 @@ impl AgentCockpitApp {
                                         })),
                                 ),
                         )
-                    }),
-            )
-            .when(!is_collapsed, |col| {
-                if section_folders.is_empty() {
-                    let drop_id_empty = section.id.clone();
-                    col.child(
-                        div()
-                            .id(("proj-sec-empty", s_ix))
-                            .ml(ui_px(12.))
-                            .px_3()
-                            .py(ui_px(4.))
-                            .rounded_full()
-                            .border_1()
-                            .border_color(pal.hairline)
-                            .text_size(ui_px(10.))
-                            .text_color(gpui::Hsla { alpha: 0.55, ..muted })
-                            .drag_over::<DraggedProjectFolder>(|style, _, _, cx| {
-                                style
-                                    .bg(cx.theme().primary.opacity(0.16))
-                                    .border_color(cx.theme().primary)
-                            })
-                            .on_drop(cx.listener(move |this, dragged: &DraggedProjectFolder, _, cx| {
-                                this.assign_project_to_section(&dragged.path, Some(&drop_id_empty), cx);
-                            }))
-                            .child(crate::i18n::tr(
-                                lang,
-                                "Drop a project here",
-                                "Arrastra un proyecto aquí",
-                            )),
-                    )
-                } else {
-                    let sec_id_for_items = section.id.clone();
-                    col.child(
-                        v_flex()
-                            .gap(ui_px(crate::theme::controls::ROW_GAP))
-                            .children(section_folders.into_iter().enumerate().map(|(p_ix, (f_ix, folder))| {
-                                self.render_sidebar_project_folder(
-                                    f_ix,
-                                    folder,
-                                    Some(sec_id_for_items.clone()),
-                                    p_ix,
-                                    proj_count,
-                                    can_close_project,
-                                    is_dark,
-                                    row_hover_bg,
-                                    muted,
-                                    folder_buckets,
-                                    cx,
-                                )
-                            })),
-                    )
-                }
-            })
+                    })
             .into_any_element()
     }
 }

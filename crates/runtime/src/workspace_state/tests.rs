@@ -161,6 +161,7 @@ fn saves_and_restores_projects_drafts_and_queue_atomically() {
             marathon: None,
             compaction_anchor: None,
             epoch_base_sha: None,
+            needs_attention: None,
             attention_dismissed_turns: None,
             turns: [
                 "Rate limit reached on OTPM; try again in 23s",
@@ -298,6 +299,7 @@ fn compact_state_trims_old_turns_and_preserves_recent_four() {
             marathon: None,
             compaction_anchor: None,
             epoch_base_sha: None,
+            needs_attention: None,
             attention_dismissed_turns: None,
             turns: (0..6).map(make_turn).collect(),
         }],

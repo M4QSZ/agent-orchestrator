@@ -71,9 +71,29 @@ fn write(
     atomic_write_bytes(&file, &data).is_ok()
 }
 
+fn incident_io_tx() -> &'static std::sync::mpsc::SyncSender<(&'static str, &'static str, Option<i32>)> {
+    static TX: std::sync::OnceLock<
+        std::sync::mpsc::SyncSender<(&'static str, &'static str, Option<i32>)>,
+    > = std::sync::OnceLock::new();
+    TX.get_or_init(|| {
+        let (tx, rx) =
+            std::sync::mpsc::sync_channel::<(&'static str, &'static str, Option<i32>)>(256);
+        let _ = std::thread::Builder::new()
+            .name("cockpit-incident-io".into())
+            .spawn(move || {
+                let base = app_data_dir();
+                while let Ok((area, code, exit)) = rx.recv() {
+                    let _ = write(&base, area, code, 0, exit);
+                }
+            });
+        tx
+    })
+}
+
 pub(crate) fn capture(area: &'static str, code: &'static str, exit: Option<i32>) {
     if !cfg!(test) {
-        write(&app_data_dir(), area, code, 0, exit);
+        // Non-blocking enqueue so UI/telemetry hot paths never block on NTFS disk I/O.
+        let _ = incident_io_tx().try_send((area, code, exit));
     }
 }
 

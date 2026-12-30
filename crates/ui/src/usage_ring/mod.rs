@@ -17,7 +17,9 @@ mod tests;
 
 pub use animations::{mini_ring, orbital_arc, sidebar_eq_bars, thinking_ripple};
 pub(crate) use animations::{
-    next_shared_anim_id, shared_anim_elapsed_secs, subscribe_shared_anim_entity,
+    AnimCadence, UiJankCircuitBreaker, active_anim_subscriber_summary,
+    effective_anim_interval_ms, is_anim_circuit_breaker_active, next_shared_anim_id,
+    set_anim_circuit_breaker, shared_anim_elapsed_secs, subscribe_shared_anim_entity_with,
     unsubscribe_shared_anim,
 };
 pub use branding::{

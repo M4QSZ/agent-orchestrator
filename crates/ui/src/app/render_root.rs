@@ -12,6 +12,7 @@ struct WallpaperExistsEntry {
     revision: u64,
     exists: bool,
     checked_at: std::time::Instant,
+    in_flight: bool,
 }
 
 thread_local! {
@@ -19,6 +20,7 @@ thread_local! {
         const { std::cell::RefCell::new(None) };
 }
 
+#[cfg(test)]
 fn cached_wallpaper_exists_with<F>(
     path: &Path,
     revision: u64,
@@ -42,13 +44,77 @@ where
             revision,
             exists,
             checked_at: now,
+            in_flight: false,
         });
         exists
     })
 }
 
-fn cached_wallpaper_exists(path: &Path, revision: u64) -> bool {
-    cached_wallpaper_exists_with(path, revision, std::time::Instant::now(), Path::is_file)
+fn wallpaper_exists_nonblocking(
+    path: &Path,
+    revision: u64,
+    cx: &mut Context<AgentCockpitApp>,
+) -> bool {
+    let now = std::time::Instant::now();
+    let (current_val, should_probe) = WALLPAPER_EXISTS_CACHE.with(|cell| {
+        let mut guard = cell.borrow_mut();
+        if let Some(entry) = guard.as_mut()
+            && entry.revision == revision
+            && entry.path.as_path() == path
+        {
+            if now.saturating_duration_since(entry.checked_at) < WALLPAPER_EXISTS_TTL {
+                return (entry.exists, false);
+            }
+            if entry.in_flight {
+                return (entry.exists, false);
+            }
+            entry.in_flight = true;
+            return (entry.exists, true);
+        }
+        let fallback = guard
+            .as_ref()
+            .filter(|e| e.path.as_path() == path)
+            .map_or(true, |e| e.exists);
+        *guard = Some(WallpaperExistsEntry {
+            path: path.to_path_buf(),
+            revision,
+            exists: fallback,
+            checked_at: now.checked_sub(WALLPAPER_EXISTS_TTL).unwrap_or(now),
+            in_flight: true,
+        });
+        (fallback, true)
+    });
+    if should_probe {
+        let probe_path = path.to_path_buf();
+        let weak = cx.weak_entity();
+        cx.spawn(async move |_this, cx| {
+            let check_path = probe_path.clone();
+            let exists = cx
+                .background_executor()
+                .spawn(async move { check_path.is_file() })
+                .await;
+            let changed = WALLPAPER_EXISTS_CACHE.with(|cell| {
+                let mut guard = cell.borrow_mut();
+                let prev = guard
+                    .as_ref()
+                    .filter(|e| e.path == probe_path && e.revision == revision)
+                    .map_or(current_val, |e| e.exists);
+                *guard = Some(WallpaperExistsEntry {
+                    path: probe_path,
+                    revision,
+                    exists,
+                    checked_at: std::time::Instant::now(),
+                    in_flight: false,
+                });
+                prev != exists
+            });
+            if changed {
+                let _ = weak.update(cx, |_, cx| cx.notify());
+            }
+        })
+        .detach();
+    }
+    current_val
 }
 
 fn workspace_layer(covered: bool) -> gpui::Stateful<gpui::Div> {
@@ -187,8 +253,12 @@ impl AgentCockpitApp {
     }
 }
 
-impl Render for AgentCockpitApp {
-    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+impl AgentCockpitApp {
+    pub(in crate::app) fn render_root(
+        &mut self,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> impl IntoElement {
         crate::chat_clipboard::reset_frame_selection_order();
         crate::readability::apply(window);
         let has_pet = self.desktop_pets.values().any(|b| b.view.upgrade().is_some());
@@ -509,7 +579,7 @@ impl Render for AgentCockpitApp {
         let wallpaper_path = self
             .theme_wallpaper_path
             .as_ref()
-            .filter(|p| cached_wallpaper_exists(p, self.theme_wallpaper_revision))
+            .filter(|p| wallpaper_exists_nonblocking(p, self.theme_wallpaper_revision, cx))
             .cloned();
         let has_wallpaper = wallpaper_path.is_some();
         let native_glass = eff_glass && crate::macos_glass::has_native_glass_view();
@@ -633,7 +703,7 @@ impl Render for AgentCockpitApp {
                 .size_full()
                 .min_w_0()
                 .min_h_0()
-                .child(self.render_main_chat(chat_area_w, vp_h, cx))
+                .child(self.render_main_chat(chat_area_w, vp_h, false, cx))
                 .with_spring(
                     ("chat-view-swap", self.view_anim_seq),
                     gpui::SpringAnimation::new(snappy_ui_spring()).to(1.0_f32).from(0.0_f32),
@@ -644,12 +714,16 @@ impl Render for AgentCockpitApp {
                 )
                 .into_any_element()
         } else if use_islands {
-            self.view_islands.main_chat(view_islands::MainChatIslandProps {
-                chat_area_w_bits: chat_area_w.to_bits(),
-                vp_h_bits: vp_h.to_bits(),
-            })
+            self.view_islands.main_chat(
+                view_islands::MainChatIslandProps {
+                    chat_area_w_bits: chat_area_w.to_bits(),
+                    vp_h_bits: vp_h.to_bits(),
+                },
+                cx,
+            )
         } else {
-            self.render_main_chat(chat_area_w, vp_h, cx).into_any_element()
+            self.render_main_chat(chat_area_w, vp_h, false, cx)
+                .into_any_element()
         };
 
         let live_sidebar_card: preview_panel::LiveGlassBounds =
@@ -695,12 +769,28 @@ impl Render for AgentCockpitApp {
                                 .relative()
                                 .size_full()
                                 .min_h_0()
-                                .child(if use_islands && !(chat_translucent && !native_glass) {
-                                    self.view_islands.right_panel(view_islands::RightPanelIslandProps {
-                                        top_pad_bits: right_panel_top_pad.to_bits(),
-                                        is_fullscreen,
-                                        is_overlay: false,
-                                    })
+                                .when(use_islands && chat_translucent && !native_glass && !right_panel_overlay, |wrap| {
+                                    wrap.child(
+                                        div()
+                                            .absolute()
+                                            .top(ui_px(right_panel_top_pad))
+                                            .bottom(ui_px(8.))
+                                            .left(ui_px(4.))
+                                            .right(ui_px(8.))
+                                            .child(preview_panel::track_glass_bounds(
+                                                std::rc::Rc::clone(&track_right_card),
+                                            )),
+                                    )
+                                })
+                                .child(if use_islands {
+                                    self.view_islands.right_panel(
+                                        view_islands::RightPanelIslandProps {
+                                            top_pad_bits: right_panel_top_pad.to_bits(),
+                                            is_fullscreen,
+                                            is_overlay: false,
+                                        },
+                                        cx,
+                                    )
                                 } else {
                                     self.render_right_panel(
                                         right_panel_top_pad,
@@ -800,13 +890,16 @@ impl Render for AgentCockpitApp {
                     .pt(header_top_inset)
                     .window_control_area(gpui::WindowControlArea::Drag)
                     .child(if use_islands {
-                        self.view_islands.header(view_islands::HeaderIslandProps {
-                            is_fullscreen,
-                            left_traffic_inset,
-                            has_right_win_controls,
-                            docked_sidebar_open,
-                            workspace_w_bits: layout.workspace_w.to_bits(),
-                        })
+                        self.view_islands.header(
+                            view_islands::HeaderIslandProps {
+                                is_fullscreen,
+                                left_traffic_inset,
+                                has_right_win_controls,
+                                docked_sidebar_open,
+                                workspace_w_bits: layout.workspace_w.to_bits(),
+                            },
+                            cx,
+                        )
                     } else {
                         self.render_header(
                             is_fullscreen,
@@ -861,11 +954,14 @@ impl Render for AgentCockpitApp {
                                             wrap.child(preview_panel::track_glass_bounds(track_sb_card))
                                         })
                                         .child(if use_islands {
-                                            self.view_islands.sidebar(view_islands::SidebarIslandProps {
-                                                left_traffic_inset,
-                                                is_fullscreen,
-                                                is_overlay: false,
-                                            })
+                                            self.view_islands.sidebar(
+                                                view_islands::SidebarIslandProps {
+                                                    left_traffic_inset,
+                                                    is_fullscreen,
+                                                    is_overlay: false,
+                                                },
+                                                cx,
+                                            )
                                         } else {
                                             self.render_sidebar(left_traffic_inset, is_fullscreen, false, cx)
                                                 .into_any_element()
@@ -1526,7 +1622,7 @@ impl Render for AgentCockpitApp {
             .when_some(drag_overlay, |root, ov| root.child(ov));
 
         let elapsed_ms = render_start.elapsed().as_millis() as u64;
-        let mut flush_jank: Option<(u32, u64, u32)> = None;
+        let mut window_sample: Option<(u32, u64, u32)> = None;
         if let Ok(mut st) = self.ui_jank_state.try_borrow_mut() {
             st.1 = st.1.saturating_add(1);
             if elapsed_ms > 16 {
@@ -1536,17 +1632,39 @@ impl Render for AgentCockpitApp {
                 }
             }
             if st.0.elapsed() >= std::time::Duration::from_secs(10) {
-                if st.2 > 0 || st.1 >= 400 {
-                    flush_jank = Some((st.2, st.3, st.1));
-                }
+                window_sample = Some((st.2, st.3, st.1));
                 st.0 = std::time::Instant::now();
                 st.1 = 0;
                 st.2 = 0;
                 st.3 = 0;
             }
         }
-        if let Some((slow_frames, max_ms, redraws)) = flush_jank {
-            orchestrator_runtime::telemetry::record_ui_jank(slow_frames, max_ms, redraws);
+        if let Some((slow_frames, max_ms, redraws)) = window_sample {
+            if slow_frames > 0 || redraws >= 400 {
+                orchestrator_runtime::telemetry::record_ui_jank(slow_frames, max_ms, redraws);
+            }
+            if let Ok(mut breaker) = self.ui_jank_breaker.try_borrow_mut()
+                && let Some(tripped) = breaker.record_window(redraws, slow_frames)
+            {
+                crate::usage_ring::set_anim_circuit_breaker(tripped);
+                let subscribers = crate::usage_ring::active_anim_subscriber_summary();
+                if tripped {
+                    tracing::warn!(
+                        redraws_10s = redraws,
+                        slow_frames,
+                        max_frame_ms = max_ms,
+                        %subscribers,
+                        "UI animation circuit-breaker tripped: degrading ticker cadence to 80ms"
+                    );
+                } else {
+                    tracing::info!(
+                        redraws_10s = redraws,
+                        slow_frames,
+                        %subscribers,
+                        "UI animation circuit-breaker recovered"
+                    );
+                }
+            }
         }
         root_el
     }

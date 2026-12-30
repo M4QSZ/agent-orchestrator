@@ -421,6 +421,7 @@ fn restore_workspace_in(
                     projs.push(tdir.clone());
                 }
                 let mut turns = Vec::with_capacity(st.turns.len());
+                let mut thread_interrupted = false;
                 for tu in st.turns {
                     max_uid = max_uid.max(tu.id + 1);
                     let cleaned_md = if tu.is_user {
@@ -436,6 +437,7 @@ fn restore_workspace_in(
                     let interrupted = tu.was_active && tu.error_text.is_none();
                     if interrupted {
                         unclean_shutdown_turns += 1;
+                        thread_interrupted = true;
                     }
                     let err = if interrupted {
                         Some("Se cerró la app/PC mientras respondía; escribe o reanuda para continuar.".into())
@@ -577,19 +579,41 @@ fn restore_workspace_in(
                     (st.auto_resume_at, st.auto_resume_prompt)
                 };
                 let paused = paused || !available || stale_or_crash_resume;
+                let last_ai_is_err = turns
+                    .iter()
+                    .rev()
+                    .find(|t| !t.is_user)
+                    .is_some_and(|t| t.status == AgentStatus::Error || t.error_text.is_some());
                 let attention_already_dismissed = st.attention_dismissed_turns == Some(turns.len());
-                let restored_attention = if attention_already_dismissed {
-                    None
-                } else {
-                    (!available && st.trashed_at.is_none())
-                        .then(|| unavailable_project(language).to_owned())
-                        .or_else(|| active_long_run.as_ref().map(|_| "Trabajo largo pausado".to_string()))
-                        .or_else(|| {
-                            stale_or_crash_resume.then(|| {
-                                "Pausado tras corte/reinicio para proteger cuota · usa /resume".to_string()
+                let restored_attention =
+                    if st.trashed_at.is_some() || st.archived || attention_already_dismissed {
+                        None
+                    } else {
+                        (!available)
+                            .then(|| unavailable_project(language).to_owned())
+                            .or_else(|| {
+                                st.needs_attention
+                                    .as_deref()
+                                    .map(str::trim)
+                                    .filter(|s| !s.is_empty())
+                                    .map(str::to_owned)
                             })
-                        })
-                };
+                            .or_else(|| {
+                                active_long_run
+                                    .as_ref()
+                                    .map(|_| "Trabajo largo pausado".to_string())
+                            })
+                            .or_else(|| {
+                                stale_or_crash_resume.then(|| {
+                                    "Pausado tras corte/reinicio para proteger cuota · usa /resume"
+                                        .to_string()
+                                })
+                            })
+                            .or_else(|| {
+                                thread_interrupted.then(|| "Interrumpido al apagarse".to_string())
+                            })
+                            .or_else(|| last_ai_is_err.then(|| "Error".to_string()))
+                    };
                 if let Some(ref lr) = active_long_run
                     && let Some(last_t) = turns.last_mut().filter(|t| !t.is_user)
                     && last_t.status_reason.is_none()
@@ -1002,6 +1026,115 @@ fn pending_relinks_migrates_missing_folder_and_threads_once_on_startup() {
     assert_eq!(restored.restored_threads.len(), 2);
     assert!(restored.restored_threads.iter().all(|t| t.working_dir == real));
     assert!(restored.restored_threads.iter().all(|t| t.needs_attention.is_none()));
+
+    let _ = std::fs::remove_dir_all(&root);
+}
+
+#[test]
+fn persisted_chat_attention_survives_restart_for_finished_error_and_interrupted_chats() {
+    let tid_done = ThreadId::new();
+    let tid_err = ThreadId::new();
+    let tid_interrupted = ThreadId::new();
+    let tid_dismissed = ThreadId::new();
+    let root = std::env::temp_dir().join(format!("cockpit-attn-persist-{tid_done}"));
+    let proj = root.join("proj");
+    std::fs::create_dir_all(&proj).unwrap();
+
+    let saved: SavedWorkspaceState = serde_json::from_value(serde_json::json!({
+        "active_working_dir": proj,
+        "open_projects": [proj],
+        "threads": [
+            {
+                "id": tid_done.to_string(),
+                "title": "Finished Chat",
+                "working_dir": proj,
+                "last_kind": AgentKind::CodexCli,
+                "last_model_label": "Sol",
+                "needs_attention": "Terminó",
+                "turns": [{
+                    "id": 1,
+                    "is_user": false,
+                    "user_text": "",
+                    "markdown_text": "All done",
+                    "kind": AgentKind::CodexCli,
+                    "model_label": "Sol",
+                    "working_dir": proj,
+                    "was_active": false
+                }]
+            },
+            {
+                "id": tid_err.to_string(),
+                "title": "Error Chat",
+                "working_dir": proj,
+                "last_kind": AgentKind::CodexCli,
+                "last_model_label": "Sol",
+                "turns": [{
+                    "id": 2,
+                    "is_user": false,
+                    "user_text": "",
+                    "markdown_text": "",
+                    "kind": AgentKind::CodexCli,
+                    "model_label": "Sol",
+                    "working_dir": proj,
+                    "was_active": false,
+                    "error_text": "Rate limit exceeded"
+                }]
+            },
+            {
+                "id": tid_interrupted.to_string(),
+                "title": "Interrupted Chat",
+                "working_dir": proj,
+                "last_kind": AgentKind::CodexCli,
+                "last_model_label": "Sol",
+                "turns": [{
+                    "id": 3,
+                    "is_user": false,
+                    "user_text": "",
+                    "markdown_text": "partial...",
+                    "kind": AgentKind::CodexCli,
+                    "model_label": "Sol",
+                    "working_dir": proj,
+                    "was_active": true
+                }]
+            },
+            {
+                "id": tid_dismissed.to_string(),
+                "title": "Dismissed Chat",
+                "working_dir": proj,
+                "last_kind": AgentKind::CodexCli,
+                "last_model_label": "Sol",
+                "needs_attention": "Terminó",
+                "attention_dismissed_turns": 1,
+                "turns": [{
+                    "id": 4,
+                    "is_user": false,
+                    "user_text": "",
+                    "markdown_text": "Dismissed reply",
+                    "kind": AgentKind::CodexCli,
+                    "model_label": "Sol",
+                    "working_dir": proj,
+                    "was_active": false
+                }]
+            }
+        ]
+    }))
+    .unwrap();
+
+    let restored = restore_workspace_in(Some(saved), proj.clone(), &root);
+    let by_id = |id: ThreadId| {
+        restored
+            .restored_threads
+            .iter()
+            .find(|t| t.id == id)
+            .expect("thread restored")
+    };
+    assert_eq!(by_id(tid_done).needs_attention.as_deref(), Some("Terminó"));
+    assert_eq!(by_id(tid_err).needs_attention.as_deref(), Some("Error"));
+    assert_eq!(
+        by_id(tid_interrupted).needs_attention.as_deref(),
+        Some("Interrumpido al apagarse")
+    );
+    assert_eq!(by_id(tid_dismissed).needs_attention, None);
 
     let _ = std::fs::remove_dir_all(&root);
 }

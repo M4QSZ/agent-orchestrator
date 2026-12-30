@@ -115,12 +115,32 @@ impl AgentCockpitApp {
                             AgentStatus::Error
                         };
                     }
-                    if !manually_stopped && turn.status == AgentStatus::Completed
-                        && let Err(reason) = orchestrator_runtime::hooks::source_size::check_files(
-                            &thread.working_dir, turn.modified_files.iter().map(|m| m.path.as_str()),
-                        )
+                    if !manually_stopped
+                        && turn.status == AgentStatus::Completed
+                        && !turn.modified_files.is_empty()
                     {
-                        tracing::warn!(thread_id = %t_id, %reason, "source_size advisory on completed turn");
+                        let check_dir = thread.working_dir.clone();
+                        let check_paths: Vec<String> = turn
+                            .modified_files
+                            .iter()
+                            .map(|m| m.path.clone())
+                            .collect();
+                        cx.background_executor()
+                            .spawn(async move {
+                                if let Err(reason) =
+                                    orchestrator_runtime::hooks::source_size::check_files(
+                                        &check_dir,
+                                        check_paths.iter().map(String::as_str),
+                                    )
+                                {
+                                    tracing::warn!(
+                                        thread_id = %t_id,
+                                        %reason,
+                                        "source_size advisory on completed turn"
+                                    );
+                                }
+                            })
+                            .detach();
                     }
                     let err_hint = if !manually_stopped
                         && !agy_completed_with_exit2
@@ -488,11 +508,14 @@ impl AgentCockpitApp {
                         }
                         self.sync_discovered_models_async(cx);
                     }
+                    let should_alert_finish =
+                        !is_active || !self.window_active || crate::tray::is_hidden_in_tray();
                     if let Some(th) = self.threads.iter_mut().find(|t| t.id == t_id) {
-                        if !is_active && !manually_stopped {
+                        if !manually_stopped {
+                            th.attention_dismissed_turns = None;
                             if err_hint.is_some() {
                                 th.needs_attention = Some("Error".into());
-                            } else if turn_ok {
+                            } else if turn_ok && should_alert_finish {
                                 th.needs_attention = Some("Terminó".into());
                             }
                         }
