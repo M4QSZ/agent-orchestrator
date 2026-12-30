@@ -13,6 +13,7 @@ use super::io::{
     atomic_write_bytes_inner, backups_dir_in, session_jsonl_bak_path_in, session_jsonl_path_in,
     session_jsonl_restore_path_in, sessions_trash_dir_in, truncate_chars_in_place,
 };
+use super::storage_opt::{maybe_gunzip_bytes, write_compressed_jsonl_backup};
 use super::types::{SavedThread, SavedTurn, SavedUsageTotals};
 
 pub(super) fn parse_session_jsonl_str(raw: &str) -> Vec<SavedTurn> {
@@ -23,10 +24,14 @@ pub(super) fn parse_session_jsonl_str(raw: &str) -> Vec<SavedTurn> {
 }
 
 pub(super) fn read_session_jsonl(path: &Path) -> Vec<SavedTurn> {
-    let Ok(raw) = std::fs::read_to_string(path) else {
+    let Ok(bytes) = std::fs::read(path) else {
         return Vec::new();
     };
-    parse_session_jsonl_str(&raw)
+    let decoded = maybe_gunzip_bytes(&bytes);
+    let Ok(raw) = std::str::from_utf8(&decoded) else {
+        return Vec::new();
+    };
+    parse_session_jsonl_str(raw)
 }
 
 pub(super) fn serialize_turns_jsonl(turns: &[SavedTurn]) -> Vec<u8> {
@@ -60,10 +65,14 @@ fn count_jsonl_turn_lines(raw: &str) -> usize {
 }
 
 fn count_jsonl_turn_lines_in_file(path: &Path) -> usize {
-    let Ok(raw) = std::fs::read_to_string(path) else {
+    let Ok(bytes) = std::fs::read(path) else {
         return 0;
     };
-    count_jsonl_turn_lines(&raw)
+    let decoded = maybe_gunzip_bytes(&bytes);
+    let Ok(raw) = std::str::from_utf8(&decoded) else {
+        return 0;
+    };
+    count_jsonl_turn_lines(raw)
 }
 
 /// Resultado de la rotación/verificación anti-borrado de `sessions/<id>.jsonl`.
@@ -121,14 +130,14 @@ pub(super) fn rotate_session_jsonl_backup(
     // Guardia anti-borrado: nunca pisar una transcripción válida con 0 turnos.
     if new_turns_len == 0 {
         if !bak_path.is_file() || count_jsonl_turn_lines_in_file(&bak_path) < prev_turns_len {
-            let _ = atomic_write_bytes_inner(&bak_path, &prev_bytes, true);
+            let _ = write_compressed_jsonl_backup(&bak_path, &prev_bytes, true);
         }
         return SessionBackupAction::VetoedEmptyWipe;
     }
     // Fast-path anti-churn tras arranque en frío: si ya es idéntico byte a byte, no reescribir ni fsyncar.
     if prev_bytes == new_bytes {
         if !bak_path.is_file() {
-            let _ = atomic_write_bytes_inner(&bak_path, &prev_bytes, true);
+            let _ = write_compressed_jsonl_backup(&bak_path, &prev_bytes, true);
         }
         return SessionBackupAction::Unchanged;
     }
@@ -141,19 +150,17 @@ pub(super) fn rotate_session_jsonl_backup(
                 .map(|c| if c.is_ascii_alphanumeric() || c == '-' || c == '_' { c } else { '_' })
                 .collect();
             let ts = Utc::now().timestamp();
-            let _ = atomic_write_bytes_inner(
+            let _ = write_compressed_jsonl_backup(
                 &sdir.join(format!("{safe}-{ts}.jsonl")),
                 &prev_bytes,
                 true,
             );
         }
     }
-    let same_bak = std::fs::metadata(&bak_path)
-        .map(|m| m.len() == prev_bytes.len() as u64)
-        .unwrap_or(false)
-        && std::fs::read(&bak_path).is_ok_and(|existing| existing == prev_bytes);
+    let same_bak = std::fs::read(&bak_path)
+        .is_ok_and(|existing| maybe_gunzip_bytes(&existing).as_ref() == prev_bytes.as_slice());
     if !same_bak {
-        let _ = atomic_write_bytes_inner(&bak_path, &prev_bytes, durable);
+        let _ = write_compressed_jsonl_backup(&bak_path, &prev_bytes, durable);
     }
     SessionBackupAction::Write
 }
@@ -174,7 +181,7 @@ pub(super) fn ensure_session_jsonl_backup_exists(
         && !bytes.is_empty()
         && std::str::from_utf8(&bytes).is_ok_and(|s| count_jsonl_turn_lines(s) > 0)
     {
-        let _ = atomic_write_bytes_inner(&bak_path, &bytes, true);
+        let _ = write_compressed_jsonl_backup(&bak_path, &bytes, true);
     }
 }
 
@@ -227,7 +234,7 @@ pub(super) fn read_session_jsonl_safe(base_dir: &Path, thread_id: &str) -> Vec<S
             }
             let merged_bytes = serialize_turns_jsonl(&restored);
             let _ = atomic_write_bytes_inner(&spath, &merged_bytes, true);
-            let _ = atomic_write_bytes_inner(&bak_path, &merged_bytes, true);
+            let _ = write_compressed_jsonl_backup(&bak_path, &merged_bytes, true);
             let _ = std::fs::remove_file(&restore_path);
             return restored;
         }
@@ -350,6 +357,12 @@ pub(super) fn move_session_to_trash(base_dir: &Path, src: &Path) {
         return;
     }
     let dst = trash_dir.join(fname);
+    if let Ok(raw) = std::fs::read(src)
+        && write_compressed_jsonl_backup(&dst, &raw, false).is_ok()
+    {
+        let _ = std::fs::remove_file(src);
+        return;
+    }
     if std::fs::rename(src, &dst).is_err() {
         if std::fs::copy(src, &dst).is_ok() {
             let _ = std::fs::remove_file(src);

@@ -315,9 +315,18 @@ function render(){
 
 async function poll(force){
   if(!token) return;
-  if(force) etag="";
+  if(force){
+    etag="";
+    if(pollAbort){ try{ pollAbort.abort(); }catch{} pollAbort=null; }
+  }
+  const gen=++pollGen;
+  const ctrl=typeof AbortController!=="undefined"?new AbortController():null;
+  pollAbort=ctrl;
   try{
-    const r=await api("/v1/state",null,true);
+    const useLongPoll=!force && Boolean(etag) && !document.hidden;
+    const path=useLongPoll?"/v1/state?wait=10":"/v1/state";
+    const r=await api(path,null,true,ctrl?ctrl.signal:undefined);
+    if(gen!==pollGen || !token) return;
     if(!r) return;
     if(!r.ok && !r.notModified) throw new Error("state");
     pollErrors=0;
@@ -325,14 +334,17 @@ async function poll(force){
     if(restored){ $("transportBtn").classList.remove("off"); announce(tr("Conexión recuperada.","Reconnected.")); }
     if(r.data) state=r.data;
     if(r.data||restored) render();
-  }catch{
-    if(!token) return;
+  }catch(err){
+    if(err && err.name==="AbortError") return;
+    if(gen!==pollGen || !token) return;
     pollErrors=Math.min(pollErrors+1,6);
     if(!$("transportBtn").classList.contains("off")) announce(tr("Sin conexión.","Offline."));
     updateText("sub",tr("Sin conexión","Offline"));
     $("sub").classList.remove("hide");
     $("transportBtn").classList.add("off");
+  }finally{
+    if(pollAbort===ctrl) pollAbort=null;
   }
 }
 show(Boolean(token));
-if(token) poll(true);
+if(token){ poll(true).then(schedulePoll); }

@@ -1087,6 +1087,7 @@ impl AgentCockpitApp {
         let active_preset_id_bg = self.active_preset_id.clone();
 
         self.turn_run_ids.insert(assistant_turn_id, run_id.to_string());
+        self.prune_expired_subagents_for_thread(thread_id, cx);
         if orchestrator_runtime::long_run::strip_auto_recovery_prefix(&user_prompt)
             == user_prompt.trim()
         {

@@ -1,9 +1,15 @@
-let pollTimer=null, pollErrors=0, isPaired=false;
+let pollTimer=null, pollErrors=0, isPaired=false, pollAbort=null, pollGen=0;
 function nextPollMs(){
   if(document.hidden) return 15000;
-  const hasRunning=(state?.threads||[]).some(t=>t.running);
-  const base=hasRunning?1800:5000;
-  return pollErrors>0?Math.min(15000,base*Math.pow(2,Math.min(pollErrors,3))):base;
+  if(pollErrors>0){
+    const base=1500;
+    return Math.min(15000,base*Math.pow(2,Math.min(pollErrors,3)));
+  }
+  return etag?40:250;
+}
+function abortActivePoll(){
+  pollGen++;
+  if(pollAbort){ try{ pollAbort.abort(); }catch{} pollAbort=null; }
 }
 function schedulePoll(){
   clearTimeout(pollTimer);
@@ -11,12 +17,13 @@ function schedulePoll(){
   pollTimer=setTimeout(async()=>{ await poll(false); schedulePoll(); }, nextPollMs());
 }
 document.addEventListener("visibilitychange",()=>{
-  if(document.hidden){ clearTimeout(pollTimer); }
-  else if(isPaired&&token){ clearTimeout(pollTimer); poll(false).then(schedulePoll); }
+  if(document.hidden){ clearTimeout(pollTimer); abortActivePoll(); }
+  else if(isPaired&&token){ clearTimeout(pollTimer); abortActivePoll(); poll(false).then(schedulePoll); }
 });
 function show(paired){
   isPaired=Boolean(paired);
   clearTimeout(pollTimer);
+  if(!paired) abortActivePoll();
   if(paired) schedulePoll();
   $("pairView").classList.toggle("hide",paired);
   $("topChrome").classList.toggle("hide",!paired);
@@ -50,6 +57,7 @@ function revokeAllBlobs(){
 }
 
 function resetPairing(message){
+  abortActivePoll();
   token=""; etag=""; state=null; tid=""; busy=false;
   prevBusyByThread={}; prevAttnByThread={}; dismissedAttnKey=""; pendingToast=null;
   revokeAllBlobs();
@@ -169,12 +177,12 @@ function triggerAlert(title, body, tone, threadId){
   }
 }
 
-async function api(path, body, useEtag=false){
+async function api(path, body, useEtag=false, signal=undefined){
   const h={"Content-Type":"application/json"};
   const session=token;
   if(session) h["Authorization"]="Bearer "+session;
   if(!body && useEtag && etag) h["If-None-Match"]=etag;
-  const r=await fetch(BASE+path,{method:body?"POST":"GET",headers:h,body:body?JSON.stringify(body):undefined});
+  const r=await fetch(BASE+path,{method:body?"POST":"GET",headers:h,body:body?JSON.stringify(body):undefined,signal});
   if(session!==token) return null;
   if(r.status===304) return {notModified:true};
   if(r.status===401 && session){

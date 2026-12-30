@@ -1,7 +1,7 @@
 //! Buzón inter-hilo (`peer_inbox/*.jsonl`) y acuses de lectura para notas de "Guiar" (`steer`).
 
 use std::io::Write;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 use crate::{skills::app_data_dir, workspace_state::atomic_write_bytes};
 
@@ -240,4 +240,53 @@ pub fn mark_subagent_steers_seen(run_id: &str, via: &str) {
         let _ = atomic_write_bytes(&log_path, &bytes);
     }
     mark_steer_seen(&subagent_steer_inbox_key(rid), &via_clipped, newly_seen.max(1));
+}
+
+/// Elimina los archivos de buzón y log de "Guiar" asociados a un subagente finalizado.
+pub(super) fn remove_subagent_steers_in(app_dir: &Path, run_id: &str) {
+    let rid = run_id.trim();
+    if rid.is_empty() {
+        return;
+    }
+    let inbox = app_dir.join("peer_inbox");
+    let safe = safe_thread_key(rid);
+    let key = safe_thread_key(&subagent_steer_inbox_key(rid));
+    for name in [
+        format!("subagent_{safe}.steers.json"),
+        format!("{key}.jsonl"),
+        format!("{key}.steer_seen.json"),
+    ] {
+        let _ = std::fs::remove_file(inbox.join(name));
+    }
+}
+
+/// Purga archivos antiguos `subagent_*.{steers.json,jsonl,steer_seen.json}` en `peer_inbox/`.
+pub(super) fn prune_stale_subagent_steers_in(app_dir: &Path, max_age_secs: u64) -> usize {
+    let Some(cutoff) =
+        std::time::SystemTime::now().checked_sub(std::time::Duration::from_secs(max_age_secs))
+    else {
+        return 0;
+    };
+    let mut removed = 0usize;
+    for entry in std::fs::read_dir(app_dir.join("peer_inbox"))
+        .into_iter()
+        .flatten()
+        .flatten()
+    {
+        let name = entry.file_name().to_string_lossy().to_ascii_lowercase();
+        if !name.starts_with("subagent_") {
+            continue;
+        }
+        if entry
+            .metadata()
+            .ok()
+            .filter(|m| m.is_file())
+            .and_then(|m| m.modified().ok())
+            .is_some_and(|t| t < cutoff)
+            && std::fs::remove_file(entry.path()).is_ok()
+        {
+            removed += 1;
+        }
+    }
+    removed
 }

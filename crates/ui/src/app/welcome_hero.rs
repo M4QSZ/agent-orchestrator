@@ -412,12 +412,30 @@ impl AgentCockpitApp {
         (primary, secondary, tertiary)
     }
 
+    /// Computes the horizontal center fraction (in `0.20..=0.80`) of the chat column within
+    /// the full window so the full-bleed radial pet glow aligns behind the centered pet without
+    /// ever clipping against the left sidebar or right panel.
+    pub(in crate::app) fn assistant_aura_center_x_frac(
+        viewport_w: f32,
+        docked_left_w: f32,
+        docked_right_w: f32,
+    ) -> f32 {
+        if viewport_w <= 1.0 {
+            return 0.50;
+        }
+        let left = docked_left_w.max(0.0);
+        let right = docked_right_w.max(0.0);
+        let center_w = (viewport_w - left - right).max(0.0);
+        ((left + center_w * 0.5) / viewport_w).clamp(0.20, 0.80)
+    }
+
     /// Full-window per-pet ambient aura & mesh glow painted behind the entire Cockpit workspace
     /// (sidebar, header, chat, and right panel) so it never clips as a center-column block.
     /// Uses soft multi-band radial falloff + full-bleed linear washes with zero hard edges.
     pub(in crate::app) fn render_assistant_aura_backdrop(
         &self,
         is_empty: bool,
+        center_x_frac: f32,
         outer_r: f32,
         cx: &Context<Self>,
     ) -> impl IntoElement {
@@ -434,22 +452,22 @@ impl AgentCockpitApp {
         let wash_top = if is_empty {
             if is_dark { 0.08 } else { 0.07 }
         } else if is_dark {
-            0.05
+            0.07
         } else {
-            0.04
+            0.055
         };
         let glow_strength = if is_empty {
             if is_dark { 0.13 } else { 0.11 }
         } else if is_dark {
-            0.07
+            0.11
         } else {
-            0.06
+            0.09
         };
 
         let vertical_wash = gpui::linear_gradient(
             180.,
             gpui::linear_color_stop(primary.opacity(wash_top), 0.0),
-            gpui::linear_color_stop(secondary.opacity(0.0), if is_empty { 0.46 } else { 0.30 }),
+            gpui::linear_color_stop(secondary.opacity(0.0), if is_empty { 0.46 } else { 0.28 }),
         );
 
         div()
@@ -467,8 +485,8 @@ impl AgentCockpitApp {
                         if w <= 1.0 || h <= 1.0 {
                             return;
                         }
-                        // Paint smooth concentric radial bands centered behind the hero so the
-                        // glow stays airy and luminous without muddying sidebars or edges.
+                        // Paint smooth concentric radial bands aligned with the centered pet so
+                        // the glow feathers across the full window behind both side panels.
                         let paint_soft_glow = |window: &mut Window,
                                                cx_frac: f32,
                                                cy_frac: f32,
@@ -501,14 +519,15 @@ impl AgentCockpitApp {
                         let base_ry = if is_empty {
                             (h * 0.34).clamp(190.0, 340.0)
                         } else {
-                            (h * 0.20).clamp(120.0, 220.0)
+                            (h * 0.20).clamp(120.0, 210.0)
                         };
-                        let main_cy = if is_empty { 0.32 } else { 0.08 };
-                        paint_soft_glow(window, 0.50, main_cy, base_rx, base_ry, primary, glow_strength);
+                        let main_cx = center_x_frac.clamp(0.20, 0.80);
+                        let main_cy = if is_empty { 0.32 } else { 0.07 };
+                        paint_soft_glow(window, main_cx, main_cy, base_rx, base_ry, primary, glow_strength);
                         paint_soft_glow(
                             window,
-                            0.58,
-                            main_cy + 0.04,
+                            (main_cx + 0.08).min(0.85),
+                            main_cy + 0.03,
                             base_rx * 0.62,
                             base_ry * 0.66,
                             secondary,

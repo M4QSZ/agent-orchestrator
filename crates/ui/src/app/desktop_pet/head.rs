@@ -6,19 +6,219 @@ use gpui::*;
 use gpui_kit::component::ActiveTheme as _;
 use std::cell::RefCell;
 use std::collections::HashMap;
+use std::rc::Rc;
 use std::sync::{Arc, LazyLock, Mutex};
 use std::time::{Duration, Instant};
 
-struct HeadAnimState {
+#[derive(Clone, PartialEq)]
+struct PetHeadSpec {
+    id: String,
+    pose_override: Option<&'static str>,
+    mono: bool,
+    side: f32,
+}
+
+struct IsolatedPetHeadView {
+    spec: Rc<RefCell<PetHeadSpec>>,
     playback: Playback,
+    last_clip_key: String,
+    looking: usize,
     wake: Option<(Instant, Task<()>)>,
 }
 
-thread_local! {
-    static HEAD_ANIMS: RefCell<HashMap<(EntityId, String), HeadAnimState>> =
-        RefCell::new(HashMap::new());
-    static HEAD_GAZE: RefCell<HashMap<(EntityId, String), usize>> =
-        RefCell::new(HashMap::new());
+impl Render for IsolatedPetHeadView {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let spec = self.spec.borrow().clone();
+        let reduced = cx.reduce_motion();
+        let allow_tracking = spec.pose_override.is_none_or(is_ambient_preset_pose);
+        let looking = if reduced || !allow_tracking {
+            4
+        } else {
+            self.looking
+        };
+        let pose = if reduced {
+            "paused"
+        } else if let Some(active_pose) = spec.pose_override {
+            if is_ambient_preset_pose(active_pose) && looking != 4 {
+                LOOK[looking]
+            } else {
+                active_pose
+            }
+        } else {
+            LOOK[looking]
+        };
+        let paused = reduced || !window.is_window_active() || crate::tray::is_hidden_in_tray();
+        let clip_key = format!("{}:{pose}:{}", spec.id, spec.mono);
+        if self.last_clip_key != clip_key {
+            self.last_clip_key = clip_key;
+            self.playback = Playback::default();
+            self.wake = None;
+        }
+        let pic_frame = clip(&spec.id, pose, spec.mono, true).map(|pic| {
+            let frame = self.playback.show(&pic, paused);
+            if !paused && pic.frame_count() > 1 {
+                let delay = self
+                    .playback
+                    .frame_delay()
+                    .map(|d| d.saturating_add(Duration::from_millis(1)))
+                    .unwrap_or(Duration::from_millis(120))
+                    .max(Duration::from_millis(16));
+                let now = Instant::now();
+                let due = now + delay;
+                let keep_existing = self
+                    .wake
+                    .as_ref()
+                    .is_some_and(|(at, _)| *at > now && *at <= due + Duration::from_millis(2));
+                if !keep_existing {
+                    self.wake = Some((
+                        due,
+                        cx.spawn(async move |weak, cx| {
+                            cx.background_executor().timer(delay).await;
+                            let _ = weak.update(cx, |_, cx| cx.notify());
+                        }),
+                    ));
+                }
+            } else {
+                self.wake = None;
+            }
+            (pic, frame)
+        });
+        let weak_self = cx.weak_entity();
+        canvas(
+            move |_bounds, _, _| (),
+            move |bounds, (), w, cx| {
+                if let Some((pic, frame)) = &pic_frame {
+                    let _ = w.paint_image(bounds, bounds, Default::default(), 0., pic.clone(), *frame, false);
+                }
+                if cx.reduce_motion() || !allow_tracking {
+                    return;
+                }
+                let center = bounds.center();
+                let weak = weak_self.clone();
+                w.on_mouse_event(move |e: &MouseMoveEvent, phase, _, cx| {
+                    if phase == DispatchPhase::Capture {
+                        let next = gaze(e.position, center);
+                        if next != looking {
+                            let _ = weak.update(cx, |this, cx| {
+                                if this.looking != next {
+                                    this.looking = next;
+                                    cx.notify();
+                                }
+                            });
+                        }
+                    }
+                });
+            },
+        )
+        .size(ui_px(spec.side))
+        .flex_shrink_0()
+    }
+}
+
+struct PetHeadSlot {
+    entity: Entity<IsolatedPetHeadView>,
+    spec: Rc<RefCell<PetHeadSpec>>,
+}
+
+struct IsolatedPetHeadElement {
+    id: ElementId,
+    spec: PetHeadSpec,
+}
+
+impl IntoElement for IsolatedPetHeadElement {
+    type Element = Self;
+    fn into_element(self) -> Self::Element {
+        self
+    }
+}
+
+impl Element for IsolatedPetHeadElement {
+    type RequestLayoutState = AnyElement;
+    type PrepaintState = ();
+
+    fn id(&self) -> Option<ElementId> {
+        Some(self.id.clone())
+    }
+
+    fn source_location(&self) -> Option<&'static core::panic::Location<'static>> {
+        None
+    }
+
+    fn request_layout(
+        &mut self,
+        global_id: Option<&GlobalElementId>,
+        _inspector_id: Option<&InspectorElementId>,
+        window: &mut Window,
+        cx: &mut App,
+    ) -> (LayoutId, Self::RequestLayoutState) {
+        let next_spec = self.spec.clone();
+        window.with_element_state::<PetHeadSlot, _>(global_id.unwrap(), |existing, window| {
+            let slot = match existing {
+                Some(slot) => {
+                    let changed = {
+                        let mut cur = slot.spec.borrow_mut();
+                        if *cur != next_spec {
+                            *cur = next_spec;
+                            true
+                        } else {
+                            false
+                        }
+                    };
+                    if changed {
+                        slot.entity.update(cx, |_, cx| cx.notify());
+                    }
+                    slot
+                }
+                None => {
+                    let shared = Rc::new(RefCell::new(next_spec));
+                    let shared_for_view = shared.clone();
+                    let entity = cx.new(|cx| {
+                        cx.observe_window_activation(window, |_, _, cx| cx.notify())
+                            .detach();
+                        IsolatedPetHeadView {
+                            spec: shared_for_view,
+                            playback: Playback::default(),
+                            last_clip_key: String::new(),
+                            looking: 4,
+                            wake: None,
+                        }
+                    });
+                    PetHeadSlot {
+                        entity,
+                        spec: shared,
+                    }
+                }
+            };
+            let mut child = slot.entity.clone().into_any_element();
+            let layout_id = child.request_layout(window, cx);
+            ((layout_id, child), slot)
+        })
+    }
+
+    fn prepaint(
+        &mut self,
+        _id: Option<&GlobalElementId>,
+        _inspector_id: Option<&InspectorElementId>,
+        _bounds: Bounds<Pixels>,
+        child: &mut Self::RequestLayoutState,
+        window: &mut Window,
+        cx: &mut App,
+    ) {
+        child.prepaint(window, cx);
+    }
+
+    fn paint(
+        &mut self,
+        _id: Option<&GlobalElementId>,
+        _inspector_id: Option<&InspectorElementId>,
+        _bounds: Bounds<Pixels>,
+        child: &mut Self::RequestLayoutState,
+        _: &mut Self::PrepaintState,
+        window: &mut Window,
+        cx: &mut App,
+    ) {
+        child.paint(window, cx);
+    }
 }
 
 // Keep the chosen hue on light surfaces, including the nearly white pearl.
@@ -119,122 +319,24 @@ fn is_ambient_preset_pose(pose: &str) -> bool {
 
 /// Renders an animated vector pet that either displays a live expressive state
 /// (e.g. `thinking`, `done`, `coding`, `creative`, `basic`) or smoothly tracks
-/// the pointer with natural double-blinking when idle. Ambient preset poses
-/// yield smoothly to pointer tracking whenever the cursor moves around the pet.
+/// the pointer with natural double-blinking when idle. Runs inside an isolated
+/// `Entity<IsolatedPetHeadView>` so frame ticks and gaze changes never dirty
+/// `AgentCockpitApp` or sibling retained panels.
 pub(crate) fn tracking_with_pose(
     id: &str,
     pose_override: Option<&'static str>,
     mono: bool,
     side: f32,
 ) -> AnyElement {
-    let id = id.to_owned();
-    let id_for_paint = id.clone();
-    let allow_tracking = pose_override.is_none_or(is_ambient_preset_pose);
-    canvas(
-        move |_bounds, w, cx| {
-            let reduced = cx.reduce_motion();
-            let view = w.current_view();
-            // NO leer `w.mouse_position()` durante prepaint: GPUI marcaría el island de
-            // `AgentCockpitApp` con `InputReads::POINTER` y re-renderizaría toda la app en cada
-            // píxel de movimiento del cursor. Usamos el último sector guardado por `on_mouse_event`.
-            let looking = if reduced || !allow_tracking {
-                4
-            } else {
-                HEAD_GAZE.with(|cell| {
-                    cell.borrow()
-                        .get(&(view, id.clone()))
-                        .copied()
-                        .unwrap_or(4)
-                })
-            };
-            let pose = if reduced {
-                "paused"
-            } else if let Some(active_pose) = pose_override {
-                if is_ambient_preset_pose(active_pose) && looking != 4 {
-                    LOOK[looking]
-                } else {
-                    active_pose
-                }
-            } else {
-                LOOK[looking]
-            };
-            let paused = reduced || !w.is_window_active() || crate::tray::is_hidden_in_tray();
-            let pic_frame = clip(&id, pose, mono, true).map(|pic| {
-                // Paint the active frame directly and schedule a timer ONLY on actual frame
-                // boundaries instead of using `gpui::img(pic)` (which invokes
-                // `request_animation_frame()` on every VSync 60–144 Hz for multi-frame images).
-                let frame = HEAD_ANIMS.with(|cell| {
-                    let mut map = cell.borrow_mut();
-                    if map.len() > 24 {
-                        map.retain(|(v, _), _| *v == view);
-                    }
-                    let state = map
-                        .entry((view, format!("{id}:{pose}:{mono}")))
-                        .or_insert_with(|| HeadAnimState {
-                            playback: Playback::default(),
-                            wake: None,
-                        });
-                    let frame = state.playback.show(&pic, paused);
-                    if !paused && pic.frame_count() > 1 {
-                        let delay = state
-                            .playback
-                            .frame_delay()
-                            .map(|d| d.saturating_add(Duration::from_millis(1)))
-                            .unwrap_or(Duration::from_millis(120))
-                            .max(Duration::from_millis(50));
-                        let now = Instant::now();
-                        let due = now + delay;
-                        let keep_existing = state
-                            .wake
-                            .as_ref()
-                            .is_some_and(|(at, _)| *at > now && *at <= due + Duration::from_millis(2));
-                        if !keep_existing {
-                            state.wake = Some((
-                                due,
-                                cx.spawn(async move |cx| {
-                                    cx.background_executor().timer(delay).await;
-                                    let _ = cx.update(|cx| cx.notify(view));
-                                }),
-                            ));
-                        }
-                    } else {
-                        state.wake = None;
-                    }
-                    frame
-                });
-                (pic, frame)
-            });
-            (pic_frame, looking)
+    IsolatedPetHeadElement {
+        id: ElementId::Name(SharedString::from(format!("pet-head-{id}-{}", side.round() as u32))),
+        spec: PetHeadSpec {
+            id: id.to_owned(),
+            pose_override,
+            mono,
+            side,
         },
-        move |bounds, (pic_frame, looking), w, cx| {
-            if let Some((pic, frame)) = pic_frame {
-                let _ = w.paint_image(bounds, bounds, Default::default(), 0., pic, frame, false);
-            }
-            if cx.reduce_motion() || !allow_tracking {
-                return;
-            }
-            let center = bounds.center();
-            let view = w.current_view();
-            let pet_id = id_for_paint.clone();
-            w.on_mouse_event(move |e: &MouseMoveEvent, phase, _, cx| {
-                if phase == DispatchPhase::Capture {
-                    let next = gaze(e.position, center);
-                    if next != looking {
-                        HEAD_GAZE.with(|cell| {
-                            let mut map = cell.borrow_mut();
-                            if map.len() > 24 {
-                                map.retain(|(v, _), _| *v == view);
-                            }
-                            map.insert((view, pet_id.clone()), next);
-                        });
-                        cx.notify(view);
-                    }
-                }
-            });
-        },
-    )
-    .size(ui_px(side))
-    .flex_shrink_0()
+    }
     .into_any_element()
 }
 

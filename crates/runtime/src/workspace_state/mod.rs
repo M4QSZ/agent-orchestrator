@@ -19,6 +19,7 @@ mod recovery_codex;
 mod shared_snapshot;
 mod split_store;
 mod sqlite_store;
+mod storage_opt;
 mod types;
 
 #[cfg(test)]

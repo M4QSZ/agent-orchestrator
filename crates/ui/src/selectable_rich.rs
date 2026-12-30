@@ -1,6 +1,6 @@
 //! Elemento `SelectableStyledText` con resaltado de selección y enlaces clicables sin interferir con arrastres.
 
-use std::cell::Cell;
+use std::cell::{Cell, RefCell};
 use std::ops::Range;
 use std::rc::Rc;
 
@@ -11,7 +11,7 @@ use gpui::{
     TextLayout, Window, transparent_black,
 };
 use gpui_kit::base::{
-    TextSelection, TextSelectionHandle, TextSelectionRegistration, TextSelectionRun, Theme,
+    TextSelectionHandle, TextSelectionRegistration, TextSelectionRun, Theme,
 };
 
 use crate::chat_clipboard::current_selection_order;
@@ -113,6 +113,7 @@ impl SelectableStyledText {
 struct SelectableStyledState {
     handle: TextSelectionHandle,
     mouse_down_pos: Rc<Cell<Option<Point<Pixels>>>>,
+    last_ranges: Rc<RefCell<Vec<Option<Range<usize>>>>>,
 }
 
 impl IntoElement for SelectableStyledText {
@@ -123,7 +124,11 @@ impl IntoElement for SelectableStyledText {
 }
 
 impl Element for SelectableStyledText {
-    type RequestLayoutState = (TextSelectionHandle, Rc<Cell<Option<Point<Pixels>>>>);
+    type RequestLayoutState = (
+        TextSelectionHandle,
+        Rc<Cell<Option<Point<Pixels>>>>,
+        Rc<RefCell<Vec<Option<Range<usize>>>>>,
+    );
     type PrepaintState = Hitbox;
 
     fn id(&self) -> Option<ElementId> {
@@ -147,8 +152,13 @@ impl Element for SelectableStyledText {
                 let state = retained.unwrap_or_else(|| SelectableStyledState {
                     handle: TextSelectionHandle::new(self.text.clone(), cx),
                     mouse_down_pos: Rc::new(Cell::new(None)),
+                    last_ranges: Rc::new(RefCell::new(Vec::new())),
                 });
-                let out = (state.handle.clone(), state.mouse_down_pos.clone());
+                let out = (
+                    state.handle.clone(),
+                    state.mouse_down_pos.clone(),
+                    state.last_ranges.clone(),
+                );
                 (out, state)
             },
         );
@@ -201,18 +211,18 @@ impl Element for SelectableStyledText {
         if layout.paint_background(window, cx).is_err() {
             return;
         }
-        let had_selection = TextSelection::has_selection(window, cx);
-        let before = had_selection.then(|| TextSelection::selected_text(window, cx));
         let projection = state.0.update_runs(
             &[TextSelectionRun::new(self.text.clone(), layout.clone(), bounds)
                 .with_document_order(0)],
             cx,
         );
-        let now_has_selection = TextSelection::has_selection(window, cx);
-        if (had_selection || now_has_selection)
-            && before.unwrap_or_default() != TextSelection::selected_text(window, cx)
         {
-            window.refresh();
+            let mut prev = state.2.borrow_mut();
+            if prev.as_slice() != projection.ranges() {
+                prev.clear();
+                prev.extend(projection.ranges().iter().cloned());
+                window.refresh();
+            }
         }
         let color = Theme::global(cx).tokens.colors.selection;
         for range in projection.ranges().iter().flatten().cloned() {

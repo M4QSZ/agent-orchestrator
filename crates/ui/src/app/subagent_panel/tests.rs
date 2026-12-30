@@ -158,3 +158,92 @@ fn switching_never_closes_other_right_panels_or_leaks_across_hub() {
     assert_eq!(hub_view, None);
     assert!(!hub_open);
 }
+
+fn mock_turn(id: usize, is_user: bool) -> ChatTurn {
+    ChatTurn {
+        id,
+        is_user,
+        user_text: if is_user { format!("User {id}") } else { String::new() },
+        markdown_text: if is_user { String::new() } else { format!("Asst {id}") },
+        attachments: vec![],
+        kind: AgentKind::CodexCli,
+        model_label: "Test".into(),
+        working_dir: Default::default(),
+        status: AgentStatus::Completed,
+        status_reason: None,
+        thinking_text: String::new(),
+        show_thinking: false,
+        analyzed_files: vec![],
+        show_analyzed: false,
+        modified_files: vec![],
+        show_diffs: false,
+        frozen_markdown: None,
+        markdown_state: None,
+        ansi_parser: None,
+        ansi_lines: vec![],
+        show_raw: false,
+        tools: vec![],
+        process_logs: vec![],
+        show_tools: false,
+        usage: Default::default(),
+        error_text: None,
+        cached_image_paths: vec![],
+        task_plan: None,
+        show_tasks: false,
+        compacted_note: None,
+        starred: false,
+    }
+}
+
+#[test]
+fn subagent_retention_expires_finished_runs_after_two_newer_user_turns() {
+    let tid = ThreadId::new();
+    let other_tid = ThreadId::new();
+    let tid_s = tid.to_string();
+
+    let mut sub_old_done = mock_session("sub-old-done", tid);
+    sub_old_done.parent_run = Some("run-1".into());
+    sub_old_done.status = "Listo".into();
+
+    let mut sub_old_running = mock_session("sub-old-running", tid);
+    sub_old_running.parent_run = Some("run-1".into());
+    sub_old_running.status = "Trabajando".into();
+
+    let mut sub_recent_done = mock_session("sub-recent-done", tid);
+    sub_recent_done.parent_run = Some("run-2".into());
+    sub_recent_done.status = "Listo".into();
+
+    let mut sub_other_chat = mock_session("sub-other-chat", other_tid);
+    sub_other_chat.parent_run = Some("run-1".into());
+    sub_other_chat.status = "Listo".into();
+
+    let all = vec![sub_old_done, sub_old_running, sub_recent_done, sub_other_chat];
+
+    // Turn 1 (origin) + Turn 2 (1 newer user turn): neither finished subagent is expired yet.
+    let mut turns = vec![
+        mock_turn(1, true),
+        mock_turn(2, false),
+        mock_turn(3, true),
+        mock_turn(4, false),
+    ];
+    let mut run_ids = HashMap::new();
+    run_ids.insert(2, "run-1".to_string());
+    run_ids.insert(4, "run-2".to_string());
+    assert!(
+        collect_expired_subagent_runs(&tid_s, &turns, &run_ids, all.iter(), SUBAGENT_RETENTION_USER_TURNS)
+            .is_empty()
+    );
+
+    // Turn 3 starts (2 newer user turns after run-1, 1 after run-2): only `sub-old-done` expires!
+    turns.push(mock_turn(5, true));
+    turns.push(mock_turn(6, false));
+    run_ids.insert(6, "run-3".to_string());
+    let expired = collect_expired_subagent_runs(
+        &tid_s,
+        &turns,
+        &run_ids,
+        all.iter(),
+        SUBAGENT_RETENTION_USER_TURNS,
+    );
+    assert_eq!(expired, vec!["sub-old-done".to_string()]);
+}

@@ -1,4 +1,5 @@
 //! Modales de búsqueda rápida de hilos (`Ctrl+K`) y paleta de comandos.
+// cockpit-size: Quick-search modal and command palette share Unicode snippet matching, async FTS5 cache, and modal keyboard navigation.
 
 use super::*;
 
@@ -86,12 +87,29 @@ struct QuickSearchCache {
     query: String,
     lang: crate::i18n::UiLanguage,
     threads_sig: u64,
+    fts_rev: u64,
     hits: Vec<QuickSearchHit>,
+}
+
+struct QuickSearchFtsState {
+    query: String,
+    pending: bool,
+    rev: u64,
+    hits: Vec<orchestrator_runtime::memory_db::ThreadSearchHit>,
 }
 
 thread_local! {
     static QUICK_SEARCH_CACHE: std::cell::RefCell<Option<QuickSearchCache>> =
         const { std::cell::RefCell::new(None) };
+    static QUICK_SEARCH_FTS: std::cell::RefCell<QuickSearchFtsState> =
+        const {
+            std::cell::RefCell::new(QuickSearchFtsState {
+                query: String::new(),
+                pending: false,
+                rev: 0,
+                hits: Vec::new(),
+            })
+        };
 }
 
 impl AgentCockpitApp {
@@ -133,11 +151,62 @@ impl AgentCockpitApp {
             h
         };
 
+        let (fts_rev, fts_hits_ready, needs_fts_fetch) = if query.is_empty() {
+            (0u64, Vec::new(), false)
+        } else {
+            QUICK_SEARCH_FTS.with(|cell| {
+                let mut st = cell.borrow_mut();
+                if st.query == query_trimmed {
+                    (st.rev, st.hits.clone(), false)
+                } else {
+                    st.query = query_trimmed.to_string();
+                    st.pending = true;
+                    st.hits.clear();
+                    st.rev = st.rev.wrapping_add(1);
+                    (st.rev, Vec::new(), true)
+                }
+            })
+        };
+        if needs_fts_fetch {
+            let q_owned = query_trimmed.to_string();
+            let req_rev = fts_rev;
+            cx.spawn(async move |weak, cx| {
+                let q_bg = q_owned.clone();
+                let rows = cx
+                    .background_executor()
+                    .spawn(async move {
+                        orchestrator_runtime::memory_db::search_threads(&q_bg, 24)
+                            .unwrap_or_default()
+                    })
+                    .await;
+                let updated = QUICK_SEARCH_FTS.with(|cell| {
+                    let mut st = cell.borrow_mut();
+                    if st.rev == req_rev && st.query == q_owned {
+                        st.hits = rows;
+                        st.pending = false;
+                        st.rev = st.rev.wrapping_add(1);
+                        true
+                    } else {
+                        false
+                    }
+                });
+                if updated {
+                    let _ = weak.update(cx, |_, cx| cx.notify());
+                }
+            })
+            .detach();
+        }
+
         let cached_hits = QUICK_SEARCH_CACHE.with(|cell| {
             let guard = cell.borrow();
             guard
                 .as_ref()
-                .filter(|c| c.query == query_trimmed && c.lang == lang && c.threads_sig == threads_sig)
+                .filter(|c| {
+                    c.query == query_trimmed
+                        && c.lang == lang
+                        && c.threads_sig == threads_sig
+                        && c.fts_rev == fts_rev
+                })
                 .map(|c| c.hits.clone())
         });
 
@@ -146,26 +215,22 @@ impl AgentCockpitApp {
         } else {
             let mut hits: Vec<QuickSearchHit> = Vec::new();
             let mut seen_fts: HashSet<(ThreadId, usize)> = HashSet::new();
-            if !query.is_empty()
-                && let Ok(fts_hits) = orchestrator_runtime::memory_db::search_threads(query_trimmed, 24)
-            {
-                for fh in fts_hits {
-                    if let Some(tid) = AgentId::from_uuid_str(&fh.thread_id)
-                        && self.threads.iter().any(|t| t.id == tid && self.visible_chat(t) && !t.is_trashed())
-                        && seen_fts.insert((tid, fh.turn_idx))
-                    {
-                        hits.push(QuickSearchHit {
-                            tid,
-                            title: fh.title,
-                            project: fh.project,
-                            turn_label: if lang == crate::i18n::UiLanguage::En {
-                                format!("FTS5 · Turn #{} ({})", fh.turn_idx + 1, fh.role)
-                            } else {
-                                format!("FTS5 · Turno #{} ({})", fh.turn_idx + 1, fh.role)
-                            },
-                            snippet: fh.snippet,
-                        });
-                    }
+            for fh in fts_hits_ready {
+                if let Some(tid) = AgentId::from_uuid_str(&fh.thread_id)
+                    && self.threads.iter().any(|t| t.id == tid && self.visible_chat(t) && !t.is_trashed())
+                    && seen_fts.insert((tid, fh.turn_idx))
+                {
+                    hits.push(QuickSearchHit {
+                        tid,
+                        title: fh.title,
+                        project: fh.project,
+                        turn_label: if lang == crate::i18n::UiLanguage::En {
+                            format!("FTS5 · Turn #{} ({})", fh.turn_idx + 1, fh.role)
+                        } else {
+                            format!("FTS5 · Turno #{} ({})", fh.turn_idx + 1, fh.role)
+                        },
+                        snippet: fh.snippet,
+                    });
                 }
             }
             for th in &self.threads {
@@ -246,6 +311,7 @@ impl AgentCockpitApp {
                     query: query_trimmed.to_string(),
                     lang,
                     threads_sig,
+                    fts_rev,
                     hits: hits.clone(),
                 });
             });

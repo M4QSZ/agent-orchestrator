@@ -30,19 +30,41 @@ impl AgentCockpitApp {
                                         }
                                         (add, del)
                                     };
-                                    let (total_add, total_del) = turn.modified_files.iter().fold((0usize, 0usize), |(a, d), mf| {
-                                        let (fa, fd) = mf.snippet.as_deref().map(count_diff).unwrap_or((0, 0));
-                                        (a + fa, d + fd)
-                                    });
-                                    let all_diffs_report = turn
+                                    let last_snip_len = turn
                                         .modified_files
-                                        .iter()
-                                        .map(|mf| match &mf.snippet {
-                                            Some(sn) => format!("=== {} ===\n{sn}", mf.path),
-                                            None => mf.path.clone(),
+                                        .last()
+                                        .and_then(|mf| mf.snippet.as_ref().map(String::len))
+                                        .unwrap_or(0);
+                                    let (total_add, total_del) = {
+                                        let key = (turn.id, modified_count, last_snip_len);
+                                        thread_local! {
+                                            static DIFF_TOTALS_CACHE: std::cell::RefCell<
+                                                HashMap<(usize, usize, usize), (usize, usize)>,
+                                            > = std::cell::RefCell::new(HashMap::new());
+                                        }
+                                        DIFF_TOTALS_CACHE.with(|cell| {
+                                            if let Some(&cached) = cell.borrow().get(&key) {
+                                                return cached;
+                                            }
+                                            let computed = turn.modified_files.iter().fold(
+                                                (0usize, 0usize),
+                                                |(a, d), mf| {
+                                                    let (fa, fd) = mf
+                                                        .snippet
+                                                        .as_deref()
+                                                        .map(count_diff)
+                                                        .unwrap_or((0, 0));
+                                                    (a + fa, d + fd)
+                                                },
+                                            );
+                                            let mut map = cell.borrow_mut();
+                                            if map.len() >= 256 {
+                                                map.clear();
+                                            }
+                                            map.insert(key, computed);
+                                            computed
                                         })
-                                        .collect::<Vec<_>>()
-                                        .join("\n\n");
+                                    };
                                     let pal = crate::theme::current_palette();
                                     let card_border = pal.border;
                                     let row_divider = pal.hairline;
@@ -170,13 +192,33 @@ impl AgentCockpitApp {
                                                                     }))
                                                             })
                                                             .child(
-                                                                Clipboard::new(("copy-diffs-all", turn.id))
+                                                                Button::new(("copy-diffs-all", turn.id))
                                                                     .xsmall()
+                                                                    .ghost()
+                                                                    .icon(LucideIconName::Copy)
                                                                     .tooltip(crate::i18n::t(
                                                                         "Copy changes report",
                                                                         "Copiar reporte de cambios",
                                                                     ))
-                                                                    .value(all_diffs_report),
+                                                                    .on_click(cx.listener(move |this, _, _, cx| {
+                                                                        if let Some(th) = this
+                                                                            .threads
+                                                                            .iter()
+                                                                            .find(|t| t.id == thread_id)
+                                                                            && let Some(tu) = th.turns.get(turn_ix)
+                                                                        {
+                                                                            let report = tu
+                                                                                .modified_files
+                                                                                .iter()
+                                                                                .map(|mf| match &mf.snippet {
+                                                                                    Some(sn) => format!("=== {} ===\n{sn}", mf.path),
+                                                                                    None => mf.path.clone(),
+                                                                                })
+                                                                                .collect::<Vec<_>>()
+                                                                                .join("\n\n");
+                                                                            cx.write_to_clipboard(gpui::ClipboardItem::new_string(report));
+                                                                        }
+                                                                    })),
                                                             ),
                                                     ),
                                             )

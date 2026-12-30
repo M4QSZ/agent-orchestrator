@@ -4,18 +4,14 @@
 use crate::readability::ui_px;
 use super::*;
 
-// Only paint a top scroll fade on assistant chats over a solid, uniform canvas so
-// scrolled messages dissolve seamlessly into the exact background without any seam.
+// Assistant chats render their pet header above the message feed over the full-window pet aura,
+// so no opaque top scroll scrim should be painted over the feed (avoids dark bands across the glow).
 pub(super) fn assistant_feed_top_scrim_alpha(
-    is_assistant: bool,
-    scrolled_px: f32,
-    translucent_or_wallpaper: bool,
+    _is_assistant: bool,
+    _scrolled_px: f32,
+    _translucent_or_wallpaper: bool,
 ) -> f32 {
-    if is_assistant && scrolled_px > 4.0 && !translucent_or_wallpaper {
-        0.92
-    } else {
-        0.0
-    }
+    0.0
 }
 
 // Taper the scrim in the gutters so scrolling leaves no line beside the glass.
@@ -342,50 +338,24 @@ impl AgentCockpitApp {
             .map(|p| p.short_label(english))
             .collect();
 
-        let header_wash = gpui::linear_gradient(
-            180.,
-            gpui::linear_color_stop(primary.opacity(if is_dark { 0.09 } else { 0.07 }), 0.0),
-            gpui::linear_color_stop(primary.opacity(if is_dark { 0.015 } else { 0.01 }), 1.0),
-        );
-        let hairline_col = if is_dark {
-            gpui::hsla(0., 0., 1., 0.07)
-        } else {
-            gpui::hsla(0., 0., 0., 0.07)
-        };
-        let spotlight = gpui::canvas(
-            |_, _, _| (),
-            move |bounds, _, window, _| {
-                let w = f32::from(bounds.size.width);
-                let h = f32::from(bounds.size.height);
-                if w <= 1.0 || h <= 1.0 {
-                    return;
-                }
-                const STEPS: usize = 10;
-                let total_alpha = if is_dark { 0.14 } else { 0.11 };
-                let step_alpha = total_alpha / STEPS as f32;
-                let cx = f32::from(bounds.origin.x) + w * 0.5;
-                let cy = f32::from(bounds.origin.y) + h * 0.44;
-                let rx = (w * 0.26).clamp(150.0, 320.0);
-                let ry = (h * 0.82).clamp(58.0, 110.0);
-                for i in 0..STEPS {
-                    let frac = 1.0 - (i as f32 / STEPS as f32);
-                    let cur_rx = rx * frac;
-                    let cur_ry = ry * frac;
-                    let rect = gpui::Bounds::new(
-                        gpui::point(px(cx - cur_rx), px(cy - cur_ry)),
-                        gpui::size(px(cur_rx * 2.0), px(cur_ry * 2.0)),
-                    );
-                    let weight = 0.45 + 0.55 * (1.0 - frac);
-                    window.paint_quad(
-                        gpui::PaintQuad::new(rect)
-                            .background(primary.opacity((step_alpha * weight).min(0.06)))
-                            .corner_radii(px(cur_rx.max(cur_ry))),
-                    );
-                }
-            },
-        )
-        .absolute()
-        .inset_0();
+        // Keep the companion header transparent over the full-window pet aura backdrop so the
+        // glow never clips vertically against the left sidebar or right panel.
+        let accent_peak = primary.opacity(if is_dark { 0.28 } else { 0.22 });
+        let accent_clear = primary.opacity(0.0);
+        let centered_divider = h_flex()
+            .w(ui_px(if compact { 180. } else { 320. }))
+            .max_w_full()
+            .h(px(1.))
+            .child(div().flex_1().h_full().bg(gpui::linear_gradient(
+                90.,
+                gpui::linear_color_stop(accent_clear, 0.0),
+                gpui::linear_color_stop(accent_peak, 1.0),
+            )))
+            .child(div().flex_1().h_full().bg(gpui::linear_gradient(
+                90.,
+                gpui::linear_color_stop(accent_peak, 0.0),
+                gpui::linear_color_stop(accent_clear, 1.0),
+            )));
 
         let banner = v_flex()
             .relative()
@@ -473,24 +443,11 @@ impl AgentCockpitApp {
         let wrapped = v_flex()
             .relative()
             .w_full()
-            .overflow_hidden()
             .items_center()
             .pt(ui_px(top_pad))
             .px_4()
-            .bg(header_wash)
-            .border_b_1()
-            .border_color(hairline_col)
-            .child(spotlight)
             .child(banner)
-            .child(
-                // Subtle centered pet-accent highlight along the header hairline.
-                div()
-                    .absolute()
-                    .bottom_0()
-                    .w(ui_px(if compact { 180. } else { 320. }))
-                    .h(px(1.))
-                    .bg(primary.opacity(if is_dark { 0.28 } else { 0.22 })),
-            );
+            .child(centered_divider);
 
         if animate_in {
             crate::theme::motion::tab_switch(wrapped, ("assistant-header-perch", anim_seq))
@@ -1410,12 +1367,22 @@ impl AgentCockpitApp {
 #[cfg(test)]
 mod scrim_tests {
     use super::assistant_feed_top_scrim_alpha;
+    use crate::app::AgentCockpitApp;
 
     #[test]
-    fn assistant_feed_top_scrim_only_fades_over_solid_scrolled_canvas() {
+    fn assistant_feed_never_paints_opaque_top_scrim_over_pet_aura() {
         assert_eq!(assistant_feed_top_scrim_alpha(false, 80.0, false), 0.0);
         assert_eq!(assistant_feed_top_scrim_alpha(true, 0.0, false), 0.0);
         assert_eq!(assistant_feed_top_scrim_alpha(true, 80.0, true), 0.0);
-        assert!(assistant_feed_top_scrim_alpha(true, 80.0, false) > 0.8);
+        assert_eq!(assistant_feed_top_scrim_alpha(true, 80.0, false), 0.0);
+    }
+
+    #[test]
+    fn assistant_aura_center_tracks_chat_column_between_docked_panels() {
+        assert!((AgentCockpitApp::assistant_aura_center_x_frac(1600.0, 0.0, 0.0) - 0.50).abs() < 1e-4);
+        assert!((AgentCockpitApp::assistant_aura_center_x_frac(1600.0, 280.0, 0.0) - 0.5875).abs() < 1e-4);
+        assert!((AgentCockpitApp::assistant_aura_center_x_frac(1600.0, 280.0, 380.0) - 0.46875).abs() < 1e-4);
+        assert!((AgentCockpitApp::assistant_aura_center_x_frac(1600.0, 0.0, 380.0) - 0.38125).abs() < 1e-4);
+        assert!((AgentCockpitApp::assistant_aura_center_x_frac(0.0, 280.0, 0.0) - 0.50).abs() < 1e-4);
     }
 }

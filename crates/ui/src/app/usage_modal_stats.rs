@@ -56,11 +56,37 @@ impl AgentCockpitApp {
         } else {
             "—".into()
         };
-        let tel_summary = orchestrator_runtime::telemetry::summarize(
-            &self.telemetry_events,
-            &self.eval_cases,
-            self.usage_period.cutoff_utc(chrono::Utc::now().timestamp()),
-        );
+        let tel_summary = {
+            let now_bucket = chrono::Utc::now().timestamp() / 30;
+            let key = (
+                self.telemetry_events.len(),
+                self.eval_cases.len(),
+                self.usage_period,
+                now_bucket,
+            );
+            thread_local! {
+                static TEL_SUMMARY_CACHE: std::cell::RefCell<
+                    Option<(
+                        (usize, usize, accounts::UsagePeriod, i64),
+                        orchestrator_runtime::telemetry::TelemetrySummary,
+                    )>,
+                > = const { std::cell::RefCell::new(None) };
+            }
+            TEL_SUMMARY_CACHE.with(|cell| {
+                if let Some((cached_key, cached)) = cell.borrow().as_ref()
+                    && *cached_key == key
+                {
+                    return cached.clone();
+                }
+                let built = orchestrator_runtime::telemetry::summarize(
+                    &self.telemetry_events,
+                    &self.eval_cases,
+                    self.usage_period.cutoff_utc(now_bucket * 30),
+                );
+                *cell.borrow_mut() = Some((key, built.clone()));
+                built
+            })
+        };
         let diff_acc_txt = tel_summary
             .diff_acceptance_pct
             .map(|p| {

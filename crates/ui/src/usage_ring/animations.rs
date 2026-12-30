@@ -25,9 +25,9 @@ use gpui::{
 
 use super::tooltip::remaining_color;
 
-// 30 FPS (33 ms) en vez de 62.5 FPS (16 ms): fluido para indicadores de 14–16 px y reduce
-// a la mitad los re-renders raíz de `AgentCockpitApp` cuando hay spinners o timeline activos.
-const SHARED_TICK_INTERVAL_MS: u64 = 33;
+// 60 FPS (16 ms) suaves para spinners, ondas y barras; el coste raíz queda acotado porque
+// cada micro-animación y los paneles hermanos viven en islas GPUI retenidas independientes.
+const SHARED_TICK_INTERVAL_MS: u64 = 16;
 
 pub(crate) fn shared_anim_elapsed_secs() -> f64 {
     anim_epoch().elapsed().as_secs_f64()

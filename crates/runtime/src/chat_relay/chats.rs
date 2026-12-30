@@ -82,6 +82,61 @@ pub fn last_assistant_turn(thread: &SavedThread) -> Option<&SavedTurn> {
     thread.turns.iter().rev().find(|t| !t.is_user)
 }
 
+// Read a consistent snapshot without loading turns belonging to other conversations.
+fn sqlite_threads_in(base_dir: &Path, wanted: Option<&str>) -> Option<Vec<SavedThread>> {
+    use rusqlite::{Connection, OpenFlags, params};
+    let path = crate::workspace_state::workspace_db_path_in(base_dir);
+    if !path.is_file() {
+        return None;
+    }
+    let mut conn = Connection::open_with_flags(path, OpenFlags::SQLITE_OPEN_READ_ONLY).ok()?;
+    conn.busy_timeout(Duration::from_secs(3)).ok()?;
+    let tx = conn.transaction().ok()?;
+    let has_state: bool = tx.query_row(
+        "SELECT EXISTS(SELECT 1 FROM workspace_meta WHERE key = 'state')",
+        [],
+        |row| row.get(0),
+    ).ok()?;
+    if !has_state {
+        return None;
+    }
+    let mut threads = Vec::new();
+    {
+        let has_threads: bool = tx.query_row("SELECT EXISTS(SELECT 1 FROM threads)", [], |r| r.get(0)).ok()?;
+        if !has_threads {
+            return None;
+        }
+        let mut stmt = tx.prepare("SELECT id, meta_json, turn_count FROM threads WHERE (?1 IS NULL OR id = ?1) ORDER BY ord ASC").ok()?;
+        let mut rows = stmt.query(params![wanted]).ok()?;
+        while let Some(row) = rows.next().ok()? {
+            let id: String = row.get(0).ok()?;
+            let meta: String = row.get(1).ok()?;
+            let expected = row.get::<_, i64>(2).ok()?.max(0) as usize;
+            let mut thread: SavedThread = serde_json::from_str(&meta).ok()?;
+            let count: i64 = tx.query_row("SELECT COUNT(*) FROM turns WHERE thread_id = ?1", params![id], |r| r.get(0)).ok()?;
+            if (count as usize) < expected {
+                return None;
+            }
+            let sql = if wanted.is_some() {
+                "SELECT turn_json FROM turns WHERE thread_id = ?1 ORDER BY seq ASC"
+            } else {
+                "SELECT turn_json FROM turns WHERE thread_id = ?1 ORDER BY seq DESC LIMIT 1"
+            };
+            let mut turns = tx.prepare(sql).ok()?;
+            let mut rows = turns.query(params![id]).ok()?;
+            if expected > 0 {
+                thread.turns.clear();
+            }
+            while let Some(row) = rows.next().ok()? {
+                let raw: String = row.get(0).ok()?;
+                thread.turns.push(serde_json::from_str(&raw).ok()?);
+            }
+            threads.push(thread);
+        }
+    }
+    Some(threads)
+}
+
 pub fn list_chats_in(
     base_dir: &Path,
     query: Option<&str>,
@@ -89,15 +144,13 @@ pub fn list_chats_in(
     status: Option<&str>,
     limit: usize,
 ) -> Vec<ChatSummary> {
-    let Some(state) = load_workspace_state_in(base_dir) else {
-        return Vec::new();
-    };
+    let threads = sqlite_threads_in(base_dir, None).or_else(|| load_workspace_state_in(base_dir).map(|state| state.threads)).unwrap_or_default();
     let q_lc = query.map(|s| s.trim().to_ascii_lowercase()).filter(|s| !s.is_empty());
     let proj_lc = project.map(|s| s.trim().to_ascii_lowercase()).filter(|s| !s.is_empty());
     let stat_lc = status.map(|s| s.trim().to_ascii_lowercase()).filter(|s| !s.is_empty());
 
     let mut out = Vec::new();
-    for th in &state.threads {
+    for th in &threads {
         if th.trashed_at.is_some() || th.archived {
             continue;
         }
@@ -149,11 +202,11 @@ pub fn read_chat_in(
     role: &str,
     max_chars: usize,
 ) -> Result<ChatReadResult, String> {
-    let state = load_workspace_state_in(base_dir)
-        .ok_or_else(|| "No hay estado de workspace persistido en disco.".to_string())?;
     let wanted = thread_id.trim();
-    let th = state
-        .threads
+    let threads = sqlite_threads_in(base_dir, Some(wanted))
+        .or_else(|| load_workspace_state_in(base_dir).map(|state| state.threads))
+        .ok_or_else(|| "No hay estado de workspace persistido en disco.".to_string())?;
+    let th = threads
         .iter()
         .find(|t| t.id == wanted && t.trashed_at.is_none())
         .ok_or_else(|| format!("Thread `{wanted}` no encontrado."))?;

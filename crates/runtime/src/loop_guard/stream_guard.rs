@@ -6,6 +6,7 @@
 pub struct MidStreamGuard {
     rep: StreamRepetitionGuard,
     buffer: String,
+    scanned_fence_pairs: usize,
     last_reason: Option<String>,
 }
 
@@ -23,15 +24,21 @@ impl MidStreamGuard {
         if delta.is_empty() {
             return false;
         }
+        let has_backtick = delta.as_bytes().contains(&b'`');
         self.buffer.push_str(delta);
         if self.buffer.len() > 8_000 {
             let mut cut = self.buffer.len() - 8_000;
             while !self.buffer.is_char_boundary(cut) {
                 cut += 1;
             }
+            let drained_fences = self.buffer[..cut].matches("```").count();
             self.buffer.drain(..cut);
+            if drained_fences > 0 {
+                self.scanned_fence_pairs =
+                    self.scanned_fence_pairs.saturating_sub(drained_fences / 2);
+            }
         }
-        if let Some(reason) = self.inspect_closed_fences() {
+        if has_backtick && let Some(reason) = self.inspect_closed_fences() {
             self.last_reason = Some(reason);
             return true;
         }
@@ -42,7 +49,7 @@ impl MidStreamGuard {
         self.last_reason.as_deref()
     }
 
-    fn inspect_closed_fences(&self) -> Option<String> {
+    fn inspect_closed_fences(&mut self) -> Option<String> {
         if !self.buffer.contains("```") {
             return None;
         }
@@ -52,6 +59,11 @@ impl MidStreamGuard {
         while let Some(block) = parts.next() {
             idx += 1;
             if idx % 2 == 1 && parts.clone().next().is_some() {
+                let pair_idx = idx / 2;
+                if pair_idx < self.scanned_fence_pairs {
+                    continue;
+                }
+                self.scanned_fence_pairs = pair_idx + 1;
                 let first_line = block
                     .lines()
                     .next()
@@ -83,6 +95,7 @@ impl MidStreamGuard {
 #[derive(Debug, Default)]
 pub struct StreamRepetitionGuard {
     tail: String,
+    bytes_since_check: usize,
 }
 
 impl StreamRepetitionGuard {
@@ -103,6 +116,11 @@ impl StreamRepetitionGuard {
             }
             self.tail.drain(..cut);
         }
+        self.bytes_since_check += delta.len();
+        if self.tail.len() < 120 * 3 || self.bytes_since_check < 32 {
+            return false;
+        }
+        self.bytes_since_check = 0;
         has_triple_repeat(&self.tail, 120)
     }
 }
@@ -114,14 +132,19 @@ fn has_triple_repeat(s: &str, min_block_bytes: usize) -> bool {
         return false;
     }
     let max_block = (len / 3).min(600);
+    let tail8 = &bytes[len - 8..len];
     for block in min_block_bytes..=max_block {
-        let c = &bytes[len - block..len];
-        let b = &bytes[len - 2 * block..len - block];
-        if b == c {
-            let a = &bytes[len - 3 * block..len - 2 * block];
-            if a == c {
-                return true;
-            }
+        let b_end = len - block;
+        if &bytes[b_end - 8..b_end] != tail8 {
+            continue;
+        }
+        let a_end = len - 2 * block;
+        if &bytes[a_end - 8..a_end] != tail8 {
+            continue;
+        }
+        let c = &bytes[b_end..len];
+        if &bytes[a_end..b_end] == c && &bytes[len - 3 * block..a_end] == c {
+            return true;
         }
     }
     false

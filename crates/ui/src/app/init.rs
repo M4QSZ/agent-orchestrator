@@ -1501,7 +1501,7 @@ impl AgentCockpitApp {
             skill_filter_category: None,
             skill_search_input,
             _skill_search_sub,
-            autocomplete_usage: orchestrator_runtime::autocomplete_usage::AutocompleteUsage::load(),
+            autocomplete_usage: orchestrator_runtime::autocomplete_usage::AutocompleteUsage::default(),
             skill_notice: None,
             show_new_skill_form: false,
             new_skill_name,
@@ -1643,6 +1643,7 @@ impl AgentCockpitApp {
             colab_notice: None,
             colab_guide_open: false,
             active_relays: Vec::new(),
+            view_islands: view_islands::ViewIslands::new(cx),
         };
         app.load_space_fields(window, cx);
         if app.spaces.current().mode.is_simple()
@@ -1698,9 +1699,15 @@ impl AgentCockpitApp {
                 telemetry_events,
                 eval_cases,
                 repo_root,
+                autocomplete_usage,
             ) = cx
                 .background_executor()
                 .spawn(async move {
+                    let autocomplete_usage =
+                        orchestrator_runtime::autocomplete_usage::AutocompleteUsage::load();
+                    // Pre-warm ES/EN lexicons off the UI thread so the first keypress has zero stall.
+                    let _ = orchestrator_runtime::predictive::es_lexicon::is_known_spanish_word("hola");
+                    let _ = orchestrator_runtime::predictive::en_lexicon::is_known_english_word("hello");
                     let entries = scan_workspace_entries(&bg_dir);
                     let skills_list = skills::discover_skills(&bg_dir);
                     let nested_repos = detect_nested_repos(&bg_dir);
@@ -1749,10 +1756,16 @@ impl AgentCockpitApp {
                         telemetry_events,
                         eval_cases,
                         repo_root,
+                        autocomplete_usage,
                     )
                 })
                 .await;
             let _ = weak_self.update(cx, |this, cx| {
+                if this.autocomplete_usage.phrases.is_empty()
+                    && this.autocomplete_usage.lm_stats().0 == 0
+                {
+                    this.autocomplete_usage = autocomplete_usage;
+                }
                 if this.working_dir == hydrate_dir {
                     this.workspace_entries = entries;
                     if this.skills.is_empty() {

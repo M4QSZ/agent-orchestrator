@@ -1,17 +1,18 @@
 //! Enrutamiento automático de modelos, benchmarks asíncronos y selección activa.
+// cockpit-size: Auto-routing preview cache, benchmark execution, and engine fallback selection share one router state machine.
 
 use super::*;
 
 impl AgentCockpitApp {
     pub(in crate::app) fn routing_candidates(&self) -> Vec<CandidateModelInfo> {
-        self.available_models()
-            .into_iter()
+        self.available_models_cached()
+            .iter()
             .filter(|m| self.is_live_verified_opencode_route(m))
             .map(|m| CandidateModelInfo {
                 kind: m.kind,
-                id: m.id,
-                label: m.label,
-                efforts: m.efforts,
+                id: m.id.clone(),
+                label: m.label.clone(),
+                efforts: m.efforts.clone(),
                 is_free_hint: m.is_free_hint,
                 context_window: m.context_window,
             })
@@ -19,48 +20,94 @@ impl AgentCockpitApp {
     }
 
     pub(in crate::app) fn live_routing_preview(&self, draft: &str, has_images: bool) -> Option<RoutingDecision> {
-        let candidates = self.routing_candidates();
         let cooldowns = self.current_engine_cooldowns();
-        let budgets = router::compute_engine_budgets(&self.account_telemetry, cooldowns);
         let sticky = self
             .active_thread
             .and_then(|id| self.threads.iter().find(|t| t.id == id))
             .and_then(|th| {
-            let idx = kind_slot(th.last_kind);
-            let has_session = th.cli_sessions.get(idx).and_then(|s| s.as_ref()).is_some();
-            let hot_cache = th
-                .turns
-                .iter()
-                .rev()
-                .take(2)
-                .map(|t| t.usage.cache)
-                .max()
-                .unwrap_or(0)
-                .max(th.usage.cache);
-            (has_session && hot_cache >= 8_000).then_some(router::StickyCacheHint {
-                kind: th.last_kind,
-                cached_tokens: hot_cache,
+                let idx = kind_slot(th.last_kind);
+                let has_session = th.cli_sessions.get(idx).and_then(|s| s.as_ref()).is_some();
+                let hot_cache = th
+                    .turns
+                    .iter()
+                    .rev()
+                    .take(2)
+                    .map(|t| t.usage.cache)
+                    .max()
+                    .unwrap_or(0)
+                    .max(th.usage.cache);
+                (has_session && hot_cache >= 8_000).then_some(router::StickyCacheHint {
+                    kind: th.last_kind,
+                    cached_tokens: hot_cache,
+                })
+            });
+        let simple_deep = self.simple_mode && self.simple_pace_index() == 2;
+        let cache_key = {
+            use std::hash::{Hash, Hasher};
+            let mut h = std::collections::hash_map::DefaultHasher::new();
+            draft.hash(&mut h);
+            has_images.hash(&mut h);
+            simple_deep.hash(&mut h);
+            self.auto_include_go.hash(&mut h);
+            self.custom_models.len().hash(&mut h);
+            self.discovered_models.len().hash(&mut h);
+            self.benchmarks.updated_at_utc.hash(&mut h);
+            self.benchmarks.entries.len().hash(&mut h);
+            cooldowns.hash(&mut h);
+            sticky.map(|s| (s.kind as u8, s.cached_tokens)).hash(&mut h);
+            for slot in &self.account_telemetry {
+                if let Some(t) = slot {
+                    t.logged_in.hash(&mut h);
+                    t.windows.len().hash(&mut h);
+                    for w in &t.windows {
+                        w.used_percent.to_bits().hash(&mut h);
+                    }
+                } else {
+                    0u8.hash(&mut h);
+                }
+            }
+            h.finish()
+        };
+        thread_local! {
+            static ROUTING_PREVIEW_CACHE: std::cell::RefCell<
+                Option<(u64, std::time::Instant, Option<RoutingDecision>)>,
+            > = const { std::cell::RefCell::new(None) };
+        }
+        let now = std::time::Instant::now();
+        if let Some(hit) = ROUTING_PREVIEW_CACHE.with(|cell| {
+            cell.borrow().as_ref().and_then(|(k, at, dec)| {
+                (*k == cache_key && now.saturating_duration_since(*at) < Duration::from_secs(2))
+                    .then(|| dec.clone())
             })
-        });
-        if self.simple_mode && self.simple_pace_index() == 2 {
-            return router::recommend_model_deep(
+        }) {
+            return hit;
+        }
+        let candidates = self.routing_candidates();
+        let budgets = router::compute_engine_budgets(&self.account_telemetry, cooldowns);
+        let decision = if simple_deep {
+            router::recommend_model_deep(
                 has_images,
                 &candidates,
                 &budgets,
                 &self.benchmarks,
                 self.auto_include_go,
                 sticky,
-            );
-        }
-        router::recommend_model_with_stickiness(
-            draft,
-            has_images,
-            &candidates,
-            &budgets,
-            &self.benchmarks,
-            self.auto_include_go,
-            sticky,
-        )
+            )
+        } else {
+            router::recommend_model_with_stickiness(
+                draft,
+                has_images,
+                &candidates,
+                &budgets,
+                &self.benchmarks,
+                self.auto_include_go,
+                sticky,
+            )
+        };
+        ROUTING_PREVIEW_CACHE.with(|cell| {
+            *cell.borrow_mut() = Some((cache_key, now, decision.clone()));
+        });
+        decision
     }
 
     pub(in crate::app) fn pick_fast_healthy_model(&self) -> Option<(ActiveModel, Option<&'static str>)> {

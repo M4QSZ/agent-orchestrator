@@ -16,7 +16,8 @@ use std::sync::{Arc, Mutex, OnceLock};
 use serde::{Deserialize, Serialize};
 
 use super::repomap::{
-    dirty_workspace_paths, git_short_output, user_cache_root, workspace_cache_key_with_dirty,
+    dirty_workspace_paths, git_short_output, read_git_head_fast, user_cache_root,
+    workspace_cache_key_with_head,
 };
 use super::symbols::fnv1a64;
 
@@ -402,13 +403,12 @@ fn load_or_build_graph(root: &Path) -> Arc<CodeGraph> {
     static SEQ: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(1);
 
     let canon = std::fs::canonicalize(root).unwrap_or_else(|_| root.to_path_buf());
-    let has_git = git_short_output(&canon, &["rev-parse", "HEAD"]).is_some();
-    if !has_git {
+    let Some(head) = read_git_head_fast(&canon) else {
         // Non-git workspaces skip persistent cache so newly edited files are never stale.
         return Arc::new(build_code_graph(&canon, format!("{GRAPH_CACHE_VERSION}:nogit")));
-    }
+    };
     let dirty = dirty_workspace_paths(&canon);
-    let raw_key = workspace_cache_key_with_dirty(&canon, &dirty);
+    let raw_key = workspace_cache_key_with_head(&canon, Some(head.as_str()), &dirty);
     let key = format!("{GRAPH_CACHE_VERSION}:{raw_key}");
 
     let mem = MEM_CACHE.get_or_init(|| Mutex::new(HashMap::new()));

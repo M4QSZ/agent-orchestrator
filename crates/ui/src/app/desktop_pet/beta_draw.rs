@@ -1,8 +1,10 @@
 //! Low-level `tiny_skia` layer painters for `orchestrator_core::pet_beta`
 //! (5-layer Dark Glass + Neon and Flat Geometric Glyph).
 
+use std::collections::HashMap;
+use std::sync::{LazyLock, Mutex};
 use orchestrator_core::pet_beta::{
-    BetaEyes, BetaPet, BetaState, GlassPet, GlassShape, PathCmd,
+    BetaEyes, BetaPet, BetaShape, BetaState, GlassPet, GlassShape, PathCmd,
     eyes::{EyePart, build_eyes},
     glass_shapes, shapes,
 };
@@ -165,6 +167,14 @@ pub(super) fn draw_glass(
 }
 
 fn draw_glass_body(canvas: &mut Pixmap, shape: GlassShape, color: u32, gx: f32, gy: f32, micro: bool) {
+    type GlassKey = (GlassShape, u32, u32, u32, bool);
+    static GLASS_BODY_CACHE: LazyLock<Mutex<HashMap<GlassKey, Vec<u8>>>> =
+        LazyLock::new(Default::default);
+    let key = (shape, color, gx.to_bits(), gy.to_bits(), micro);
+    if let Some(cached) = GLASS_BODY_CACHE.lock().unwrap().get(&key) {
+        canvas.data_mut().copy_from_slice(cached);
+        return;
+    }
     let Some(body) = build_path(&glass_shapes::outline(shape), 0.0, 0.0) else { return };
     let mut obs = Paint::default();
     obs.shader = LinearGradient::new(
@@ -215,18 +225,24 @@ fn draw_glass_body(canvas: &mut Pixmap, shape: GlassShape, color: u32, gx: f32, 
         .unwrap();
         canvas.fill_path(&spec, &sp, FillRule::Winding, Transform::identity(), None);
     }
+    let mut cache = GLASS_BODY_CACHE.lock().unwrap();
+    if cache.len() >= 64 {
+        cache.clear();
+    }
+    cache.insert(key, canvas.data().to_vec());
 }
 
-pub(super) fn draw_flat(
-    canvas: &mut Pixmap,
-    pet: BetaPet,
-    state: BetaState,
-    gx: f32,
-    gy: f32,
-    blink: bool,
-) {
-    let Some(body) = build_path(&shapes::outline(pet.shape), 0.0, 0.0) else { return };
-    fill_path(canvas, &body, rgb_color(pet.color, 1.0));
+fn draw_flat_body(canvas: &mut Pixmap, shape: BetaShape, color: u32) -> bool {
+    type FlatKey = (BetaShape, u32);
+    static FLAT_BODY_CACHE: LazyLock<Mutex<HashMap<FlatKey, Vec<u8>>>> =
+        LazyLock::new(Default::default);
+    let key = (shape, color);
+    if let Some(cached) = FLAT_BODY_CACHE.lock().unwrap().get(&key) {
+        canvas.data_mut().copy_from_slice(cached);
+        return true;
+    }
+    let Some(body) = build_path(&shapes::outline(shape), 0.0, 0.0) else { return false };
+    fill_path(canvas, &body, rgb_color(color, 1.0));
 
     let mut bev = Paint { blend_mode: BlendMode::SourceAtop, ..Default::default() };
     bev.shader = LinearGradient::new(
@@ -243,6 +259,25 @@ pub(super) fn draw_flat(
     )
     .unwrap();
     canvas.fill_path(&body, &bev, FillRule::Winding, Transform::identity(), None);
+    let mut cache = FLAT_BODY_CACHE.lock().unwrap();
+    if cache.len() >= 64 {
+        cache.clear();
+    }
+    cache.insert(key, canvas.data().to_vec());
+    true
+}
+
+pub(super) fn draw_flat(
+    canvas: &mut Pixmap,
+    pet: BetaPet,
+    state: BetaState,
+    gx: f32,
+    gy: f32,
+    blink: bool,
+) {
+    if !draw_flat_body(canvas, pet.shape, pet.color) {
+        return;
+    }
 
     let neg = Color::from_rgba8(17, 18, 22, 255);
     let accent = rgb_color(pet.color, 1.0);

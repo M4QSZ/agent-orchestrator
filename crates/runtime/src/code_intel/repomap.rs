@@ -3,14 +3,20 @@
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::process::Command;
+use std::sync::{Mutex, OnceLock};
+use std::time::{Duration, Instant};
 
 use super::symbols::{contains_symbol_word, fnv1a64};
+
+const DIRTY_CACHE_TTL: Duration = Duration::from_millis(1_500);
+const DIRTY_CACHE_MAX_ENTRIES: usize = 32;
 
 /// Construye o carga un repomap determinista compacto (<= ~5.500 caracteres) cacheado por
 /// `(git HEAD, archivos sucios + mtime/len)` en el directorio de caché del usuario.
 pub fn build_or_load_repomap(workspace_root: &Path) -> String {
+    let head = read_git_head_fast(workspace_root);
     let dirty_files = dirty_workspace_paths(workspace_root);
-    let key = workspace_cache_key_with_dirty(workspace_root, &dirty_files);
+    let key = workspace_cache_key_with_head(workspace_root, head.as_deref(), &dirty_files);
     let cache_path = repomap_cache_path(workspace_root);
     if let Some(path) = &cache_path
         && let Ok(cached) = std::fs::read_to_string(path)
@@ -260,9 +266,119 @@ fn extract_symbol_name_from_line(line: &str) -> Option<String> {
     None
 }
 
+fn is_valid_git_oid(s: &str) -> bool {
+    (s.len() == 40 || s.len() == 64) && s.bytes().all(|b| b.is_ascii_hexdigit())
+}
+
+fn find_git_dir(root: &Path) -> Option<(PathBuf, PathBuf)> {
+    let mut cur = Some(root);
+    while let Some(dir) = cur {
+        let dot_git = dir.join(".git");
+        if dot_git.is_dir() {
+            return Some((dot_git.clone(), dot_git));
+        }
+        if dot_git.is_file() {
+            if let Ok(raw) = std::fs::read_to_string(&dot_git)
+                && let Some(rest) = raw.trim().strip_prefix("gitdir:")
+            {
+                let target = Path::new(rest.trim());
+                let git_dir = if target.is_absolute() {
+                    target.to_path_buf()
+                } else {
+                    dir.join(target)
+                };
+                let common_dir = std::fs::read_to_string(git_dir.join("commondir"))
+                    .ok()
+                    .map(|c| {
+                        let rel = Path::new(c.trim());
+                        if rel.is_absolute() {
+                            rel.to_path_buf()
+                        } else {
+                            git_dir.join(rel)
+                        }
+                    })
+                    .unwrap_or_else(|| git_dir.clone());
+                return Some((git_dir, common_dir));
+            }
+            return None;
+        }
+        cur = dir.parent();
+    }
+    None
+}
+
+fn lookup_packed_ref(path: &Path, ref_name: &str) -> Option<String> {
+    let raw = std::fs::read_to_string(path).ok()?;
+    for line in raw.lines() {
+        let trimmed = line.trim();
+        if trimmed.is_empty() || trimmed.starts_with('#') || trimmed.starts_with('^') {
+            continue;
+        }
+        if let Some((oid, name)) = trimmed.split_once(' ')
+            && name.trim() == ref_name
+            && is_valid_git_oid(oid)
+        {
+            return Some(oid.to_string());
+        }
+    }
+    None
+}
+
+/// Resuelve `HEAD` en Rust puro leyendo `.git/HEAD` (+ ref suelta o `packed-refs`,
+/// incluyendo worktrees con archivo `.git`), con fallback a `git rev-parse HEAD`.
+pub(super) fn read_git_head_fast(root: &Path) -> Option<String> {
+    if let Some((git_dir, common_dir)) = find_git_dir(root) {
+        if let Ok(head_raw) = std::fs::read_to_string(git_dir.join("HEAD")) {
+            let trimmed = head_raw.trim();
+            if let Some(ref_rest) = trimmed.strip_prefix("ref:") {
+                let ref_name = ref_rest.trim();
+                for base in [&git_dir, &common_dir] {
+                    if let Ok(oid_raw) = std::fs::read_to_string(base.join(ref_name)) {
+                        let oid = oid_raw.trim();
+                        if is_valid_git_oid(oid) {
+                            return Some(oid.to_string());
+                        }
+                    }
+                }
+                if let Some(oid) = lookup_packed_ref(&common_dir.join("packed-refs"), ref_name)
+                    .or_else(|| {
+                        (git_dir != common_dir)
+                            .then(|| lookup_packed_ref(&git_dir.join("packed-refs"), ref_name))
+                            .flatten()
+                    })
+                {
+                    return Some(oid);
+                }
+            } else if is_valid_git_oid(trimmed) {
+                return Some(trimmed.to_string());
+            }
+        }
+        return git_short_output(root, &["rev-parse", "HEAD"]);
+    }
+    if std::env::var_os("GIT_DIR").is_some() {
+        return git_short_output(root, &["rev-parse", "HEAD"]);
+    }
+    None
+}
+
 pub(super) fn dirty_workspace_paths(root: &Path) -> Vec<String> {
+    static DIRTY_CACHE: OnceLock<Mutex<HashMap<PathBuf, (Instant, Vec<String>)>>> = OnceLock::new();
+    let cache_key = if cfg!(test) {
+        None
+    } else {
+        let canon = std::fs::canonicalize(root).unwrap_or_else(|_| root.to_path_buf());
+        let cache = DIRTY_CACHE.get_or_init(|| Mutex::new(HashMap::new()));
+        if let Ok(guard) = cache.lock()
+            && let Some((ts, cached)) = guard.get(&canon)
+            && ts.elapsed() < DIRTY_CACHE_TTL
+        {
+            return cached.clone();
+        }
+        Some(canon)
+    };
+
     let status = git_short_output(root, &["status", "--porcelain"]).unwrap_or_default();
-    status
+    let paths: Vec<String> = status
         .lines()
         .filter_map(|line| {
             let trimmed = line.get(3..)?.trim();
@@ -274,11 +390,29 @@ pub(super) fn dirty_workspace_paths(root: &Path) -> Vec<String> {
                 .replace('\\', "/");
             (!path.is_empty()).then_some(path)
         })
-        .collect()
+        .collect();
+
+    if let Some(canon) = cache_key {
+        let cache = DIRTY_CACHE.get_or_init(|| Mutex::new(HashMap::new()));
+        if let Ok(mut guard) = cache.lock() {
+            if guard.len() >= DIRTY_CACHE_MAX_ENTRIES && !guard.contains_key(&canon) {
+                guard.retain(|_, (ts, _)| ts.elapsed() < DIRTY_CACHE_TTL);
+                if guard.len() >= DIRTY_CACHE_MAX_ENTRIES {
+                    guard.clear();
+                }
+            }
+            guard.insert(canon, (Instant::now(), paths.clone()));
+        }
+    }
+    paths
 }
 
-pub(super) fn workspace_cache_key_with_dirty(root: &Path, dirty_files: &[String]) -> String {
-    let head = git_short_output(root, &["rev-parse", "HEAD"]).unwrap_or_else(|| "nogit".into());
+pub(super) fn workspace_cache_key_with_head(
+    root: &Path,
+    head: Option<&str>,
+    dirty_files: &[String],
+) -> String {
+    let head = head.unwrap_or("nogit");
     let mut fp = String::new();
     for rel in dirty_files {
         fp.push_str(rel);
@@ -298,6 +432,12 @@ pub(super) fn workspace_cache_key_with_dirty(root: &Path, dirty_files: &[String]
     }
     let status_hash = fnv1a64(fp.as_bytes());
     format!("{head}:{status_hash:016x}")
+}
+
+#[allow(dead_code)]
+pub(super) fn workspace_cache_key_with_dirty(root: &Path, dirty_files: &[String]) -> String {
+    let head = read_git_head_fast(root);
+    workspace_cache_key_with_head(root, head.as_deref(), dirty_files)
 }
 
 /// Ejecuta un subcomando corto de Git sin ventana de consola en Windows.

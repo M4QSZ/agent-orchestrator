@@ -1,8 +1,9 @@
 //! Lectura de metadatos locales y uso reciente por modelo de Claude Code (`~/.claude`).
+// cockpit-size: Claude credentials, JSONL incremental caches, quota parsers, and cross-process probe locks share private types and helpers.
 
 use std::collections::HashMap;
 use std::fs::{File, OpenOptions};
-use std::io::{BufRead, BufReader, Write as _};
+use std::io::{BufRead, BufReader, Seek, SeekFrom, Write as _};
 use std::path::{Path, PathBuf};
 use std::sync::{Mutex, OnceLock};
 use std::time::{Duration, Instant};
@@ -207,17 +208,53 @@ struct ClaudeJsonlMsgStat {
 }
 
 const CLAUDE_JSONL_CACHE_MAX: usize = 64;
-static CLAUDE_JSONL_CACHE: OnceLock<Mutex<HashMap<PathBuf, (u128, u64, Vec<ClaudeJsonlMsgStat>)>>> =
-    OnceLock::new();
+/// `(mtime_nanos, file_len, committed_byte_offset, entries)`
+static CLAUDE_JSONL_CACHE: OnceLock<
+    Mutex<HashMap<PathBuf, (u128, u64, u64, Vec<ClaudeJsonlMsgStat>)>>,
+> = OnceLock::new();
 
-fn parse_claude_project_jsonl(path: &Path) -> Vec<ClaudeJsonlMsgStat> {
-    let Ok(file) = File::open(path) else {
-        return Vec::new();
+fn parse_claude_project_jsonl_from(
+    path: &Path,
+    start_offset: u64,
+    existing: Option<&[ClaudeJsonlMsgStat]>,
+) -> (u64, Vec<ClaudeJsonlMsgStat>) {
+    let Ok(mut file) = File::open(path) else {
+        return (0, Vec::new());
     };
+    if start_offset > 0 && file.seek(SeekFrom::Start(start_offset)).is_err() {
+        return parse_claude_project_jsonl_from(path, 0, None);
+    }
     let mut by_id: HashMap<String, (String, u64, u64, u64)> = HashMap::new();
     let mut anon: Vec<ClaudeJsonlMsgStat> = Vec::new();
+    if start_offset > 0
+        && let Some(prev) = existing
+    {
+        for stat in prev {
+            if let Some(ref id) = stat.msg_id {
+                by_id.insert(
+                    id.clone(),
+                    (stat.label.clone(), stat.input, stat.output, stat.cache),
+                );
+            } else {
+                anon.push(stat.clone());
+            }
+        }
+    }
 
-    for line in BufReader::new(file).lines().map_while(Result::ok) {
+    let mut reader = BufReader::new(file);
+    let mut line = String::new();
+    let mut committed_offset = start_offset;
+    loop {
+        line.clear();
+        let Ok(n) = reader.read_line(&mut line) else {
+            break;
+        };
+        if n == 0 {
+            break;
+        }
+        if line.ends_with('\n') {
+            committed_offset += n as u64;
+        }
         if !line.contains("\"usage\"") || !line.contains("\"model\"") {
             continue;
         }
@@ -277,7 +314,7 @@ fn parse_claude_project_jsonl(path: &Path) -> Vec<ClaudeJsonlMsgStat> {
         });
     }
     out.extend(anon);
-    out
+    (committed_offset, out)
 }
 
 fn read_claude_project_jsonl_cached(
@@ -286,27 +323,39 @@ fn read_claude_project_jsonl_cached(
     len: u64,
 ) -> Vec<ClaudeJsonlMsgStat> {
     let cache = CLAUDE_JSONL_CACHE.get_or_init(|| Mutex::new(HashMap::new()));
-    {
+    let incremental_seed: Option<(u64, Vec<ClaudeJsonlMsgStat>)> = {
         let guard = cache.lock().unwrap_or_else(|e| e.into_inner());
-        if let Some((cached_mtime, cached_len, entries)) = guard.get(path)
-            && *cached_mtime == mtime_nanos
-            && *cached_len == len
-        {
-            return entries.clone();
+        if let Some((cached_mtime, cached_len, committed_offset, entries)) = guard.get(path) {
+            if *cached_mtime == mtime_nanos && *cached_len == len {
+                return entries.clone();
+            }
+            if len > *cached_len && *cached_len > 0 && *committed_offset == *cached_len {
+                Some((*committed_offset, entries.clone()))
+            } else {
+                None
+            }
+        } else {
+            None
         }
-    }
-    let parsed = parse_claude_project_jsonl(path);
+    };
+    let (committed_offset, parsed) = match incremental_seed {
+        Some((offset, prev)) => parse_claude_project_jsonl_from(path, offset, Some(&prev)),
+        None => parse_claude_project_jsonl_from(path, 0, None),
+    };
     let mut guard = cache.lock().unwrap_or_else(|e| e.into_inner());
     if guard.len() >= CLAUDE_JSONL_CACHE_MAX && !guard.contains_key(path) {
         if let Some(oldest_key) = guard
             .iter()
-            .min_by_key(|(_, (ts, _, _))| *ts)
+            .min_by_key(|(_, (ts, _, _, _))| *ts)
             .map(|(k, _)| k.clone())
         {
             guard.remove(&oldest_key);
         }
     }
-    guard.insert(path.to_path_buf(), (mtime_nanos, len, parsed.clone()));
+    guard.insert(
+        path.to_path_buf(),
+        (mtime_nanos, len, committed_offset, parsed.clone()),
+    );
     parsed
 }
 
@@ -550,6 +599,67 @@ pub fn record_claude_quota_summary(profile: Option<&str>, summary: &str) -> Opti
     Some(win)
 }
 
+static CLAUDE_RATE_LIMIT_JSONL_CACHE: OnceLock<
+    Mutex<HashMap<PathBuf, (u128, u64, Vec<PlanQuotaWindow>)>>,
+> = OnceLock::new();
+
+fn parse_claude_rate_limit_jsonl(path: &Path) -> Vec<PlanQuotaWindow> {
+    let Ok(file) = File::open(path) else {
+        return Vec::new();
+    };
+    let mut windows = Vec::new();
+    for line in BufReader::new(file).lines().map_while(Result::ok) {
+        if !line.contains("rate_limit_info") && !line.contains("rate_limit_event") {
+            continue;
+        }
+        let Ok(v) = serde_json::from_str::<serde_json::Value>(&line) else {
+            continue;
+        };
+        let Some(info) = v.get("rate_limit_info") else {
+            continue;
+        };
+        if let Some(win) = parse_claude_rate_limit_info(info, 0)
+            && !windows.iter().any(|w: &PlanQuotaWindow| w.label == win.label)
+        {
+            upsert_claude_quota_window(&mut windows, win);
+            if windows.len() >= 4 {
+                break;
+            }
+        }
+    }
+    windows
+}
+
+fn read_claude_rate_limit_jsonl_cached(
+    path: &Path,
+    mtime_nanos: u128,
+    len: u64,
+) -> Vec<PlanQuotaWindow> {
+    let cache = CLAUDE_RATE_LIMIT_JSONL_CACHE.get_or_init(|| Mutex::new(HashMap::new()));
+    {
+        let guard = cache.lock().unwrap_or_else(|e| e.into_inner());
+        if let Some((cached_mtime, cached_len, entries)) = guard.get(path)
+            && *cached_mtime == mtime_nanos
+            && *cached_len == len
+        {
+            return entries.clone();
+        }
+    }
+    let parsed = parse_claude_rate_limit_jsonl(path);
+    let mut guard = cache.lock().unwrap_or_else(|e| e.into_inner());
+    if guard.len() >= CLAUDE_JSONL_CACHE_MAX && !guard.contains_key(path) {
+        if let Some(oldest_key) = guard
+            .iter()
+            .min_by_key(|(_, (ts, _, _))| *ts)
+            .map(|(k, _)| k.clone())
+        {
+            guard.remove(&oldest_key);
+        }
+    }
+    guard.insert(path.to_path_buf(), (mtime_nanos, len, parsed.clone()));
+    parsed
+}
+
 fn read_claude_jsonl_rate_limits(claude_home: &Path, now_utc: i64) -> Vec<PlanQuotaWindow> {
     let projects_dir = if claude_home.join(".claude").join("projects").is_dir() {
         claude_home.join(".claude").join("projects")
@@ -561,23 +671,10 @@ fn read_claude_jsonl_rate_limits(claude_home: &Path, now_utc: i64) -> Vec<PlanQu
     files.sort_by(|a, b| b.0.cmp(&a.0));
 
     let mut windows = Vec::new();
-    for (_, _, path) in files.into_iter().take(12) {
-        let Ok(file) = File::open(&path) else {
-            continue;
-        };
-        for line in BufReader::new(file).lines().map_while(Result::ok) {
-            if !line.contains("rate_limit_info") && !line.contains("rate_limit_event") {
-                continue;
-            }
-            let Ok(v) = serde_json::from_str::<serde_json::Value>(&line) else {
-                continue;
-            };
-            let Some(info) = v.get("rate_limit_info") else {
-                continue;
-            };
-            if let Some(win) = parse_claude_rate_limit_info(info, now_utc)
-                && !windows.iter().any(|w: &PlanQuotaWindow| w.label == win.label)
-            {
+    for (mtime_nanos, len, path) in files.into_iter().take(12) {
+        for mut win in read_claude_rate_limit_jsonl_cached(&path, mtime_nanos, len) {
+            normalize_expired_quota_windows(std::slice::from_mut(&mut win), now_utc);
+            if !windows.iter().any(|w: &PlanQuotaWindow| w.label == win.label) {
                 upsert_claude_quota_window(&mut windows, win);
             }
         }

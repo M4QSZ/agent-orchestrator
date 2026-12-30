@@ -1,5 +1,38 @@
 use super::*;
 
+struct AvatarPathCache {
+    avatar_file: Option<String>,
+    revision: u64,
+    checked_at: std::time::Instant,
+    resolved: Option<PathBuf>,
+}
+
+thread_local! {
+    static AVATAR_PATH_CACHE: std::cell::RefCell<Option<AvatarPathCache>> =
+        const { std::cell::RefCell::new(None) };
+}
+
+fn cached_avatar_full_path(profile: &user_profile::UserProfile, revision: u64) -> Option<PathBuf> {
+    let now = std::time::Instant::now();
+    AVATAR_PATH_CACHE.with(|cell| {
+        if let Some(entry) = cell.borrow().as_ref()
+            && entry.revision == revision
+            && entry.avatar_file == profile.avatar_file
+            && now.saturating_duration_since(entry.checked_at) < Duration::from_secs(10)
+        {
+            return entry.resolved.clone();
+        }
+        let resolved = user_profile::avatar_full_path(profile);
+        *cell.borrow_mut() = Some(AvatarPathCache {
+            avatar_file: profile.avatar_file.clone(),
+            revision,
+            checked_at: now,
+            resolved: resolved.clone(),
+        });
+        resolved
+    })
+}
+
 impl AgentCockpitApp {
     /// Resuelve identidad visible, subtítulo limpio, inicial y ruta de avatar del usuario.
     pub(in crate::app) fn resolved_user_identity(
@@ -26,7 +59,7 @@ impl AgentCockpitApp {
                 .map(|s| s.email.trim())
                 .unwrap_or("")
         };
-        let avatar_path = user_profile::avatar_full_path(&self.user_profile);
+        let avatar_path = cached_avatar_full_path(&self.user_profile, self.avatar_revision);
 
         let primary_label = if !custom_name.is_empty() {
             custom_name.to_string()

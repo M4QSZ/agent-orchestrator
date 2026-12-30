@@ -11,9 +11,11 @@ pub(super) fn suffix_has_noise_or_typo(suffix: &str, phrase_count: u32) -> bool 
         {
             return true;
         }
+        if phrase_count >= 3 {
+            continue;
+        }
         let clean = clean_word_token(raw);
-        if phrase_count < 3
-            && clean.chars().count() >= 5
+        if clean.chars().count() >= 5
             && clean.chars().all(char::is_alphabetic)
             && crate::predictive::is_likely_typo(clean, phrase_count)
         {
@@ -78,6 +80,16 @@ pub fn suggest_similar_in_phrase_refs(
     draft: &str,
     phrases: &[(&str, i32)],
 ) -> Option<(i32, String)> {
+    suggest_similar_in_candidates(
+        draft,
+        phrases.iter().map(|&(text, score)| (text, score, None)),
+    )
+}
+
+pub(super) fn suggest_similar_in_candidates<'a>(
+    draft: &str,
+    phrases: impl IntoIterator<Item = (&'a str, i32, Option<u32>)>,
+) -> Option<(i32, String)> {
     let trimmed_start = draft.trim_start();
     let ends_with_space = trimmed_start.ends_with(char::is_whitespace);
     let q_spans = extract_word_spans(trimmed_start);
@@ -96,7 +108,14 @@ pub fn suggest_similar_in_phrase_refs(
 
     let mut best: Option<(i32, String)> = None;
 
-    for &(phrase_text, base_score) in phrases {
+    'phrases: for (phrase_text, base_score, phrase_count) in phrases {
+        let phrase_is_clean = std::cell::OnceCell::new();
+        // Learned phrases also filter noise in the matched words. Check once after a viable match.
+        let is_clean = || {
+            *phrase_is_clean.get_or_init(|| {
+                phrase_count.is_none_or(|count| !suffix_has_noise_or_typo(phrase_text, count))
+            })
+        };
         let c_spans = extract_word_spans(phrase_text);
         if c_spans.len() < 2 {
             continue;
@@ -164,6 +183,9 @@ pub fn suggest_similar_in_phrase_refs(
                     ends_with_space,
                 )
             {
+                if !is_clean() {
+                    continue 'phrases;
+                }
                 let score = base_score
                     + 120
                     + (exact_cnt as i32 * 22)
@@ -223,6 +245,9 @@ pub fn suggest_similar_in_phrase_refs(
                             last_m,
                             ends_with_space,
                         ) {
+                            if !is_clean() {
+                                continue 'phrases;
+                            }
                             let score = base_score + 90 + (anchor_len as i32 * 30)
                                 - (typos as i32 * 18);
                             if best.as_ref().is_none_or(|(b, _)| score > *b) {

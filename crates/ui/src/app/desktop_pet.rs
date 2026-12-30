@@ -1027,16 +1027,29 @@ impl Render for DesktopPet {
         }
         let global = !app.pending_approvals.is_empty();
         let dive_in_on = app.live_voice.is_active() && app.live_voice.dive_in_active;
-        let pending_confirm = if dive_in_on {
-            orchestrator_runtime::pc_overlay::pending_confirmation().map(|g| g.summary)
+        let (pending_confirm, paused_by_user) = if dive_in_on {
+            // Avoid synchronous `pc_control_state.json` disk reads on every 60 FPS frame.
+            thread_local! {
+                static PC_OVERLAY_SNAP: std::cell::RefCell<
+                    Option<(std::time::Instant, Option<String>, bool)>,
+                > = const { std::cell::RefCell::new(None) };
+            }
+            let now = std::time::Instant::now();
+            PC_OVERLAY_SNAP.with(|cell| {
+                if let Some((at, ref confirm, paused)) = *cell.borrow()
+                    && now.saturating_duration_since(at) < Duration::from_millis(150)
+                {
+                    return (confirm.clone(), paused);
+                }
+                let confirm = orchestrator_runtime::pc_overlay::pending_confirmation()
+                    .map(|g| g.summary);
+                let ov = orchestrator_runtime::pc_overlay::load_state();
+                let paused = ov.paused_by_user || ov.aborted;
+                *cell.borrow_mut() = Some((now, confirm.clone(), paused));
+                (confirm, paused)
+            })
         } else {
-            None
-        };
-        let paused_by_user = if dive_in_on {
-            let ov = orchestrator_runtime::pc_overlay::load_state();
-            ov.paused_by_user || ov.aborted
-        } else {
-            false
+            (None, false)
         };
         let live_voice = PetLiveVoiceSnap {
             active: app.live_voice.is_active(),

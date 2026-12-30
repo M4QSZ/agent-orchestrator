@@ -191,6 +191,7 @@ mod usage_helpers;
 mod usage_modal;
 mod usage_modal_bench;
 mod usage_modal_stats;
+mod view_islands;
 mod welcome_hero;
 mod whats_new_modal;
 mod window_chrome;

@@ -86,9 +86,8 @@ fn preserve_case(original: &str, replacement: &str) -> String {
     replacement.to_string()
 }
 
-fn is_valid_known_word(folded: &str, prefer_spanish: bool, extra_vocab: &[&str]) -> bool {
-    // Aislamiento estricto por idioma: consultar SOLO el léxico del idioma activo + préstamos dev
-    // compartidos + vocabulario personal (`custom_vocab` / `extra_vocab`), nunca el idioma opuesto.
+fn is_standard_known_word(folded: &str, prefer_spanish: bool) -> bool {
+    // Solo el léxico del idioma activo y los préstamos técnicos compartidos.
     let in_active_lang = if prefer_spanish {
         lexicon::folded_known_es().contains(folded)
             || crate::predictive::es_lexicon::is_known_spanish_word(folded)
@@ -96,16 +95,13 @@ fn is_valid_known_word(folded: &str, prefer_spanish: bool, extra_vocab: &[&str])
         lexicon::folded_known_en().contains(folded)
             || crate::predictive::en_lexicon::is_known_english_word(folded)
     };
-    if in_active_lang
-        || crate::predictive::is_shared_dev_loanword(folded)
+    in_active_lang || crate::predictive::is_shared_dev_loanword(folded)
+}
+
+fn is_valid_known_word(folded: &str, prefer_spanish: bool, extra_vocab: &[&str]) -> bool {
+    is_standard_known_word(folded, prefer_spanish)
         || crate::predictive::custom_vocab::is_known_custom_word(folded)
-    {
-        return true;
-    }
-    if extra_vocab.iter().any(|w| fold_spanish(w) == folded) {
-        return true;
-    }
-    false
+        || extra_vocab.iter().any(|w| fold_spanish(w) == folded)
 }
 
 fn exact_typo_lookup(folded: &str, prefer_spanish: bool) -> Option<&'static str> {
@@ -194,6 +190,13 @@ fn upsert_ranked(ranked: &mut Vec<(String, f32)>, cand: &str, cost: f32) {
     }
 }
 
+fn direct_accent_restore(token: &str, folded: &str, prefer_spanish: bool) -> Option<&'static str> {
+    if prefer_spanish && token.is_ascii() {
+        return lexicon::es_accent_restore(folded);
+    }
+    None
+}
+
 /// Rankea correcciones candidatas `(palabra, coste)` para una palabra potencialmente mal escrita.
 fn rank_corrections(
     token: &str,
@@ -207,10 +210,7 @@ fn rank_corrections(
         return Vec::new();
     }
     // Restauración directa de tildes inequívocas en español (`tambien -> también`, `codigo -> código`).
-    if prefer_spanish
-        && token.is_ascii()
-        && let Some(accented) = lexicon::es_accent_restore(&folded)
-    {
+    if let Some(accented) = direct_accent_restore(token, &folded, prefer_spanish) {
         return vec![(accented.to_string(), 0.25)];
     }
     let exact_override = exact_typo_lookup(&folded, prefer_spanish);
@@ -342,19 +342,8 @@ pub fn suggest_word_corrections(
         .collect()
 }
 
-/// Evalúa si la palabra recién cerrada por un delimitador (`' '`, `,`, `.`, `?`, `!`, `;`, `:`)
-/// debe autocorregirse automáticamente estilo Gboard.
-pub fn autocorrect_committed_word(
-    text: &str,
-    cursor: usize,
-    prefer_spanish: bool,
-    extra_vocab: &[&str],
-    ignored: &HashSet<String>,
-) -> Option<AutocorrectMatch> {
-    if cursor == 0 || cursor > text.len() || !text.is_char_boundary(cursor) {
-        return None;
-    }
-    let before_cursor = &text[..cursor];
+fn committed_word_bounds(text: &str, cursor: usize) -> Option<(usize, usize)> {
+    let before_cursor = text.get(..cursor)?;
     let trigger = before_cursor.chars().last()?;
     if !matches!(trigger, ' ' | ',' | '.' | '?' | '!' | ';' | ':') {
         return None;
@@ -371,7 +360,41 @@ pub fn autocorrect_committed_word(
     if should_skip_token(token, &before_trigger[..word_start]) {
         return None;
     }
-    let prev_word = extract_prev_word(&before_trigger[..word_start]);
+    Some((word_start, word_end))
+}
+
+/// Indica si el vocabulario personal puede cambiar la autocorrección de una palabra confirmada.
+pub fn needs_extra_vocab_for_committed_word(
+    text: &str,
+    cursor: usize,
+    prefer_spanish: bool,
+    ignored: &HashSet<String>,
+) -> bool {
+    let Some((start, end)) = committed_word_bounds(text, cursor) else {
+        return false;
+    };
+    let token = &text[start..end];
+    let folded = fold_spanish(token);
+    if ignored.contains(&folded) || direct_accent_restore(token, &folded, prefer_spanish).is_some() {
+        return false;
+    }
+    // Los typos exactos también compiten con el vocabulario personal en el ranking.
+    exact_typo_lookup(&folded, prefer_spanish).is_some()
+        || !is_standard_known_word(&folded, prefer_spanish)
+}
+
+/// Evalúa si la palabra recién cerrada por un delimitador (`' '`, `,`, `.`, `?`, `!`, `;`, `:`)
+/// debe autocorregirse automáticamente estilo Gboard.
+pub fn autocorrect_committed_word(
+    text: &str,
+    cursor: usize,
+    prefer_spanish: bool,
+    extra_vocab: &[&str],
+    ignored: &HashSet<String>,
+) -> Option<AutocorrectMatch> {
+    let (word_start, word_end) = committed_word_bounds(text, cursor)?;
+    let token = &text[word_start..word_end];
+    let prev_word = extract_prev_word(&text[..word_start]);
     let ranked = rank_corrections(token, prev_word, prefer_spanish, extra_vocab, ignored);
     let (best, best_cost) = ranked.first()?;
     let token_chars = token.chars().count();

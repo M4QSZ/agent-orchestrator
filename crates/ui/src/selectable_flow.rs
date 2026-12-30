@@ -9,7 +9,7 @@ use gpui::{
     InspectorElementId, IntoElement, LayoutId, Pixels, Point, Style, TextLayout, Window,
 };
 use gpui_kit::base::{
-    TextSelection, TextSelectionHandle, TextSelectionRegistration, TextSelectionRun,
+    TextSelectionHandle, TextSelectionRegistration, TextSelectionRun,
 };
 
 use crate::chat_clipboard::current_selection_order;
@@ -175,6 +175,7 @@ impl SelectableFlowBlock {
 pub(crate) struct RetainedFlowHandle {
     handle: TextSelectionHandle,
     parts_cell: Rc<RefCell<Vec<FlowCopyPart>>>,
+    last_ranges: Rc<RefCell<Vec<Option<std::ops::Range<usize>>>>>,
 }
 
 impl IntoElement for SelectableFlowBlock {
@@ -227,11 +228,16 @@ impl Element for SelectableFlowBlock {
                         },
                         cx,
                     );
-                    RetainedFlowHandle { handle, parts_cell }
+                    RetainedFlowHandle {
+                        handle,
+                        parts_cell,
+                        last_ranges: Rc::new(RefCell::new(Vec::new())),
+                    }
                 });
                 let out = RetainedFlowHandle {
                     handle: state.handle.clone(),
                     parts_cell: state.parts_cell.clone(),
+                    last_ranges: state.last_ranges.clone(),
                 };
                 (out, state)
             },
@@ -292,19 +298,17 @@ impl Element for SelectableFlowBlock {
             data.runs.clear();
             data.parts.clear();
         }
-        let had_selection = TextSelection::has_selection(window, cx);
-        let before = had_selection.then(|| TextSelection::selected_text(window, cx));
         self.content.paint(window, cx);
         let (runs, parts) = {
             let data = self.collector.0.borrow();
             (data.runs.clone(), data.parts.clone())
         };
         *state.parts_cell.borrow_mut() = parts;
-        let _ = state.handle.update_runs(&runs, cx);
-        let now_has_selection = TextSelection::has_selection(window, cx);
-        if (had_selection || now_has_selection)
-            && before.unwrap_or_default() != TextSelection::selected_text(window, cx)
-        {
+        let projection = state.handle.update_runs(&runs, cx);
+        let mut prev = state.last_ranges.borrow_mut();
+        if prev.as_slice() != projection.ranges() {
+            prev.clear();
+            prev.extend(projection.ranges().iter().cloned());
             window.refresh();
         }
     }

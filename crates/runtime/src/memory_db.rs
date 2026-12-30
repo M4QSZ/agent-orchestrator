@@ -5,10 +5,11 @@
 //!    - `project:<ruta>`: decisiones técnicas y convenciones por repositorio (Modo Pro).
 //! 2. **Índice FTS5 de hilos (`thread_turns_fts`):**
 //!    - Búsqueda full-text instantánea BM25 en miles de turnos sin cargar todo en RAM.
+// cockpit-size: Memory queries, FTS migrations, and compaction use the same connection initialization and schema invariants.
 
 use std::path::{Path, PathBuf};
 
-use rusqlite::{Connection, params};
+use rusqlite::{Connection, TransactionBehavior, params};
 use serde::{Deserialize, Serialize};
 
 use crate::skills::app_data_dir;
@@ -124,11 +125,13 @@ fn init_schema(conn: &Connection) -> Result<(), String> {
             title,
             project,
             body,
-            tokenize='unicode61 remove_diacritics 2'
+            tokenize='unicode61 remove_diacritics 2',
+            detail=column
         );
         "#,
     )
     .map_err(|e| format!("Error inicializando esquema SQLite FTS5: {e}"))?;
+    init_thread_turns_index(conn).map_err(|e| format!("Error inicializando índice de turnos: {e}"))?;
     crate::memory_semantic::init_semantic_tables(conn)?;
     // Migraciones ACE/Graphiti (compatibles con bases SQLite existentes).
     for ddl in [
@@ -140,6 +143,47 @@ fn init_schema(conn: &Connection) -> Result<(), String> {
         let _ = conn.execute(ddl, []);
     }
     Ok(())
+}
+
+fn init_thread_turns_index(conn: &Connection) -> rusqlite::Result<()> {
+    let tx = rusqlite::Transaction::new_unchecked(conn, TransactionBehavior::Immediate)?;
+    tx.execute_batch(
+        "CREATE TABLE IF NOT EXISTS thread_turns_index (
+             thread_id TEXT NOT NULL,
+             turn_idx INTEGER NOT NULL,
+             fts_rowid INTEGER NOT NULL,
+             PRIMARY KEY(thread_id, turn_idx)
+         );
+         CREATE INDEX IF NOT EXISTS idx_tti_tid ON thread_turns_index(thread_id);
+         CREATE TABLE IF NOT EXISTS thread_turns_legacy_duplicates (
+             thread_id TEXT NOT NULL,
+             fts_rowid INTEGER NOT NULL,
+             PRIMARY KEY(thread_id, fts_rowid)
+         );",
+    )?;
+    let needs_backfill = tx.query_row(
+        "SELECT NOT EXISTS (SELECT 1 FROM thread_turns_index)
+             AND EXISTS (SELECT 1 FROM thread_turns_fts)",
+        [],
+        |row| row.get::<_, bool>(0),
+    )?;
+    if needs_backfill {
+        // Older writers could race and insert multiple rows for the same turn.
+        // Track every row without removing legacy search results during migration.
+        tx.execute_batch(
+            "INSERT INTO thread_turns_index(thread_id, turn_idx, fts_rowid)
+             SELECT thread_id, CAST(turn_idx AS INTEGER), MIN(rowid)
+             FROM thread_turns_fts
+             GROUP BY thread_id, CAST(turn_idx AS INTEGER);
+             INSERT OR IGNORE INTO thread_turns_legacy_duplicates(thread_id, fts_rowid)
+             SELECT f.thread_id, f.rowid
+             FROM thread_turns_fts AS f
+             JOIN thread_turns_index AS i
+               ON i.thread_id = f.thread_id AND i.turn_idx = CAST(f.turn_idx AS INTEGER)
+             WHERE f.rowid <> i.fts_rowid;",
+        )?;
+    }
+    tx.commit()
 }
 
 /// Factor acotado de decaimiento temporal y refuerzo por uso (`0.30` piso .. `1.50` techo),
@@ -525,25 +569,6 @@ pub fn sync_thread_turns_in(
     turns: &[(usize, String, String)],
 ) -> Result<(), String> {
     let mut conn = open_db(db_path)?;
-    // Fast incremental path: if all earlier turns already match indexed count and only new turns
-    // were appended at the tail (common case at end of every agent turn), append only new rows
-    // instead of deleting & re-indexing the whole thread in FTS5.
-    let existing_max: Option<i64> = conn
-        .query_row(
-            "SELECT MAX(CAST(turn_idx AS INTEGER)) FROM thread_turns_fts WHERE thread_id = ?1",
-            params![thread_id],
-            |r| r.get(0),
-        )
-        .ok()
-        .flatten();
-    let existing_count: usize = conn
-        .query_row(
-            "SELECT COUNT(*) FROM thread_turns_fts WHERE thread_id = ?1",
-            params![thread_id],
-            |r| r.get::<_, i64>(0),
-        )
-        .unwrap_or(0)
-        .max(0) as usize;
     let non_empty_turns: Vec<(usize, &str, String)> = turns
         .iter()
         .filter_map(|(idx, role, body)| {
@@ -551,8 +576,22 @@ pub fn sync_thread_turns_in(
             (!trimmed.trim().is_empty()).then_some((*idx, role.as_str(), trimmed))
         })
         .collect();
+    // Keep the read and both writes under the same lock so concurrent syncs cannot
+    // decide to append against a stale count or commit only half of the index.
+    let tx = conn
+        .transaction_with_behavior(TransactionBehavior::Immediate)
+        .map_err(|e| e.to_string())?;
+    let (existing_max, existing_count, has_duplicates): (Option<i64>, usize, bool) = tx
+        .query_row(
+            "SELECT MAX(turn_idx), COUNT(*),
+                    EXISTS (SELECT 1 FROM thread_turns_legacy_duplicates WHERE thread_id = ?1)
+             FROM thread_turns_index WHERE thread_id = ?1",
+            params![thread_id],
+            |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
+        )
+        .map_err(|e| e.to_string())?;
     let append_only_start = existing_max.and_then(|max_idx| {
-        if existing_count > 0 && non_empty_turns.len() >= existing_count {
+        if !has_duplicates && non_empty_turns.len() >= existing_count {
             let split = non_empty_turns
                 .iter()
                 .position(|(idx, _, _)| (*idx as i64) > max_idx)
@@ -562,62 +601,51 @@ pub fn sync_thread_turns_in(
             None
         }
     });
-    if let Some(start) = append_only_start {
-        if start == non_empty_turns.len() {
-            return Ok(());
-        }
-        let tx = conn.transaction().map_err(|e| e.to_string())?;
-        {
-            let mut stmt = tx
-                .prepare(
-                    "INSERT INTO thread_turns_fts(thread_id, turn_idx, role, title, project, body)
-                     VALUES (?1, ?2, ?3, ?4, ?5, ?6)",
-                )
-                .map_err(|e| e.to_string())?;
-            for (idx, role, trimmed) in &non_empty_turns[start..] {
-                stmt.execute(params![
-                    thread_id,
-                    *idx as i64,
-                    *role,
-                    title,
-                    project,
-                    trimmed
-                ])
-                .map_err(|e| e.to_string())?;
-            }
-        }
-        tx.commit().map_err(|e| e.to_string())?;
-        let _ = conn.execute_batch("PRAGMA shrink_memory;");
+    if append_only_start == Some(non_empty_turns.len()) {
         return Ok(());
     }
-
-    let tx = conn.transaction().map_err(|e| e.to_string())?;
-    tx.execute(
-        "DELETE FROM thread_turns_fts WHERE thread_id = ?1",
-        params![thread_id],
-    )
-    .map_err(|e| e.to_string())?;
+    if append_only_start.is_none() && existing_count > 0 {
+        delete_indexed_thread(&tx, thread_id).map_err(|e| e.to_string())?;
+    }
     {
-        let mut stmt = tx
+        let mut fts = tx
             .prepare(
                 "INSERT INTO thread_turns_fts(thread_id, turn_idx, role, title, project, body)
                  VALUES (?1, ?2, ?3, ?4, ?5, ?6)",
             )
             .map_err(|e| e.to_string())?;
-        for (idx, role, trimmed) in &non_empty_turns {
-            stmt.execute(params![
-                thread_id,
-                *idx as i64,
-                *role,
-                title,
-                project,
-                trimmed
-            ])
+        let mut index = tx
+            .prepare(
+                "INSERT INTO thread_turns_index(thread_id, turn_idx, fts_rowid)
+                 VALUES (?1, ?2, ?3)",
+            )
             .map_err(|e| e.to_string())?;
+        for (idx, role, trimmed) in &non_empty_turns[append_only_start.unwrap_or(0)..] {
+            let idx = *idx as i64;
+            let rowid = fts
+                .insert(params![thread_id, idx, role, title, project, trimmed])
+                .map_err(|e| e.to_string())?;
+            index
+                .execute(params![thread_id, idx, rowid])
+                .map_err(|e| e.to_string())?;
         }
     }
     tx.commit().map_err(|e| e.to_string())?;
     let _ = conn.execute_batch("PRAGMA shrink_memory;");
+    Ok(())
+}
+
+fn delete_indexed_thread(tx: &rusqlite::Transaction<'_>, thread_id: &str) -> rusqlite::Result<()> {
+    tx.execute(
+        "DELETE FROM thread_turns_fts WHERE rowid IN (
+             SELECT fts_rowid FROM thread_turns_index WHERE thread_id = ?1
+             UNION ALL
+             SELECT fts_rowid FROM thread_turns_legacy_duplicates WHERE thread_id = ?1
+         )",
+        params![thread_id],
+    )?;
+    tx.execute("DELETE FROM thread_turns_index WHERE thread_id = ?1", params![thread_id])?;
+    tx.execute("DELETE FROM thread_turns_legacy_duplicates WHERE thread_id = ?1", params![thread_id])?;
     Ok(())
 }
 
@@ -641,18 +669,42 @@ pub fn search_threads_in(
     };
     let conn = open_db(db_path)?;
     let lim = limit.clamp(1, 60) as i64;
-    let mut stmt = conn
-        .prepare(
-            "SELECT thread_id, turn_idx, title, project, role,
-                    snippet(thread_turns_fts, 5, '', '', '…', 20)
-             FROM thread_turns_fts
-             WHERE thread_turns_fts MATCH ?1
-             ORDER BY bm25(thread_turns_fts) ASC
-             LIMIT ?2",
-        )
-        .map_err(|e| format!("Error preparando búsqueda FTS5 de hilos: {e}"))?;
+    match query_thread_hits(&conn, &fts_q, lim) {
+        Err(rusqlite::Error::SqliteFailure(_, Some(message)))
+            if message.contains("phrase queries are not supported") =>
+        {
+            // unicode61 can split a quoted token such as "foo_bar". Use a temporary
+            // positional index for those queries to retain their matches, ranking and snippets.
+            conn.execute_batch(
+                "CREATE VIRTUAL TABLE temp.thread_turns_fts USING fts5(
+                     thread_id UNINDEXED, turn_idx UNINDEXED, role UNINDEXED,
+                     title, project, body, tokenize='unicode61 remove_diacritics 2'
+                 );
+                 INSERT INTO temp.thread_turns_fts(rowid, thread_id, turn_idx, role, title, project, body)
+                 SELECT rowid, thread_id, turn_idx, role, title, project, body FROM main.thread_turns_fts;",
+            )
+            .map_err(|e| e.to_string())?;
+            query_thread_hits(&conn, &fts_q, lim).map_err(|e| e.to_string())
+        }
+        result => result.map_err(|e| e.to_string()),
+    }
+}
+
+fn query_thread_hits(
+    conn: &Connection,
+    fts_q: &str,
+    limit: i64,
+) -> rusqlite::Result<Vec<ThreadSearchHit>> {
+    let mut stmt = conn.prepare(
+        "SELECT thread_id, turn_idx, title, project, role,
+                snippet(thread_turns_fts, 5, '', '', '…', 20)
+         FROM thread_turns_fts
+         WHERE thread_turns_fts MATCH ?1
+         ORDER BY bm25(thread_turns_fts) ASC
+         LIMIT ?2",
+    )?;
     let rows = stmt
-        .query_map(params![fts_q, lim], |row| {
+        .query_map(params![fts_q, limit], |row| {
             let turn_idx_i64: i64 = row.get(1)?;
             Ok(ThreadSearchHit {
                 thread_id: row.get(0)?,
@@ -662,9 +714,8 @@ pub fn search_threads_in(
                 role: row.get(4)?,
                 snippet: row.get(5)?,
             })
-        })
-        .map_err(|e| e.to_string())?;
-    Ok(rows.flatten().collect())
+        })?;
+    rows.collect()
 }
 
 pub fn search_threads(query: &str, limit: usize) -> Result<Vec<ThreadSearchHit>, String> {
@@ -693,26 +744,84 @@ pub fn compact_brain_db_in(
     if !path.is_file() {
         return;
     }
-    let Ok(conn) = open_db(&path) else {
+    let Ok(mut conn) = open_db(&path) else {
         return;
     };
-    if let Some(active) = active_thread_ids
-        && !active.is_empty()
-        && let Ok(mut stmt) = conn.prepare("SELECT DISTINCT thread_id FROM thread_turns_fts")
-        && let Ok(rows) = stmt.query_map([], |r| r.get::<_, String>(0))
-    {
-        let orphans: Vec<String> = rows
-            .flatten()
-            .filter(|tid| !active.contains(tid))
-            .collect();
-        for tid in orphans {
-            let _ = conn.execute("DELETE FROM thread_turns_fts WHERE thread_id = ?1", params![tid]);
-        }
+    if let Some(active) = active_thread_ids.filter(|ids| !ids.is_empty()) {
+        let _ = prune_indexed_threads(&mut conn, active);
     }
     let _ = crate::memory_semantic::prune_missing_code_chunks(&conn);
-    let _ = conn.execute_batch(
-        "PRAGMA wal_checkpoint(TRUNCATE); PRAGMA incremental_vacuum(200); PRAGMA optimize;",
-    );
+    let _ = migrate_fts_to_detail_column(&mut conn);
+    let _ = conn.execute("INSERT INTO thread_turns_fts(thread_turns_fts) VALUES('optimize')", []);
+    let _ = conn.execute("INSERT INTO memories_fts(memories_fts) VALUES('optimize')", []);
+    if matches!(conn.pragma_query_value(None, "auto_vacuum", |r| r.get::<_, i64>(0)), Ok(0)) {
+        let _ = conn.execute_batch("PRAGMA auto_vacuum = INCREMENTAL; VACUUM;");
+    }
+    let _ = conn.execute_batch("PRAGMA incremental_vacuum;");
+    let _ = conn.execute_batch("PRAGMA optimize;");
+    let _ = conn.pragma(None, "wal_checkpoint", "TRUNCATE", |_| Ok(()));
+}
+
+/// Migra tablas legacy `thread_turns_fts` creadas sin `detail=column` (hasta ~4× más pesadas
+/// porque guardan offsets por token que ninguna consulta de Cockpit usa) y reclama páginas.
+fn migrate_fts_to_detail_column(conn: &mut Connection) -> rusqlite::Result<bool> {
+    let sql: Option<String> = conn
+        .query_row(
+            "SELECT sql FROM sqlite_master WHERE type = 'table' AND name = 'thread_turns_fts'",
+            [],
+            |r| r.get(0),
+        )
+        .ok();
+    let Some(ddl) = sql else {
+        return Ok(false);
+    };
+    if ddl.to_ascii_lowercase().contains("detail=column") {
+        return Ok(false);
+    }
+    let tx = conn.transaction_with_behavior(TransactionBehavior::Immediate)?;
+    tx.execute_batch(
+        "CREATE VIRTUAL TABLE thread_turns_fts_new USING fts5(
+             thread_id UNINDEXED,
+             turn_idx UNINDEXED,
+             role UNINDEXED,
+             title,
+             project,
+             body,
+             tokenize='unicode61 remove_diacritics 2',
+             detail=column
+         );
+         INSERT INTO thread_turns_fts_new(thread_id, turn_idx, role, title, project, body)
+         SELECT thread_id, turn_idx, role, title, project, body FROM thread_turns_fts;
+         DROP TABLE thread_turns_fts;
+         ALTER TABLE thread_turns_fts_new RENAME TO thread_turns_fts;
+         DELETE FROM thread_turns_index;
+         DELETE FROM thread_turns_legacy_duplicates;
+         INSERT OR IGNORE INTO thread_turns_index(thread_id, turn_idx, fts_rowid)
+         SELECT thread_id, CAST(turn_idx AS INTEGER), MIN(rowid)
+         FROM thread_turns_fts
+         GROUP BY thread_id, CAST(turn_idx AS INTEGER);
+         INSERT INTO thread_turns_fts(thread_turns_fts) VALUES('optimize');",
+    )?;
+    tx.commit()?;
+    let _ = conn.execute_batch("PRAGMA auto_vacuum = INCREMENTAL; VACUUM;");
+    Ok(true)
+}
+
+fn prune_indexed_threads(
+    conn: &mut Connection,
+    active: &std::collections::HashSet<String>,
+) -> rusqlite::Result<()> {
+    let tx = conn.transaction_with_behavior(TransactionBehavior::Immediate)?;
+    let orphans = {
+        let mut stmt = tx.prepare("SELECT DISTINCT thread_id FROM thread_turns_index")?;
+        let ids = stmt.query_map([], |r| r.get::<_, String>(0))?;
+        ids.filter(|id| id.as_ref().map_or(true, |id| !active.contains(id)))
+            .collect::<rusqlite::Result<Vec<_>>>()?
+    };
+    for id in orphans {
+        delete_indexed_thread(&tx, &id)?;
+    }
+    tx.commit()
 }
 
 #[cfg(test)]

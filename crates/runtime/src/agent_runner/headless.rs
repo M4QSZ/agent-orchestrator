@@ -1,4 +1,5 @@
 //! Lanzamiento headless asíncrono de agentes mediante tuberías Tokio sin ventanas de consola.
+// cockpit-size: Async headless spawn, stdout/stderr streaming, job/PGID cleanup, and env setup share tight lifecycle ownership.
 
 use std::process::Stdio;
 
@@ -185,7 +186,7 @@ pub fn spawn_agent_headless(
         tokio::spawn(async move {
             let mut parse_state = StreamParseState::default();
             let mut stream_guards = super::pty::StreamLoopGuards::new();
-            let mut lines = BufReader::new(out).lines();
+            let mut lines = BufReader::with_capacity(64 * 1024, out).lines();
             while let Ok(Some(line)) = lines.next_line().await {
                 let cleaned = if AnsiParser::contains_ansi_or_cr(&line) {
                     std::borrow::Cow::Owned(AnsiParser::strip_ansi(&line))
@@ -258,6 +259,7 @@ pub fn spawn_agent_headless(
         // Keep the RAII PGID guard alive for the entire lifecycle task so even task abort/app quit
         // deterministically reaps the agent and all MCP children (-PGID).
         let _pgid_guard = pgid_guard;
+        let agent_id_str = agent_id.to_string();
         let mut hb_tick = tokio::time::interval(std::time::Duration::from_secs(2));
         const HIDE_BACKOFF_MS: [u64; 4] = [50, 150, 350, 600];
         let mut hide_child_consoles = cfg!(target_os = "windows") && child_pid != 0;
@@ -286,7 +288,7 @@ pub fn spawn_agent_headless(
         let mut post_result_deadline: Option<tokio::time::Instant> = None;
         loop {
             tokio::select! {
-                _ = hb_tick.tick() => { crate::coordination::heartbeat(&agent_id.to_string()); }
+                _ = hb_tick.tick() => { crate::coordination::heartbeat(&agent_id_str); }
                 _ = tokio::time::sleep_until(hide_deadline), if hide_child_consoles => {
                     let _ = crate::pc_control::hide_new_console_windows_for_roots(
                         &[child_pid],
@@ -572,9 +574,12 @@ fn configure_headless_env(
     for (k, v) in crate::colab_runner::active_llm_env_for_model(spec.kind, spec.model.as_deref()) {
         cmd.env(k, v);
     }
+    let access_env_vars = super::access_env(spec);
     for (k, v) in &spec.env {
         // Keep the generated per-turn policy authoritative on all platforms.
-        if super::access_env(spec).iter().any(|(key,_)| k.eq_ignore_ascii_case(key)) { continue; }
+        if access_env_vars.iter().any(|(key, _)| k.eq_ignore_ascii_case(key)) {
+            continue;
+        }
         if is_subagent && k.eq_ignore_ascii_case("COCKPIT_DEDUP_SCOPE") {
             continue;
         }
@@ -584,7 +589,7 @@ fn configure_headless_env(
         }
         cmd.env(k, v);
     }
-    cmd.envs(super::access_env(spec));
+    cmd.envs(access_env_vars);
     for &key in crate::bridges::mcp_gate::GATE_ENV_KEYS {
         cmd.env_remove(key);
     }

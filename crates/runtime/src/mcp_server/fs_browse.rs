@@ -236,6 +236,32 @@ pub(super) fn to_toon_table(name: &str, headers: &[&str], rows: &[Vec<String>]) 
     out.trim_end().to_string()
 }
 
+fn contains_ascii_ignore_case(haystack: &str, needle_lower: &str) -> bool {
+    let n = needle_lower.as_bytes();
+    if n.is_empty() {
+        return true;
+    }
+    let h = haystack.as_bytes();
+    if n.len() > h.len() {
+        return false;
+    }
+    let first = n[0];
+    let last_start = h.len() - n.len();
+    let mut i = 0;
+    while i <= last_start {
+        if h[i].to_ascii_lowercase() == first
+            && h[i + 1..i + n.len()]
+                .iter()
+                .zip(&n[1..])
+                .all(|(a, b)| a.to_ascii_lowercase() == *b)
+        {
+            return true;
+        }
+        i += 1;
+    }
+    false
+}
+
 pub(super) fn handle_fs_search(args: &serde_json::Value) -> serde_json::Value {
     let Some(query) = ["query", "pattern", "q", "regex", "text"]
         .iter()
@@ -261,13 +287,16 @@ pub(super) fn handle_fs_search(args: &serde_json::Value) -> serde_json::Value {
         terms.push(query.to_ascii_lowercase());
     }
     let mut hits = Vec::<(u8, String, usize, Option<String>, String)>::new();
-    let mut stack = vec![root.clone()];
+    let root_is_symlink = std::fs::symlink_metadata(&root)
+        .map(|m| m.file_type().is_symlink())
+        .unwrap_or(false);
+    let mut stack = vec![(root.clone(), root_is_symlink)];
     let search_started = Instant::now();
     let mut visited_files = 0usize;
     let mut capped = false;
     const MAX_SEARCH_FILES: usize = 3_000;
     const MAX_SEARCH_DURATION: std::time::Duration = std::time::Duration::from_secs(8);
-    while let Some(cur) = stack.pop() {
+    while let Some((cur, under_symlink)) = stack.pop() {
         if hits.len() >= candidate_cap {
             break;
         }
@@ -275,16 +304,36 @@ pub(super) fn handle_fs_search(args: &serde_json::Value) -> serde_json::Value {
             capped = true;
             break;
         }
-        if cur.is_file() {
+        let Ok(sym_meta) = std::fs::symlink_metadata(&cur) else {
+            continue;
+        };
+        let is_symlink = sym_meta.file_type().is_symlink();
+        let entry_under_symlink = under_symlink || is_symlink;
+        let is_file = if is_symlink {
+            cur.is_file()
+        } else {
+            sym_meta.is_file()
+        };
+        if is_file {
             if should_skip_fs_search_file(&cur) {
                 continue;
             }
-            let canon_cur = canonicalize_for_security(&cur);
-            if crate::hooks::is_sensitive_path(&cur) || crate::hooks::is_sensitive_path(&canon_cur) {
+            if crate::hooks::is_sensitive_path(&cur) {
                 continue;
             }
+            if entry_under_symlink {
+                let canon_cur = canonicalize_for_security(&cur);
+                if crate::hooks::is_sensitive_path(&canon_cur) {
+                    continue;
+                }
+            }
             visited_files += 1;
-            if cur.metadata().map(|m| m.len() <= 512_000).unwrap_or(false)
+            let within_size = if is_symlink {
+                cur.metadata().map(|m| m.len() <= 512_000).unwrap_or(false)
+            } else {
+                sym_meta.len() <= 512_000
+            };
+            if within_size
                 && let Ok(text) = std::fs::read_to_string(&cur)
             {
                 let rel = cur
@@ -297,8 +346,7 @@ pub(super) fn handle_fs_search(args: &serde_json::Value) -> serde_json::Value {
                     .replace('\\', "/");
                 let mut spans_cache: Option<Vec<crate::code_intel::SymbolSpan>> = None;
                 for (ix, line) in text.lines().enumerate() {
-                    let line_low = line.to_ascii_lowercase();
-                    if terms.iter().any(|t| line_low.contains(t)) {
+                    if terms.iter().any(|t| contains_ascii_ignore_case(line, t)) {
                         let line_no = ix + 1;
                         let spans = spans_cache
                             .get_or_insert_with(|| crate::code_intel::symbol_ranges_for_file(&cur, &text));
@@ -316,7 +364,7 @@ pub(super) fn handle_fs_search(args: &serde_json::Value) -> serde_json::Value {
                     }
                 }
             }
-        } else if cur.is_dir()
+        } else if (if is_symlink { cur.is_dir() } else { sym_meta.is_dir() })
             && let Ok(rd) = std::fs::read_dir(&cur)
         {
             for entry in rd.flatten() {
@@ -327,7 +375,7 @@ pub(super) fn handle_fs_search(args: &serde_json::Value) -> serde_json::Value {
                 {
                     continue;
                 }
-                stack.push(p);
+                stack.push((p, entry_under_symlink));
             }
         }
     }

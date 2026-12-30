@@ -231,3 +231,73 @@ fn cancel_delegated_sessions_marks_interrupted_and_blocks_success_overwrite() {
     let _ = std::fs::remove_file(sessions::session_path(&sub_match_id));
     let _ = std::fs::remove_file(sessions::session_path(&sub_other_id));
 }
+
+#[test]
+fn purge_session_artifacts_removes_finished_subagent_files_and_keeps_running() {
+    let dir = tempfile::tempdir().unwrap();
+    let active = dir.path().join("active_sessions");
+    let inbox = dir.path().join("peer_inbox");
+    let bg = dir.path().join("bg_delegates");
+    std::fs::create_dir_all(&active).unwrap();
+    std::fs::create_dir_all(&inbox).unwrap();
+    std::fs::create_dir_all(&bg).unwrap();
+
+    let done_sess = ActiveSession {
+        run_id: "sub-done-1".into(),
+        thread_id: "t1".into(),
+        parent_run: Some("parent-1".into()),
+        title: "Done".into(),
+        working_dir: PathBuf::from("."),
+        engine: "Codex".into(),
+        model: "gpt-6".into(),
+        pid: 0,
+        started_at: 1,
+        heartbeat_at: 2,
+        active_files: vec![],
+        modified_files: vec![],
+        activity: vec![],
+        status: "Listo".into(),
+        input_tokens: 0,
+        output_tokens: 0,
+        result_preview: None,
+        prompt_text: String::new(),
+        thinking_text: String::new(),
+        response_text: String::new(),
+    };
+    let mut live_sess = done_sess.clone();
+    live_sess.run_id = "sub-live-1".into();
+    live_sess.status = "Trabajando".into();
+
+    std::fs::write(
+        active.join("sub-done-1.json"),
+        serde_json::to_vec(&done_sess).unwrap(),
+    )
+    .unwrap();
+    std::fs::write(
+        active.join("sub-live-1.json"),
+        serde_json::to_vec(&live_sess).unwrap(),
+    )
+    .unwrap();
+    std::fs::write(inbox.join("subagent_sub-done-1.steers.json"), "[]").unwrap();
+    std::fs::write(
+        bg.join("bg-111.json"),
+        r#"{"task_id":"bg-111","run_id":"sub-done-1","status":"completed"}"#,
+    )
+    .unwrap();
+    std::fs::write(
+        bg.join("bg-222.json"),
+        r#"{"task_id":"bg-222","run_id":"sub-live-1","status":"running"}"#,
+    )
+    .unwrap();
+
+    let removed = purge_session_artifacts_in(
+        dir.path(),
+        &["sub-done-1".to_string(), "sub-live-1".to_string()],
+    );
+    assert_eq!(removed, 2, "must remove finished active_session and bg_delegate");
+    assert!(!active.join("sub-done-1.json").exists());
+    assert!(!inbox.join("subagent_sub-done-1.steers.json").exists());
+    assert!(!bg.join("bg-111.json").exists());
+    assert!(active.join("sub-live-1.json").exists());
+    assert!(bg.join("bg-222.json").exists());
+}

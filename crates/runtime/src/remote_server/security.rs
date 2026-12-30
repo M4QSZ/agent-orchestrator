@@ -235,6 +235,9 @@ pub(super) fn is_allowed_browser_origin(
 pub(super) fn redact_json_secrets(val: &mut Value) {
     match val {
         Value::String(s) => {
+            if s.starts_with("data:image/") {
+                return;
+            }
             let clean = crate::diagnostics::redact_secrets(s);
             if clean != *s {
                 *s = clean;
@@ -247,7 +250,14 @@ pub(super) fn redact_json_secrets(val: &mut Value) {
         }
         Value::Object(map) => {
             for (k, v) in map.iter_mut() {
-                if k == "avatar_data_url" {
+                if matches!(
+                    k.as_str(),
+                    "avatar_data_url"
+                        | "assistant_stride"
+                        | "assistant_head"
+                        | "assistant_gaze"
+                        | "assistant_icon"
+                ) {
                     continue;
                 }
                 redact_json_secrets(v);

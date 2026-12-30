@@ -5,6 +5,7 @@ use super::*;
 
 mod labels;
 mod panel;
+mod retention;
 #[cfg(test)]
 mod tests;
 
@@ -12,6 +13,10 @@ pub(in crate::app) use labels::{
     compact_subagent_model_label,
     dedup_subagent_files,
     normalize_subagent_rel_path,
+};
+pub(in crate::app) use retention::{
+    SUBAGENT_RETENTION_USER_TURNS,
+    collect_expired_subagent_runs,
 };
 
 impl AgentCockpitApp {

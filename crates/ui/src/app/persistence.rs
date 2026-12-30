@@ -208,6 +208,37 @@ fn turn_fingerprint(tu: &ChatTurn) -> u64 {
     h.finish()
 }
 
+fn thread_turns_quick_sig(turns: &[ChatTurn]) -> (u64, bool) {
+    let mut h = UiFnvHasher::new();
+    let mut any_active = false;
+    h.mix_usize(turns.len());
+    for tu in turns {
+        let active = tu.status.is_active();
+        if active {
+            any_active = true;
+        }
+        h.mix_usize(tu.id);
+        h.mix_bool(tu.is_user);
+        h.mix_bool(active);
+        h.mix_bool(tu.starred);
+        h.mix_usize(tu.user_text.len());
+        h.mix_usize(tu.user_text.as_ptr() as usize);
+        h.mix_usize(tu.markdown_text.len());
+        h.mix_usize(tu.markdown_text.as_ptr() as usize);
+        h.mix_usize(tu.thinking_text.len());
+        h.mix_usize(tu.tools.len());
+        h.mix_usize(tu.modified_files.len());
+        h.mix_usize(tu.analyzed_files.len());
+        h.mix_usize(tu.attachments.len());
+        h.mix_u64(tu.usage.input);
+        h.mix_u64(tu.usage.output);
+        h.mix_u64(tu.usage.cache);
+        h.mix_usize(tu.error_text.as_ref().map_or(usize::MAX, String::len));
+        h.mix_usize(tu.task_plan.as_ref().map_or(usize::MAX, |p| p.tasks.len()));
+    }
+    (h.finish(), any_active)
+}
+
 fn thread_turns_fingerprint(turns: &[ChatTurn]) -> (u64, bool) {
     let mut h = UiFnvHasher::new();
     let mut any_active = false;
@@ -317,6 +348,7 @@ struct CachedThreadTurns {
 #[derive(Default)]
 struct SnapshotCacheState {
     threads: HashMap<ThreadId, CachedThreadTurns>,
+    quick_turn_fps: HashMap<ThreadId, (u64, u64)>,
     last_async_ws_fp: Option<u64>,
     last_ack_epoch: u64,
     touch_clock: u64,
@@ -610,6 +642,7 @@ impl AgentCockpitApp {
         SNAPSHOT_CACHE.with(|c| {
             let mut state = c.borrow_mut();
             state.threads.remove(&id);
+            state.quick_turn_fps.remove(&id);
             state.last_async_ws_fp = None;
         });
         let snap = self.build_workspace_snapshot();
@@ -760,7 +793,21 @@ impl AgentCockpitApp {
                     live_ids.insert(t.id);
                     let tid_str = t.id.to_string();
                     let working_dir_str = t.working_dir.display().to_string();
-                    let (turns_fp, any_active) = thread_turns_fingerprint(&t.turns);
+                    let (quick_sig, any_active) = thread_turns_quick_sig(&t.turns);
+                    let turns_fp = if !any_active
+                        && let Some(&(cached_sig, cached_fp)) = cache.quick_turn_fps.get(&t.id)
+                        && cached_sig == quick_sig
+                    {
+                        cached_fp
+                    } else {
+                        let (fp, _) = thread_turns_fingerprint(&t.turns);
+                        if !any_active {
+                            cache.quick_turn_fps.insert(t.id, (quick_sig, fp));
+                        } else {
+                            cache.quick_turn_fps.remove(&t.id);
+                        }
+                        fp
+                    };
                     thread_fps.push(turns_fp);
 
                     let is_active_thread = Some(t.id) == self.active_thread;
@@ -870,6 +917,7 @@ impl AgentCockpitApp {
                 }
             });
 
+            cache.quick_turn_fps.retain(|tid, _| live_ids.contains(tid));
             evict_lru_snapshot_cache(&mut cache.threads, self.active_thread, &live_ids);
         });
 

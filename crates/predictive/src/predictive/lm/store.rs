@@ -1,5 +1,6 @@
 //! Almacén compacto de n-gramas (1..4) por idioma con interning `u32` y conteos de continuación KN.
 
+use std::cell::RefCell;
 use std::collections::HashMap;
 
 use super::triggers::TriggerIndex;
@@ -214,26 +215,86 @@ impl NgramStore {
         if limit == 0 || self.vocab.is_empty() {
             return Vec::new();
         }
-        let mut ranked: Vec<(u32, usize)> = self
+        PERSONAL_WORD_RANKINGS.with(|rankings| {
+            let mut rankings = rankings.borrow_mut();
+            if let Some(index) = rankings
+                .iter()
+                .position(|ranking| ranking.covered_limit >= limit && ranking.matches(self))
+            {
+                rankings.swap(0, index);
+            } else {
+                rankings[1] = PersonalWordRanking::build(self, limit);
+                rankings.swap(0, 1);
+            }
+            rankings[0]
+                .ranked_ids
+                .iter()
+                .take(limit)
+                .map(|&id| self.display[id].clone())
+                .collect()
+        })
+    }
+}
+
+thread_local! {
+    // Keep the last two rankings for the bilingual composer without changing the store layout on disk.
+    static PERSONAL_WORD_RANKINGS: RefCell<[PersonalWordRanking; 2]> = RefCell::default();
+}
+
+#[derive(Default)]
+struct PersonalWordRanking {
+    counts: Vec<u32>,
+    spellings: Vec<(usize, Option<String>)>,
+    covered_limit: usize,
+    ranked_ids: Vec<usize>,
+}
+
+impl PersonalWordRanking {
+    fn matches(&self, store: &NgramStore) -> bool {
+        // Both vectors can also be updated directly by the loader and ingestion code.
+        self.counts == store.unigrams
+            && self
+                .spellings
+                .iter()
+                .all(|(id, spelling)| spelling.as_ref() == store.display.get(*id))
+    }
+
+    fn build(store: &NgramStore, limit: usize) -> Self {
+        let spellings: Vec<_> = store
             .unigrams
             .iter()
             .enumerate()
-            .filter_map(|(ix, &cnt)| {
-                if cnt >= 3 {
-                    let disp = self.display.get(ix)?;
-                    if disp.chars().count() >= 4 && disp.chars().all(char::is_alphabetic) {
-                        return Some((cnt, ix));
-                    }
-                }
-                None
+            .filter(|&(_, &count)| count >= 3)
+            .map(|(id, _)| (id, store.display.get(id).cloned()))
+            .collect();
+        let mut ranked: Vec<_> = spellings
+            .iter()
+            .filter_map(|(id, spelling)| {
+                let spelling = spelling.as_deref()?;
+                (spelling.chars().count() >= 4 && spelling.chars().all(char::is_alphabetic))
+                    .then_some((store.unigrams[*id], *id))
             })
             .collect();
+        let covered_limit = if ranked.len() <= limit {
+            usize::MAX
+        } else {
+            let mut counts: Vec<_> = ranked.iter().map(|&(count, _)| count).collect();
+            let (top, cutoff, _) = counts.select_nth_unstable_by(limit, |a, b| b.cmp(a));
+            top.sort_unstable();
+            // An equal count can change which words survive or their correction tie order.
+            // Preserve the original unstable-sort input when a tie can affect the result.
+            if top[0] > *cutoff && !top.windows(2).any(|pair| pair[0] == pair[1]) {
+                ranked.retain(|&(count, _)| count > *cutoff);
+            }
+            limit
+        };
         ranked.sort_unstable_by(|a, b| b.0.cmp(&a.0));
-        ranked.truncate(limit);
-        ranked
-            .into_iter()
-            .map(|(_, ix)| self.display[ix].clone())
-            .collect()
+        Self {
+            counts: store.unigrams.clone(),
+            spellings,
+            covered_limit,
+            ranked_ids: ranked.into_iter().take(limit).map(|(_, id)| id).collect(),
+        }
     }
 }
 

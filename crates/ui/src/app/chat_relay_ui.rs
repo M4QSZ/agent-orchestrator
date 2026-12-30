@@ -8,25 +8,60 @@ use crate::readability::ui_px;
 use super::*;
 
 impl AgentCockpitApp {
-    pub(in crate::app) fn refresh_active_relays(&mut self) {
+    pub(in crate::app) fn refresh_active_relays(&mut self, cx: &mut Context<Self>) {
         let base = skills::app_data_dir();
-        if let Ok(list) = list_relays_in(&base, true) {
-            self.active_relays = list;
-        }
+        cx.spawn(async move |weak_self, cx| {
+            let list = cx
+                .background_executor()
+                .spawn(async move { list_relays_in(&base, true).ok() })
+                .await;
+            let Some(list) = list else {
+                return;
+            };
+            let _ = weak_self.update(cx, |this, cx| {
+                let changed = this.active_relays.len() != list.len()
+                    || this.active_relays.iter().zip(list.iter()).any(|(a, b)| {
+                        a.id != b.id
+                            || a.state != b.state
+                            || a.round != b.round
+                            || a.current_leg != b.current_leg
+                            || a.updated_at != b.updated_at
+                    });
+                if changed {
+                    this.active_relays = list;
+                    cx.notify();
+                }
+            });
+        })
+        .detach();
     }
 
-    /// Boot Recovery al iniciar Cockpit: reanuda relays activos tras cierre o reinicio.
+    /// Boot Recovery al iniciar Cockpit: reanuda relays activos tras cierre o reinicio sin bloquear el hilo UI.
     pub(in crate::app) fn boot_recover_chat_relays(&mut self, cx: &mut Context<Self>) {
         let base = skills::app_data_dir();
-        if let Ok(actions) = boot_recover_relays_in(&base) {
-            for act in actions {
-                self.execute_relay_action(act, cx);
-            }
-        }
-        self.refresh_active_relays();
+        cx.spawn(async move |weak_self, cx| {
+            let (actions, list) = cx
+                .background_executor()
+                .spawn(async move {
+                    let actions = boot_recover_relays_in(&base).unwrap_or_default();
+                    let list = list_relays_in(&base, true).ok();
+                    (actions, list)
+                })
+                .await;
+            let _ = weak_self.update(cx, |this, cx| {
+                for act in actions {
+                    this.execute_relay_action(act, cx);
+                }
+                if let Some(list) = list {
+                    this.active_relays = list;
+                    cx.notify();
+                }
+            });
+        })
+        .detach();
     }
 
-    /// Hook event-driven llamado al terminar cualquier turno (`Completed` o `Error`).
+    /// Hook event-driven llamado al terminar cualquier turno (`Completed` o `Error`) sin bloquear el hilo UI.
     pub(in crate::app) fn on_chat_relay_turn_finished(
         &mut self,
         thread_id: ThreadId,
@@ -60,10 +95,36 @@ impl AgentCockpitApp {
             awaiting_approval,
         };
         let base = skills::app_data_dir();
-        if let Ok(action) = on_thread_turn_finished_in(&base, &outcome) {
-            self.execute_relay_action(action, cx);
-        }
-        self.refresh_active_relays();
+        cx.spawn(async move |weak_self, cx| {
+            let (action, list) = cx
+                .background_executor()
+                .spawn(async move {
+                    let action = on_thread_turn_finished_in(&base, &outcome).ok();
+                    let list = list_relays_in(&base, true).ok();
+                    (action, list)
+                })
+                .await;
+            let _ = weak_self.update(cx, |this, cx| {
+                if let Some(act) = action {
+                    this.execute_relay_action(act, cx);
+                }
+                if let Some(list) = list {
+                    let changed = this.active_relays.len() != list.len()
+                        || this.active_relays.iter().zip(list.iter()).any(|(a, b)| {
+                            a.id != b.id
+                                || a.state != b.state
+                                || a.round != b.round
+                                || a.current_leg != b.current_leg
+                                || a.updated_at != b.updated_at
+                        });
+                    if changed {
+                        this.active_relays = list;
+                        cx.notify();
+                    }
+                }
+            });
+        })
+        .detach();
     }
 
     pub(in crate::app) fn execute_relay_action(
@@ -94,7 +155,7 @@ impl AgentCockpitApp {
                             .await;
                         let _ = weak_self.update(cx, |this, cx| {
                             this.dispatch_or_enqueue_relay_prompt(tid, prompt, label, cx);
-                            this.refresh_active_relays();
+                            this.refresh_active_relays(cx);
                             cx.notify();
                         });
                     })
@@ -242,19 +303,29 @@ impl AgentCockpitApp {
                                     .text_size(ui_px(10.5))
                                     .text_color(muted)
                                     .hover(|s| s.text_color(cx.theme().foreground))
-                                    .on_click(cx.listener(move |this, _, _, cx| {
+                                    .on_click(cx.listener(move |_this, _, _, cx| {
                                         let next = if is_paused {
                                             RelayState::Running
                                         } else {
                                             RelayState::Paused
                                         };
-                                        let _ = set_relay_state_in(&skills::app_data_dir(), &id_toggle, next, None);
-                                        if next == RelayState::Running {
-                                            this.boot_recover_chat_relays(cx);
-                                        } else {
-                                            this.refresh_active_relays();
-                                        }
-                                        cx.notify();
+                                        let base = skills::app_data_dir();
+                                        let id_bg = id_toggle.clone();
+                                        cx.spawn(async move |weak_self, cx| {
+                                            cx.background_executor()
+                                                .spawn(async move {
+                                                    let _ = set_relay_state_in(&base, &id_bg, next, None);
+                                                })
+                                                .await;
+                                            let _ = weak_self.update(cx, |this, cx| {
+                                                if next == RelayState::Running {
+                                                    this.boot_recover_chat_relays(cx);
+                                                } else {
+                                                    this.refresh_active_relays(cx);
+                                                }
+                                            });
+                                        })
+                                        .detach();
                                     }))
                                     .child(if is_paused { "Reanudar" } else { "Pausar" }),
                             )
@@ -269,15 +340,25 @@ impl AgentCockpitApp {
                                     .border_color(hairline)
                                     .text_size(ui_px(10.5))
                                     .text_color(gpui::rgb_to_hsla(rgb(0xef4444)))
-                                    .on_click(cx.listener(move |this, _, _, cx| {
-                                        let _ = set_relay_state_in(
-                                            &skills::app_data_dir(),
-                                            &id_stop,
-                                            RelayState::Stopped,
-                                            None,
-                                        );
-                                        this.refresh_active_relays();
-                                        cx.notify();
+                                    .on_click(cx.listener(move |_this, _, _, cx| {
+                                        let base = skills::app_data_dir();
+                                        let id_bg = id_stop.clone();
+                                        cx.spawn(async move |weak_self, cx| {
+                                            cx.background_executor()
+                                                .spawn(async move {
+                                                    let _ = set_relay_state_in(
+                                                        &base,
+                                                        &id_bg,
+                                                        RelayState::Stopped,
+                                                        None,
+                                                    );
+                                                })
+                                                .await;
+                                            let _ = weak_self.update(cx, |this, cx| {
+                                                this.refresh_active_relays(cx);
+                                            });
+                                        })
+                                        .detach();
                                     }))
                                     .child("Detener"),
                             ),

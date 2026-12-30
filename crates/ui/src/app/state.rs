@@ -671,6 +671,7 @@ pub struct AgentCockpitApp {
     pub(in crate::app) colab_notice: Option<String>,
     pub(in crate::app) colab_guide_open: bool,
     pub(in crate::app) active_relays: Vec<orchestrator_runtime::chat_relay::ChatRelay>,
+    pub(in crate::app) view_islands: view_islands::ViewIslands,
 }
 
 

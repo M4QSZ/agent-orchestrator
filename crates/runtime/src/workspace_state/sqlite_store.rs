@@ -32,13 +32,16 @@ pub(super) fn compact_workspace_db_in(base_dir: &Path) {
         return;
     }
     if let Ok(conn) = Connection::open(&path) {
-        let _ = conn.execute_batch(
-            "PRAGMA busy_timeout = 1500;
-             PRAGMA wal_checkpoint(TRUNCATE);
-             PRAGMA incremental_vacuum(128);
-             PRAGMA optimize;
-             PRAGMA shrink_memory;",
-        );
+        let _ = conn.busy_timeout(std::time::Duration::from_millis(1500));
+        let auto_vacuum = conn.pragma_query_value(None, "auto_vacuum", |r| r.get::<_, i64>(0));
+        let freelist = conn.pragma_query_value(None, "freelist_count", |r| r.get::<_, i64>(0));
+        if matches!(auto_vacuum, Ok(0)) && freelist.is_ok_and(|pages| pages > 64) {
+            let _ = conn.execute_batch("PRAGMA auto_vacuum = INCREMENTAL; VACUUM;");
+        }
+        let _ = conn.execute_batch("PRAGMA incremental_vacuum;");
+        let _ = conn.execute_batch("PRAGMA optimize;");
+        let _ = conn.pragma(None, "wal_checkpoint", "TRUNCATE", |_| Ok(()));
+        let _ = conn.execute_batch("PRAGMA shrink_memory;");
     }
 }
 

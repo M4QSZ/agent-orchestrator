@@ -1,4 +1,5 @@
 //! Tareas asíncronas de fondo de `AgentCockpitApp`: puente de eventos, auto-reanudación y cuotas.
+// cockpit-size: Event bridge loop, auto-resume timer, and background polling tasks share one lifecycle over WeakEntity<AgentCockpitApp>.
 
 use super::*;
 
@@ -641,7 +642,7 @@ pub(in crate::app) fn spawn_app_background_tasks(
                         this.enforce_memory_caps();
                         if !local_dispatches.is_empty() {
                             this.apply_local_dispatches(local_dispatches, cx);
-                            this.refresh_active_relays();
+                            this.refresh_active_relays(cx);
                         }
                         if !settings_patches.is_empty() {
                             this.apply_settings_patches(settings_patches, cx);

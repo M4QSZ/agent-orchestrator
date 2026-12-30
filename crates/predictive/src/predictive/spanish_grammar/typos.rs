@@ -1,4 +1,6 @@
 use super::*;
+use std::collections::{HashMap, HashSet};
+use std::sync::OnceLock;
 
 /// Detecta palabras con alta probabilidad de ser errores tipográficos (`mejorarrlo`, `sifue`, `hazta`,
 /// `necesto`, `errror`) para no contaminar bigramas ni `bigram_display` cuando `count < 4`.
@@ -49,7 +51,10 @@ pub fn is_likely_typo(word: &str, count: u32) -> bool {
         "suggestions", "template", "templates", "feature", "features", "variable", "variables",
         "endpoint", "endpoints", "package", "packages", "script", "scripts", "issue", "issues",
     ];
-    if KNOWN_COMMON_WORDS.contains(&folded.as_str()) {
+    static KNOWN_COMMON_WORD_SET: OnceLock<HashSet<&'static str>> = OnceLock::new();
+    static KNOWN_COMMON_WORDS_BY_LEN: OnceLock<HashMap<usize, Vec<&'static str>>> = OnceLock::new();
+    let known = KNOWN_COMMON_WORD_SET.get_or_init(|| KNOWN_COMMON_WORDS.iter().copied().collect());
+    if known.contains(folded.as_str()) {
         return false;
     }
     // Si es una inflexión/palabra técnica válida conocida (ES o EN), nunca marcar como typo.
@@ -66,10 +71,15 @@ pub fn is_likely_typo(word: &str, count: u32) -> bool {
     }
     // Distancia de edición 1 contra palabras frecuentes (>= 5 chars) => probable typo.
     if folded.len() >= 5 {
-        for &target in KNOWN_COMMON_WORDS {
-            if target.len() < 5 {
-                continue;
+        let by_len = KNOWN_COMMON_WORDS_BY_LEN.get_or_init(|| {
+            let mut buckets: HashMap<usize, Vec<&str>> = HashMap::new();
+            for &word in KNOWN_COMMON_WORDS {
+                buckets.entry(word.len()).or_default().push(word);
             }
+            buckets
+        });
+        let lengths = (folded.len() - 1).max(5)..=folded.len() + 1;
+        for &target in lengths.filter_map(|len| by_len.get(&len)).flatten() {
             if is_edit_distance_one(&folded, target) {
                 // Evitar falsos positivos de plural/género/conjugación regular (`cambio`/`cambios`, `nuevo`/`nueva`, `fixed`/`fixes`).
                 let same_stem_plural = (folded.len() == target.len() + 1
@@ -107,20 +117,20 @@ fn is_edit_distance_one(a: &str, b: &str) -> bool {
         return false;
     }
     if la == lb {
-        let mut diffs: Vec<usize> = Vec::with_capacity(2);
+        let mut diffs = [0usize; 2];
+        let mut count = 0;
         for i in 0..la {
             if ab[i] != bb[i] {
-                diffs.push(i);
-                if diffs.len() > 2 {
+                if count == diffs.len() {
                     return false;
                 }
+                diffs[count] = i;
+                count += 1;
             }
         }
-        return match diffs.as_slice() {
-            [_] => true,
-            [i, j] if *j == *i + 1 && ab[*i] == bb[*j] && ab[*j] == bb[*i] => true,
-            _ => false,
-        };
+        let [i, j] = diffs;
+        return count == 1
+            || (count == 2 && j == i + 1 && ab[i] == bb[j] && ab[j] == bb[i]);
     }
     let (short, long) = if la < lb { (ab, bb) } else { (bb, ab) };
     let (mut i, mut j, mut skipped) = (0usize, 0usize, false);

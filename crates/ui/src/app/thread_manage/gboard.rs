@@ -3,7 +3,9 @@
 //! y revierte con `Backspace` inmediato sin mostrar barras ni chips arriba del input.
 
 use super::*;
-use orchestrator_runtime::predictive::autocorrect_committed_word;
+use orchestrator_runtime::predictive::autocorrect::{
+    autocorrect_committed_word, needs_extra_vocab_for_committed_word,
+};
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(in crate::app) struct LastAutocorrect {
@@ -81,7 +83,16 @@ impl AgentCockpitApp {
         let prefer_es = orchestrator_runtime::autocomplete_usage::detect_draft_prefer_spanish(
             cur_line, "", ui_es,
         );
-        let extra_owned = self.collect_gboard_extra_vocab(prefer_es);
+        let extra_owned = if needs_extra_vocab_for_committed_word(
+            new_text,
+            cursor,
+            prefer_es,
+            &self.ignored_autocorrects,
+        ) {
+            self.collect_gboard_extra_vocab(prefer_es)
+        } else {
+            Vec::new()
+        };
         let extra: Vec<&str> = extra_owned.iter().map(String::as_str).collect();
         let matched = autocorrect_committed_word(
             new_text,

@@ -1,6 +1,7 @@
 //! Ciclo de vida de sesiones activas (`active_sessions/*.json`), heartbeats y detección de conflictos.
+// cockpit-size: Active session lifecycle, debounced disk flusher, cross-process touch cache, and conflict detection share LIVE_SESSIONS state.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::path::{Component, Path, PathBuf};
 use std::sync::{Condvar, LazyLock, Mutex, Once};
 use std::time::{Duration, Instant};
@@ -424,6 +425,28 @@ pub fn record_file_touch(run_id: &str, file: &Path, modified: bool) {
         return;
     }
     // Cross-process fallback (e.g. MCP child recording file touch for parent's run_id).
+    const CROSS_PROC_TOUCH_THROTTLE: Duration = Duration::from_secs(2);
+    static CROSS_PROC_TOUCH_CACHE: LazyLock<
+        Mutex<HashMap<String, (Instant, HashSet<String>, HashSet<String>)>>,
+    > = LazyLock::new(|| Mutex::new(HashMap::new()));
+
+    let touch_key = normalize_lexical(file);
+    if !cfg!(test)
+        && let Ok(mut guard) = CROSS_PROC_TOUCH_CACHE.lock()
+        && let Some((last_flush, reads, mods)) = guard.get_mut(run_id)
+    {
+        let already_read = reads.contains(&touch_key);
+        let already_mod = mods.contains(&touch_key);
+        if !modified {
+            if already_read || last_flush.elapsed() < CROSS_PROC_TOUCH_THROTTLE {
+                reads.insert(touch_key);
+                return;
+            }
+        } else if already_mod && last_flush.elapsed() < CROSS_PROC_TOUCH_THROTTLE {
+            return;
+        }
+    }
+
     let Some(mut session) = read_file(&session_path(run_id)) else {
         return;
     };
@@ -433,9 +456,27 @@ pub fn record_file_touch(run_id: &str, file: &Path, modified: bool) {
         session.active_files.push(target.clone());
     }
     if modified && !session.modified_files.contains(&target) {
-        session.modified_files.push(target);
+        session.modified_files.push(target.clone());
     }
     save(&session);
+
+    if !cfg!(test)
+        && let Ok(mut guard) = CROSS_PROC_TOUCH_CACHE.lock()
+    {
+        if guard.len() >= 32 && !guard.contains_key(run_id) {
+            guard.retain(|_, (ts, _, _)| ts.elapsed() < Duration::from_secs(300));
+        }
+        let entry = guard
+            .entry(run_id.to_string())
+            .or_insert_with(|| (Instant::now(), HashSet::new(), HashSet::new()));
+        entry.0 = Instant::now();
+        entry.1.insert(touch_key.clone());
+        entry.1.insert(target.clone());
+        if modified {
+            entry.2.insert(touch_key);
+            entry.2.insert(target);
+        }
+    }
 }
 
 fn read_file(file: &Path) -> Option<ActiveSession> {
@@ -527,27 +568,137 @@ pub fn recent_delegated_sessions(max_age_secs: u64) -> Vec<ActiveSession> {
 }
 
 /// Elimina registros de sesiones antiguos para evitar crecimiento indefinido en disco.
+/// Los subagentes delegados finalizados se purgan más rápido (máx. 30 min) junto a sus steers
+/// en `peer_inbox/`, y también se barren archivos `.tmp*` huérfanos en `active_sessions/`.
 pub fn prune_stale_sessions(max_age_secs: u64) {
-    let Some(cutoff) = std::time::SystemTime::now()
-        .checked_sub(std::time::Duration::from_secs(max_age_secs))
-    else {
+    let app_dir = app_data_dir();
+    let now = std::time::SystemTime::now();
+    let Some(cutoff) = now.checked_sub(std::time::Duration::from_secs(max_age_secs)) else {
         return;
     };
-    for entry in std::fs::read_dir(app_data_dir().join("active_sessions"))
+    let subagent_cutoff = now.checked_sub(std::time::Duration::from_secs(max_age_secs.min(1800)));
+    let tmp_cutoff = now.checked_sub(std::time::Duration::from_secs(300));
+    for entry in std::fs::read_dir(app_dir.join("active_sessions"))
         .into_iter()
         .flatten()
         .flatten()
     {
         let p = entry.path();
-        if p.extension().is_some_and(|x| x == "json" || x == "cancel")
-            && entry
-                .metadata()
-                .and_then(|m| m.modified())
-                .is_ok_and(|mtime| mtime < cutoff)
+        let name = entry.file_name().to_string_lossy().into_owned();
+        let Ok(meta) = entry.metadata() else {
+            continue;
+        };
+        let Ok(mtime) = meta.modified() else {
+            continue;
+        };
+        if name.starts_with(".tmp") {
+            if tmp_cutoff.is_some_and(|c| mtime < c) {
+                let _ = std::fs::remove_file(&p);
+            }
+            continue;
+        }
+        if !p.extension().is_some_and(|x| x == "json" || x == "cancel") {
+            continue;
+        }
+        if mtime < cutoff {
+            if let Some(stem) = p.file_stem().and_then(|s| s.to_str()) {
+                super::messaging::remove_subagent_steers_in(&app_dir, stem);
+            }
+            let _ = std::fs::remove_file(&p);
+            continue;
+        }
+        if p.extension().is_some_and(|x| x == "json")
+            && subagent_cutoff.is_some_and(|c| mtime < c)
+            && let Some(sess) = read_file(&p)
+            && sess.parent_run.is_some()
+            && !is_session_running(&sess)
         {
-            let _ = std::fs::remove_file(p);
+            super::messaging::remove_subagent_steers_in(&app_dir, &sess.run_id);
+            let _ = std::fs::remove_file(&p);
+            let _ = std::fs::remove_file(p.with_extension("cancel"));
         }
     }
+    let _ = super::messaging::prune_stale_subagent_steers_in(&app_dir, max_age_secs.min(1800));
+}
+
+/// Purga de memoria y disco todos los artefactos de subagentes finalizados (`active_sessions/`,
+/// `peer_inbox/` y `bg_delegates/`) cuyo chat padre ya avanzó suficientes turnos.
+pub fn purge_session_artifacts(run_ids: &[String]) -> usize {
+    purge_session_artifacts_in(&app_data_dir(), run_ids)
+}
+
+/// Variante parametrizable por `app_dir` para pruebas unitarias.
+pub fn purge_session_artifacts_in(app_dir: &Path, run_ids: &[String]) -> usize {
+    if run_ids.is_empty() {
+        return 0;
+    }
+    let mut target_ids = HashSet::with_capacity(run_ids.len());
+    let mut removed = 0usize;
+    let active_dir = app_dir.join("active_sessions");
+    for raw_id in run_ids {
+        let id = raw_id.trim();
+        if id.is_empty() {
+            continue;
+        }
+        // Nunca purgar una sesión todavía viva en `LIVE_SESSIONS`.
+        if let Ok(mut map) = LIVE_SESSIONS.lock()
+            && let Some(entry) = map.get(id)
+        {
+            if is_session_running(&entry.session) {
+                continue;
+            }
+            map.remove(id);
+        }
+        let safe: String = id
+            .chars()
+            .map(|c| if c.is_ascii_alphanumeric() || c == '-' || c == '_' { c } else { '_' })
+            .collect();
+        let json_path = active_dir.join(format!("{safe}.json"));
+        if read_file(&json_path).is_some_and(|s| is_session_running(&s)) {
+            continue;
+        }
+        target_ids.insert(id.to_string());
+        if std::fs::remove_file(&json_path).is_ok() {
+            removed += 1;
+        }
+        let _ = std::fs::remove_file(active_dir.join(format!("{safe}.cancel")));
+        super::messaging::remove_subagent_steers_in(app_dir, id);
+    }
+    if target_ids.is_empty() {
+        return removed;
+    }
+    // Borrar también los JSON finalizados de `bg_delegates/` vinculados a estos `run_id`.
+    for entry in std::fs::read_dir(app_dir.join("bg_delegates"))
+        .into_iter()
+        .flatten()
+        .flatten()
+    {
+        let p = entry.path();
+        if p.extension().and_then(|e| e.to_str()) != Some("json") {
+            continue;
+        }
+        let Ok(raw) = std::fs::read_to_string(&p) else {
+            continue;
+        };
+        let Ok(val) = serde_json::from_str::<serde_json::Value>(&raw) else {
+            continue;
+        };
+        if val.get("status").and_then(|v| v.as_str()) == Some("running") {
+            continue;
+        }
+        let matches = val
+            .get("run_id")
+            .and_then(|v| v.as_str())
+            .is_some_and(|r| target_ids.contains(r))
+            || val
+                .get("task_id")
+                .and_then(|v| v.as_str())
+                .is_some_and(|t| target_ids.contains(t));
+        if matches && std::fs::remove_file(&p).is_ok() {
+            removed += 1;
+        }
+    }
+    removed
 }
 
 /// Devuelve únicamente sesiones en estado `"Trabajando"` con heartbeat reciente (< 15s),

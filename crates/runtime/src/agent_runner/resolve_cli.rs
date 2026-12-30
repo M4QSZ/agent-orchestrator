@@ -1,5 +1,6 @@
 //! Resolución multiplataforma de ejecutables CLI (`Windows`, `Linux` y `macOS`),
 //! incluyendo wrappers `.cmd` de npm en Windows y rutas de usuario/Homebrew en Unix.
+// cockpit-size: Cross-platform Windows/Unix CLI lookup, npm wrapper parsing, and TTL env-keyed caches share private helpers.
 
 use std::collections::HashMap;
 use std::hash::{Hash, Hasher};
@@ -11,6 +12,8 @@ use anyhow::{Result, bail};
 use orchestrator_core::AgentKind;
 
 const CLI_CACHE_TTL: Duration = Duration::from_secs(60);
+#[cfg(any(unix, target_os = "windows"))]
+const CLI_NEG_CACHE_TTL: Duration = Duration::from_secs(3);
 const CLI_CACHE_MAX_ENTRIES: usize = 64;
 
 fn cli_env_cache_key(extra: Option<&std::ffi::OsStr>) -> u64 {
@@ -39,10 +42,7 @@ pub(super) fn ensure_cli_installed(kind: AgentKind) -> Result<()> {
         }
         #[cfg(unix)]
         {
-            let name = kind.executable_name();
-            let in_path = std::env::var_os("PATH")
-                .is_some_and(|pv| std::env::split_paths(&pv).any(|d| d.join(name).is_file()));
-            in_path || find_unix_cli_path(name).is_some()
+            is_unix_cli_installed(kind.executable_name())
         }
         #[cfg(not(any(target_os = "windows", unix)))]
         {
@@ -228,7 +228,70 @@ pub(super) fn find_unix_cli_in(
 }
 
 #[cfg(unix)]
+fn is_unix_cli_installed(exe_name: &str) -> bool {
+    if cfg!(test) {
+        let in_path = std::env::var_os("PATH")
+            .is_some_and(|pv| std::env::split_paths(&pv).any(|d| d.join(exe_name).is_file()));
+        return in_path || find_unix_cli_path(exe_name).is_some();
+    }
+    static CACHE: OnceLock<RwLock<HashMap<(String, u64), (Instant, bool)>>> = OnceLock::new();
+    let cache = CACHE.get_or_init(|| RwLock::new(HashMap::new()));
+    let key = (exe_name.to_string(), cli_env_cache_key(None));
+    if let Ok(guard) = cache.read()
+        && let Some((ts, found)) = guard.get(&key)
+        && ts.elapsed() < if *found { CLI_CACHE_TTL } else { CLI_NEG_CACHE_TTL }
+    {
+        return *found;
+    }
+    let in_path = std::env::var_os("PATH")
+        .is_some_and(|pv| std::env::split_paths(&pv).any(|d| d.join(exe_name).is_file()));
+    let found = in_path || find_unix_cli_path(exe_name).is_some();
+    if let Ok(mut guard) = cache.write() {
+        if guard.len() >= CLI_CACHE_MAX_ENTRIES {
+            guard.retain(|_, (ts, ok)| {
+                ts.elapsed() < if *ok { CLI_CACHE_TTL } else { CLI_NEG_CACHE_TTL }
+            });
+            if guard.len() >= CLI_CACHE_MAX_ENTRIES {
+                guard.clear();
+            }
+        }
+        guard.insert(key, (Instant::now(), found));
+    }
+    found
+}
+
+#[cfg(unix)]
 pub(crate) fn find_unix_cli_path(exe_name: &str) -> Option<PathBuf> {
+    if cfg!(test) {
+        return find_unix_cli_path_uncached(exe_name);
+    }
+    static CACHE: OnceLock<RwLock<HashMap<(String, u64), (Instant, Option<PathBuf>)>>> =
+        OnceLock::new();
+    let cache = CACHE.get_or_init(|| RwLock::new(HashMap::new()));
+    let key = (exe_name.to_string(), cli_env_cache_key(None));
+    if let Ok(guard) = cache.read()
+        && let Some((ts, cached)) = guard.get(&key)
+        && ts.elapsed() < if cached.is_some() { CLI_CACHE_TTL } else { CLI_NEG_CACHE_TTL }
+    {
+        return cached.clone();
+    }
+    let fresh = find_unix_cli_path_uncached(exe_name);
+    if let Ok(mut guard) = cache.write() {
+        if guard.len() >= CLI_CACHE_MAX_ENTRIES {
+            guard.retain(|_, (ts, val)| {
+                ts.elapsed() < if val.is_some() { CLI_CACHE_TTL } else { CLI_NEG_CACHE_TTL }
+            });
+            if guard.len() >= CLI_CACHE_MAX_ENTRIES {
+                guard.clear();
+            }
+        }
+        guard.insert(key, (Instant::now(), fresh.clone()));
+    }
+    fresh
+}
+
+#[cfg(unix)]
+fn find_unix_cli_path_uncached(exe_name: &str) -> Option<PathBuf> {
     let path_var = std::env::var_os("PATH");
     let home = std::env::var_os("HOME").map(PathBuf::from);
     if let Some(found) = find_unix_cli_in(exe_name, path_var.as_deref(), home.as_deref()) {
@@ -387,6 +450,36 @@ fn augment_child_path_uncached(
 
 #[cfg(target_os = "windows")]
 fn find_windows_cli_path(exe_name: &str) -> Option<PathBuf> {
+    if cfg!(test) {
+        return find_windows_cli_path_uncached(exe_name);
+    }
+    static CACHE: OnceLock<RwLock<HashMap<(String, u64), (Instant, Option<PathBuf>)>>> =
+        OnceLock::new();
+    let cache = CACHE.get_or_init(|| RwLock::new(HashMap::new()));
+    let key = (exe_name.to_ascii_lowercase(), cli_env_cache_key(None));
+    if let Ok(guard) = cache.read()
+        && let Some((ts, cached)) = guard.get(&key)
+        && ts.elapsed() < if cached.is_some() { CLI_CACHE_TTL } else { CLI_NEG_CACHE_TTL }
+    {
+        return cached.clone();
+    }
+    let fresh = find_windows_cli_path_uncached(exe_name);
+    if let Ok(mut guard) = cache.write() {
+        if guard.len() >= CLI_CACHE_MAX_ENTRIES {
+            guard.retain(|_, (ts, val)| {
+                ts.elapsed() < if val.is_some() { CLI_CACHE_TTL } else { CLI_NEG_CACHE_TTL }
+            });
+            if guard.len() >= CLI_CACHE_MAX_ENTRIES {
+                guard.clear();
+            }
+        }
+        guard.insert(key, (Instant::now(), fresh.clone()));
+    }
+    fresh
+}
+
+#[cfg(target_os = "windows")]
+fn find_windows_cli_path_uncached(exe_name: &str) -> Option<PathBuf> {
     let mut search_dirs = Vec::<PathBuf>::new();
     if exe_name.eq_ignore_ascii_case("opencode")
         && let Ok(appdata) = std::env::var("APPDATA")

@@ -26,7 +26,8 @@ pub use sessions::{
     active_sessions, begin, begin_with_pid, cancel_delegated_sessions_for_thread, cancel_session,
     clean_subagent_prompt, clean_subagent_title, clear_cancel_marker, conflict, context,
     context_for_workspace, finish, finish_with_preview, heartbeat, is_cancel_requested,
-    is_session_running, observe, prune_stale_sessions, recent_delegated_sessions,
+    is_session_running, observe, prune_stale_sessions, purge_session_artifacts,
+    purge_session_artifacts_in, recent_delegated_sessions,
     record_file_touch, request_cancel, session, sessions,
 };
 

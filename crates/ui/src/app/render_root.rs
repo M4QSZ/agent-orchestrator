@@ -627,6 +627,7 @@ impl Render for AgentCockpitApp {
             && self
                 .view_anim_at
                 .is_some_and(|t| t.elapsed() < Duration::from_millis(205));
+        let use_islands = !track_surfaces;
         let main_chat_el = if view_animating {
             div()
                 .size_full()
@@ -642,6 +643,11 @@ impl Render for AgentCockpitApp {
                     },
                 )
                 .into_any_element()
+        } else if use_islands {
+            self.view_islands.main_chat(view_islands::MainChatIslandProps {
+                chat_area_w_bits: chat_area_w.to_bits(),
+                vp_h_bits: vp_h.to_bits(),
+            })
         } else {
             self.render_main_chat(chat_area_w, vp_h, cx).into_any_element()
         };
@@ -689,13 +695,22 @@ impl Render for AgentCockpitApp {
                                 .relative()
                                 .size_full()
                                 .min_h_0()
-                                .child(self.render_right_panel(
-                                    right_panel_top_pad,
-                                    is_fullscreen,
-                                    false,
-                                    (chat_translucent && !native_glass).then_some(track_right_card),
-                                    cx,
-                                )),
+                                .child(if use_islands && !(chat_translucent && !native_glass) {
+                                    self.view_islands.right_panel(view_islands::RightPanelIslandProps {
+                                        top_pad_bits: right_panel_top_pad.to_bits(),
+                                        is_fullscreen,
+                                        is_overlay: false,
+                                    })
+                                } else {
+                                    self.render_right_panel(
+                                        right_panel_top_pad,
+                                        is_fullscreen,
+                                        false,
+                                        (chat_translucent && !native_glass).then_some(track_right_card),
+                                        cx,
+                                    )
+                                    .into_any_element()
+                                }),
                         ),
                 )
             });
@@ -784,14 +799,25 @@ impl Render for AgentCockpitApp {
                     .right_0()
                     .pt(header_top_inset)
                     .window_control_area(gpui::WindowControlArea::Drag)
-                    .child(self.render_header(
-                        is_fullscreen,
-                        left_traffic_inset,
-                        has_right_win_controls,
-                        docked_sidebar_open,
-                        layout.workspace_w,
-                        cx,
-                    )),
+                    .child(if use_islands {
+                        self.view_islands.header(view_islands::HeaderIslandProps {
+                            is_fullscreen,
+                            left_traffic_inset,
+                            has_right_win_controls,
+                            docked_sidebar_open,
+                            workspace_w_bits: layout.workspace_w.to_bits(),
+                        })
+                    } else {
+                        self.render_header(
+                            is_fullscreen,
+                            left_traffic_inset,
+                            has_right_win_controls,
+                            docked_sidebar_open,
+                            layout.workspace_w,
+                            cx,
+                        )
+                        .into_any_element()
+                    }),
             );
 
         let sidebar_target = if self.sidebar_open { 1.0_f32 } else { 0.0_f32 };
@@ -834,7 +860,16 @@ impl Render for AgentCockpitApp {
                                         .when(chat_translucent && !native_glass && !sidebar_overlay, |wrap| {
                                             wrap.child(preview_panel::track_glass_bounds(track_sb_card))
                                         })
-                                        .child(self.render_sidebar(left_traffic_inset, is_fullscreen, false, cx)),
+                                        .child(if use_islands {
+                                            self.view_islands.sidebar(view_islands::SidebarIslandProps {
+                                                left_traffic_inset,
+                                                is_fullscreen,
+                                                is_overlay: false,
+                                            })
+                                        } else {
+                                            self.render_sidebar(left_traffic_inset, is_fullscreen, false, cx)
+                                                .into_any_element()
+                                        }),
                                 ),
                         ),
                 )
@@ -864,15 +899,21 @@ impl Render for AgentCockpitApp {
         } else {
             rgba(0x00000022)
         };
-        // Paint the full-window pet aura only on the empty welcome hero; active pet chats
-        // keep a crisp canvas and confine the pet glow cleanly to their companion header stage.
+        // Paint the full-window pet aura behind the entire workspace on BOTH empty and active
+        // assistant chats so the glow spans smoothly behind sidebars and right panels without
+        // ever clipping vertically against panel edges.
         let assistant_aura_empty = self
             .project_hub_dir
             .is_none()
             .then(|| self.active_thread_ref())
             .flatten()
-            .filter(|t| t.is_assistant_bot && t.turns.is_empty())
-            .map(|_| true);
+            .filter(|t| t.is_assistant_bot)
+            .map(|t| t.turns.is_empty());
+        let aura_center_x_frac = Self::assistant_aura_center_x_frac(
+            vp_w,
+            if docked_sidebar_open { sidebar_w } else { 0.0 },
+            if docked_right_panel_open { right_panel_w } else { 0.0 },
+        );
         let body = div()
             .relative()
             .size_full()
@@ -918,7 +959,12 @@ impl Render for AgentCockpitApp {
                 }
             })
             .when_some(assistant_aura_empty, |d, is_empty| {
-                d.child(self.render_assistant_aura_backdrop(is_empty, outer_r, cx))
+                d.child(self.render_assistant_aura_backdrop(
+                    is_empty,
+                    aura_center_x_frac,
+                    outer_r,
+                    cx,
+                ))
             })
             .child(
                 h_flex()

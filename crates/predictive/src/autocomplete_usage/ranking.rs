@@ -159,48 +159,38 @@ impl AutocompleteUsage {
         if self.phrases.is_empty() {
             return None;
         }
-        let phrases: Vec<(&str, i32)> = self
-            .phrases
-            .iter()
-            .filter_map(|(folded_key, entry)| {
-                if !phrase_allowed_for_project(
-                    folded_key,
-                    &entry.project_dir,
-                    entry.count,
-                    active_project_dir,
-                ) {
-                    return None;
-                }
-                let same_project = active_project_dir.is_empty()
-                    || (!entry.project_dir.is_empty() && entry.project_dir == active_project_dir);
-                let is_recent_same_proj = entry.count == 1
-                    && same_project
-                    && entry.dismiss_count == 0
-                    && now_secs.saturating_sub(entry.last_used_secs) <= 86_400;
-                if entry.count < 2 && !is_recent_same_proj {
-                    return None;
-                }
-                if similarity::suffix_has_noise_or_typo(&entry.text, entry.count) {
-                    return None;
-                }
-                let same_proj_bonus = if !active_project_dir.is_empty()
-                    && entry.project_dir == active_project_dir
-                {
-                    28
-                } else {
-                    0
-                };
-                let dismiss_penalty = (entry.dismiss_count as i32).saturating_mul(55);
-                let base = frecency_score(entry.count, entry.last_used_secs, now_secs)
-                    + same_proj_bonus
-                    - dismiss_penalty;
-                (base > 0).then_some((entry.text.as_str(), base))
-            })
-            .collect();
-        if phrases.is_empty() {
-            return None;
-        }
-        suggest_similar_in_phrase_refs(draft, &phrases)
+        let phrases = self.phrases.iter().filter_map(|(folded_key, entry)| {
+            if !phrase_allowed_for_project(
+                folded_key,
+                &entry.project_dir,
+                entry.count,
+                active_project_dir,
+            ) {
+                return None;
+            }
+            let same_project = active_project_dir.is_empty()
+                || (!entry.project_dir.is_empty() && entry.project_dir == active_project_dir);
+            let is_recent_same_proj = entry.count == 1
+                && same_project
+                && entry.dismiss_count == 0
+                && now_secs.saturating_sub(entry.last_used_secs) <= 86_400;
+            if entry.count < 2 && !is_recent_same_proj {
+                return None;
+            }
+            let same_proj_bonus = if !active_project_dir.is_empty()
+                && entry.project_dir == active_project_dir
+            {
+                28
+            } else {
+                0
+            };
+            let dismiss_penalty = (entry.dismiss_count as i32).saturating_mul(55);
+            let base = frecency_score(entry.count, entry.last_used_secs, now_secs)
+                + same_proj_bonus
+                - dismiss_penalty;
+            (base > 0).then_some((entry.text.as_str(), base, Some(entry.count)))
+        });
+        similarity::suggest_similar_in_candidates(draft, phrases)
     }
 
     /// Combina Tier 1 (prefijo exacto/sin tildes) y Tier 2 (similitud / ancla en mitad de frase).

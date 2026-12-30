@@ -1,6 +1,7 @@
 //! Detección de archivos con secretos, emparejamiento glob multiplataforma y raíz del proyecto.
 
 use std::path::{Component, Path, PathBuf};
+use std::sync::{Mutex, OnceLock};
 
 fn strip_verbatim_prefix(path: PathBuf) -> PathBuf {
     #[cfg(windows)]
@@ -64,7 +65,27 @@ fn norm_slash_lower(path: &Path) -> String {
 
 fn is_inside_dir_norm(path_norm: &str, dir_norm: &str) -> bool {
     !dir_norm.is_empty()
-        && (path_norm == dir_norm || path_norm.starts_with(&format!("{dir_norm}/")))
+        && (path_norm == dir_norm
+            || (path_norm.starts_with(dir_norm)
+                && path_norm.as_bytes().get(dir_norm.len()) == Some(&b'/')))
+}
+
+fn cached_app_data_dirs_norm() -> (String, String) {
+    static CACHE: OnceLock<Mutex<Option<(PathBuf, String, String)>>> = OnceLock::new();
+    let app_dir = crate::skills::app_data_dir();
+    let lock = CACHE.get_or_init(|| Mutex::new(None));
+    if let Ok(guard) = lock.lock()
+        && let Some((cached_dir, raw, canon)) = guard.as_ref()
+        && *cached_dir == app_dir
+    {
+        return (raw.clone(), canon.clone());
+    }
+    let app_raw = norm_slash_lower(&app_dir);
+    let app_canon = norm_slash_lower(&canonicalize_for_security(&app_dir));
+    if let Ok(mut guard) = lock.lock() {
+        *guard = Some((app_dir, app_raw.clone(), app_canon.clone()));
+    }
+    (app_raw, app_canon)
 }
 
 /// Devuelve `true` si `path` apunta a un archivo de secretos o credenciales que no debe leerse
@@ -142,9 +163,7 @@ pub fn is_sensitive_path(path: &Path) -> bool {
     }
 
     // Proteger secretos, aprobaciones y estado de seguridad dentro de `app_data_dir()` de Cockpit.
-    let app_dir = crate::skills::app_data_dir();
-    let app_raw = norm_slash_lower(&app_dir);
-    let app_canon = norm_slash_lower(&canonicalize_for_security(&app_dir));
+    let (app_raw, app_canon) = cached_app_data_dirs_norm();
     if is_inside_dir_norm(&norm, &app_raw) || is_inside_dir_norm(&norm, &app_canon) {
         let sensitive_app_entry = file_name.ends_with(".json")
             || file_name.ends_with(".db")

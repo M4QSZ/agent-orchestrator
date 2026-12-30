@@ -48,9 +48,10 @@ pub fn cleanup_app_data() -> AppDataCleanupReport {
     let dir = app_data_dir();
     let mut report = AppDataCleanupReport::default();
 
-    // 1. Archivos `.tmp*` huérfanos con más de 5 minutos (raíz y `sessions/`).
-    report.removed_tmp_files =
-        prune_orphaned_tmp_files(&dir, 300) + prune_orphaned_tmp_files(&sessions_dir_in(&dir), 300);
+    // 1. Archivos `.tmp*` huérfanos con más de 5 minutos (raíz, `sessions/` y `active_sessions/`).
+    report.removed_tmp_files = prune_orphaned_tmp_files(&dir, 300)
+        + prune_orphaned_tmp_files(&sessions_dir_in(&dir), 300)
+        + prune_orphaned_tmp_files(&dir.join("active_sessions"), 300);
 
     // 2. Sesiones de coordinación inactivas (> 2h).
     crate::coordination::prune_stale_sessions(7200);
@@ -112,10 +113,12 @@ pub fn cleanup_app_data() -> AppDataCleanupReport {
     // Use 5s min age for already-installed/older updates so the T+15s startup cleanup reclaims
     // freshly applied OTA staging folders immediately instead of losing a 15s-vs-60s race.
     let _ = prune_stale_updates(&dir.join("updates"), crate::updater::CURRENT_VERSION, 5);
-    let _ = prune_stale_agy_settings(&dir, 7 * 86_400);
-    let _ = prune_browser_profile_caches(&dir, 25 * 1024 * 1024);
-    let _ = prune_old_files_keeping_newest(&dir.join("bg_delegates"), 7 * 86_400, 64);
-    let _ = prune_dir_size_cap(&dir.join("local-file-history-v1"), 128 * 1024 * 1024, 30 * 86_400);
+    let _ = prune_stale_agy_settings(&dir, 3 * 86_400);
+    let _ = prune_browser_profile_caches(&dir, 12 * 1024 * 1024);
+    let _ = super::storage_opt::prune_extra_caches_in(&dir, low_disk);
+    let _ = super::storage_opt::compress_legacy_session_backups_in(&dir);
+    let _ = crate::local_history::compress_legacy_snapshots_in(&dir.join("local-file-history-v1"));
+    let _ = prune_dir_size_cap(&dir.join("local-file-history-v1"), 64 * 1024 * 1024, 14 * 86_400);
     // Retirar `workspace_state.json` heredado (>7d) si SQLite WAL e índice JSON ya existen.
     let legacy_json = dir.join("workspace_state.json");
     if legacy_json.is_file()
@@ -453,7 +456,7 @@ pub(super) fn cap_log_file(path: &Path, max_bytes: u64, keep_tail_bytes: usize) 
     atomic_write_bytes(path, &bytes[start..]).is_ok()
 }
 
-fn cap_jsonl_lines(path: &Path, max_bytes: u64, keep_lines: usize) -> bool {
+pub(super) fn cap_jsonl_lines(path: &Path, max_bytes: u64, keep_lines: usize) -> bool {
     let Ok(meta) = std::fs::metadata(path) else {
         return false;
     };
@@ -476,6 +479,7 @@ fn cap_jsonl_lines(path: &Path, max_bytes: u64, keep_lines: usize) -> bool {
     atomic_write_bytes(path, out.as_bytes()).is_ok()
 }
 
+#[cfg_attr(not(test), allow(dead_code))]
 fn prune_old_files_keeping_newest(dir: &Path, max_age_secs: u64, keep_newest: usize) -> usize {
     let Ok(rd) = std::fs::read_dir(dir) else {
         return 0;
@@ -706,9 +710,12 @@ fn prune_stale_agy_settings(app_dir: &Path, max_age_secs: u64) -> usize {
         let is_agy_cfg = name.ends_with(".json")
             && (name.starts_with("agy-bridges-")
                 || name.starts_with("agy-ro-")
-                || name.starts_with("agy-edit-bridges-")
+                || name.starts_with("agy-edit-")
+                || name.starts_with("agy-turbo-")
+                || name.starts_with("agy-readonly-")
                 || name.starts_with("lean-agy-")
-                || name.starts_with("coord-agy-"));
+                || name.starts_with("coord-agy-")
+                || name.starts_with("coord-lean-agy-"));
         if !is_agy_cfg {
             continue;
         }
@@ -762,14 +769,35 @@ fn prune_browser_profile_caches(app_dir: &Path, profile_threshold_bytes: u64) ->
         "Default/GPUCache",
         "Default/DawnGraphiteCache",
         "Default/DawnWebGPUCache",
+        "Default/Service Worker/CacheStorage",
+        "Default/Service Worker/ScriptCache",
         "GrShaderCache",
         "ShaderCache",
         "GraphiteDawnCache",
+        "GPUPersistentCache",
+        "BrowserMetrics",
+        "component_crx_cache",
+        "ActorSafetyLists",
         "EBWebView/Default/Cache",
         "EBWebView/Default/Code Cache",
         "EBWebView/Default/GPUCache",
+        "EBWebView/Default/DawnGraphiteCache",
+        "EBWebView/Default/DawnWebGPUCache",
+        "EBWebView/Default/Service Worker/CacheStorage",
+        "EBWebView/Default/Service Worker/ScriptCache",
         "EBWebView/GrShaderCache",
         "EBWebView/ShaderCache",
+        "EBWebView/GraphiteDawnCache",
+        "EBWebView/GPUPersistentCache",
+        "EBWebView/BrowserMetrics",
+        "EBWebView/component_crx_cache",
+    ];
+    const EPHEMERAL_FILES: &[&str] = &[
+        "BrowserMetrics-spare.pma",
+        "CrashpadMetrics.pma",
+        "CrashpadMetrics-active.pma",
+        "EBWebView/BrowserMetrics-spare.pma",
+        "EBWebView/CrashpadMetrics-active.pma",
     ];
     let mut removed = 0usize;
     for prof in PROFILES {
@@ -780,6 +808,12 @@ fn prune_browser_profile_caches(app_dir: &Path, profile_threshold_bytes: u64) ->
         for rel in EPHEMERAL_SUBDIRS {
             let target = root.join(rel);
             if target.is_dir() && std::fs::remove_dir_all(&target).is_ok() {
+                removed += 1;
+            }
+        }
+        for rel in EPHEMERAL_FILES {
+            let target = root.join(rel);
+            if target.is_file() && std::fs::remove_file(&target).is_ok() {
                 removed += 1;
             }
         }

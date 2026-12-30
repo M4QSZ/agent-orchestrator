@@ -1,6 +1,8 @@
 //! Persistencia SQLite en `workspace.db` para `chat_relays` y `chat_relay_events`.
 
-use std::path::Path;
+use std::collections::HashSet;
+use std::path::{Path, PathBuf};
+use std::sync::{Mutex, OnceLock};
 
 use rusqlite::{Connection, OptionalExtension, TransactionBehavior, params};
 
@@ -14,11 +16,18 @@ use super::{
 pub fn open_relay_db_in(base_dir: &Path) -> Result<Connection, String> {
     std::fs::create_dir_all(base_dir).map_err(|e| e.to_string())?;
     let path = workspace_db_path_in(base_dir);
+    let existed = path.exists();
     let conn = Connection::open(&path).map_err(|e| format!("sqlite open: {e}"))?;
+    conn.execute_batch("PRAGMA synchronous = NORMAL; PRAGMA busy_timeout = 5000;")
+        .map_err(|e| format!("sqlite relay pragmas: {e}"))?;
+    static INITIALIZED: OnceLock<Mutex<HashSet<PathBuf>>> = OnceLock::new();
+    let mut initialized = INITIALIZED.get_or_init(|| Mutex::new(HashSet::new()))
+        .lock().unwrap_or_else(|e| e.into_inner());
+    if existed && initialized.contains(&path) {
+        return Ok(conn);
+    }
     conn.execute_batch(
         "PRAGMA journal_mode = WAL;
-         PRAGMA synchronous = NORMAL;
-         PRAGMA busy_timeout = 5000;
          CREATE TABLE IF NOT EXISTS chat_relays (
              id TEXT PRIMARY KEY,
              name TEXT NOT NULL,
@@ -61,6 +70,7 @@ pub fn open_relay_db_in(base_dir: &Path) -> Result<Connection, String> {
          CREATE INDEX IF NOT EXISTS idx_chat_relay_events_relay ON chat_relay_events(relay_id, id DESC);",
     )
     .map_err(|e| format!("sqlite relay schema: {e}"))?;
+    initialized.insert(path);
     Ok(conn)
 }
 
@@ -216,6 +226,15 @@ pub fn list_relays_in(base_dir: &Path, active_only: bool) -> Result<Vec<ChatRela
         .collect::<rusqlite::Result<Vec<_>>>()
         .map_err(|e| e.to_string())?;
     Ok(rows)
+}
+
+pub fn has_active_relays_in(base_dir: &Path) -> Result<bool, String> {
+    let conn = open_relay_db_in(base_dir)?;
+    conn.query_row(
+        "SELECT EXISTS(SELECT 1 FROM chat_relays WHERE state IN ('running','paused'))",
+        [],
+        |row| row.get(0),
+    ).map_err(|e| e.to_string())
 }
 
 pub fn find_running_relay_for_thread_in(

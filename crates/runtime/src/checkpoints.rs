@@ -1,5 +1,6 @@
 //! Private Git index: captures dirty + untracked source without altering the user's index or HEAD.
 //! Undo refuses to overwrite edits made after the turn. Binary files are handled by Git.
+// cockpit-size: Private index operations and tests share Git state and safety invariants; task scope forbids new modules.
 use crate::skills::app_data_dir;
 use serde::{Deserialize, Serialize};
 use std::io::{ErrorKind, Read, Write};
@@ -69,7 +70,8 @@ fn git(root: &Path, index: Option<&Path>, args: &[&str]) -> Result<Vec<u8>, Stri
         }
         buf
     });
-    let deadline = Instant::now() + GIT_CHECKPOINT_TIMEOUT;
+    let started = Instant::now();
+    let deadline = started + GIT_CHECKPOINT_TIMEOUT;
     let status = loop {
         match child.try_wait() {
             Ok(Some(st)) => break st,
@@ -85,7 +87,9 @@ fn git(root: &Path, index: Option<&Path>, args: &[&str]) -> Result<Vec<u8>, Stri
                         GIT_CHECKPOINT_TIMEOUT.as_secs()
                     ));
                 }
-                std::thread::sleep(Duration::from_millis(25));
+                let elapsed = started.elapsed();
+                let delay = if elapsed < Duration::from_millis(20) { 2 } else if elapsed < Duration::from_millis(100) { 5 } else { 15 };
+                std::thread::sleep(Duration::from_millis(delay));
             }
             Err(e) => {
                 let _ = child.kill();
@@ -254,10 +258,14 @@ fn file(id: &str) -> Result<PathBuf, String> {
 
 fn save(cp: &Checkpoint) -> Result<(), String> {
     let path = file(&cp.run_id)?;
-    crate::workspace_state::atomic_write_bytes(
+    let result = crate::workspace_state::atomic_write_bytes(
         &path,
         &serde_json::to_vec(cp).map_err(|e| e.to_string())?,
-    )
+    );
+    if result.is_ok() {
+        invalidate_checkpoint_index();
+    }
+    result
 }
 
 pub fn begin(root: &Path, run_id: &str, thread_id: &str) -> Result<Checkpoint, String> {
@@ -313,7 +321,13 @@ pub fn finish(mut cp: Checkpoint) -> Result<(), String> {
     )?;
     cp.after = Some(after);
     save(&cp)?;
-    let _ = prune_old_checkpoints(15, 7);
+    static LAST_PRUNE: std::sync::OnceLock<std::sync::Mutex<Option<Instant>>> = std::sync::OnceLock::new();
+    let mut last = LAST_PRUNE.get_or_init(|| std::sync::Mutex::new(None))
+        .lock().unwrap_or_else(|e| e.into_inner());
+    if last.is_none_or(|time| time.elapsed() >= Duration::from_secs(300)) {
+        *last = Some(Instant::now());
+        std::thread::spawn(|| { let _ = prune_old_checkpoints(15, 7); });
+    }
     Ok(())
 }
 
@@ -483,24 +497,43 @@ fn prune_in_dir(dir: &Path, keep_last_per_thread: usize, max_age_days: u64) -> u
             }
         }
     }
+    if pruned > 0 {
+        invalidate_checkpoint_index();
+    }
     pruned
 }
+type CheckpointIndex = std::collections::HashMap<String, (std::time::SystemTime, Checkpoint)>;
+
+fn checkpoint_index() -> &'static std::sync::Mutex<Option<(PathBuf, std::time::SystemTime, CheckpointIndex)>> {
+    static INDEX: std::sync::OnceLock<std::sync::Mutex<Option<(PathBuf, std::time::SystemTime, CheckpointIndex)>>> = std::sync::OnceLock::new();
+    INDEX.get_or_init(|| std::sync::Mutex::new(None))
+}
+
+fn invalidate_checkpoint_index() {
+    *checkpoint_index().lock().unwrap_or_else(|e| e.into_inner()) = None;
+}
+
 pub fn latest(thread: &str) -> Result<Checkpoint, String> {
-    let entries = std::fs::read_dir(app_data_dir().join("checkpoints")).map_err(|_| {
-        "Este chat no tiene checkpoints Git. Inicializa Git en el proyecto para habilitarlos."
-            .to_string()
+    let dir = app_data_dir().join("checkpoints");
+    let modified = std::fs::metadata(&dir).and_then(|m| m.modified()).map_err(|_| {
+        "Este chat no tiene checkpoints Git. Inicializa Git en el proyecto para habilitarlos.".to_string()
     })?;
-    let mut list = entries
-        .flatten()
-        .filter_map(|e| {
-            let cp: Checkpoint = serde_json::from_slice(&std::fs::read(e.path()).ok()?).ok()?;
-            (cp.thread_id == thread && !cp.restored)
-                .then_some((e.metadata().ok()?.modified().ok()?, cp))
-        })
-        .collect::<Vec<_>>();
-    list.sort_by_key(|(time, _)| *time);
-    list.pop()
-        .map(|(_, cp)| cp)
+    let mut cache = checkpoint_index().lock().unwrap_or_else(|e| e.into_inner());
+    if cache.as_ref().is_none_or(|(path, mtime, _)| path != &dir || *mtime != modified) {
+        let entries = std::fs::read_dir(&dir).map_err(|e| e.to_string())?;
+        let mut index: CheckpointIndex = std::collections::HashMap::new();
+        for entry in entries.flatten() {
+            let Some((time, cp)) = (|| {
+                let cp: Checkpoint = serde_json::from_slice(&std::fs::read(entry.path()).ok()?).ok()?;
+                Some((entry.metadata().ok()?.modified().ok()?, cp))
+            })() else { continue; };
+            if !cp.restored && index.get(&cp.thread_id).is_none_or(|(old, _)| time >= *old) {
+                index.insert(cp.thread_id.clone(), (time, cp));
+            }
+        }
+        *cache = Some((dir, modified, index));
+    }
+    cache.as_ref().and_then(|(_, _, index)| index.get(thread)).map(|(_, cp)| cp.clone())
         .ok_or_else(|| "Este chat no tiene un checkpoint pendiente.".into())
 }
 pub fn has_pending(thread: &str) -> bool {

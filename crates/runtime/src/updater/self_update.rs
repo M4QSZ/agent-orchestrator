@@ -224,15 +224,86 @@ fn sync_macos_app_bundle(exe_path: &Path, log_path: &Path) -> Result<Option<Path
     Ok(Some(bundle))
 }
 
+fn is_valid_rustc_wrapper(raw: &std::ffi::OsStr) -> bool {
+    let trimmed = raw.to_string_lossy();
+    let trimmed = trimmed.trim();
+    if trimmed.is_empty() {
+        return false;
+    }
+    let p = Path::new(trimmed);
+    if p.is_file() {
+        return true;
+    }
+    if let Some(path_var) = std::env::var_os("PATH") {
+        for dir in std::env::split_paths(&path_var) {
+            if dir.join(trimmed).is_file() {
+                return true;
+            }
+            #[cfg(windows)]
+            if !trimmed.to_ascii_lowercase().ends_with(".exe")
+                && dir.join(format!("{trimmed}.exe")).is_file()
+            {
+                return true;
+            }
+        }
+    }
+    false
+}
+
+#[cfg(windows)]
+fn detect_windows_lld_link() -> Option<(bool, PathBuf)> {
+    if let Some(path_var) = std::env::var_os("PATH") {
+        for dir in std::env::split_paths(&path_var) {
+            let candidate = dir.join("lld-link.exe");
+            if candidate.is_file() {
+                return Some((true, candidate));
+            }
+        }
+    }
+    let default_llvm = PathBuf::from(r"C:\Program Files\LLVM\bin\lld-link.exe");
+    if default_llvm.is_file() {
+        return Some((false, default_llvm));
+    }
+    None
+}
+
 fn run_cargo_step(repo_root: &Path, args: &[String], log_path: &Path) -> i32 {
     let mut cmd = Command::new("cargo");
     cmd.current_dir(repo_root)
         .args(args)
-        .env_remove("RUSTC_WRAPPER")
-        .env_remove("CARGO_BUILD_RUSTC_WRAPPER")
         .stdin(Stdio::null())
         .stdout(Stdio::piped())
         .stderr(Stdio::piped());
+
+    let user_wrapper_valid = std::env::var_os("RUSTC_WRAPPER")
+        .is_some_and(|w| is_valid_rustc_wrapper(&w));
+    let cargo_wrapper_valid = std::env::var_os("CARGO_BUILD_RUSTC_WRAPPER")
+        .is_some_and(|w| is_valid_rustc_wrapper(&w));
+    if !user_wrapper_valid {
+        cmd.env_remove("RUSTC_WRAPPER");
+    }
+    if !cargo_wrapper_valid {
+        cmd.env_remove("CARGO_BUILD_RUSTC_WRAPPER");
+    }
+    if !user_wrapper_valid
+        && !cargo_wrapper_valid
+        && let Some(sccache) = crate::offload::detect_sccache_path()
+    {
+        cmd.env("RUSTC_WRAPPER", sccache);
+    }
+
+    #[cfg(windows)]
+    if std::env::var_os("RUSTFLAGS").is_none()
+        && std::env::var_os("CARGO_TARGET_X86_64_PC_WINDOWS_MSVC_LINKER").is_none()
+        && let Some((in_path, lld_path)) = detect_windows_lld_link()
+    {
+        if in_path {
+            cmd.env("RUSTFLAGS", "-C linker=lld-link.exe");
+        } else {
+            cmd.env("CARGO_TARGET_X86_64_PC_WINDOWS_MSVC_LINKER", lld_path);
+        }
+    }
+
     if std::env::var_os("CARGO_PROFILE_RELEASE_LTO").is_none() {
         cmd.env("CARGO_PROFILE_RELEASE_LTO", "false");
     }

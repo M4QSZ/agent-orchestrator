@@ -605,3 +605,55 @@ fn compressed_index_backup_recovers_when_primary_and_bak_missing() {
     assert_eq!(recovered.threads.len(), 1);
     assert_eq!(recovered.threads[0].id, "t-gz-1");
 }
+
+#[test]
+fn gzip_session_backups_roundtrip_and_prune_extra_caches() {
+    let dir = tempfile::tempdir().unwrap();
+    let sdir = sessions_dir_in(dir.path());
+    let trash = sessions_trash_dir_in(dir.path());
+    std::fs::create_dir_all(&sdir).unwrap();
+    std::fs::create_dir_all(&trash).unwrap();
+
+    let big_turn = SavedTurn {
+        id: 1,
+        is_user: false,
+        user_text: String::new(),
+        attachments: vec![],
+        markdown_text: "Repeated markdown response line for lossless gzip test.\n".repeat(30),
+        kind: orchestrator_core::AgentKind::Antigravity,
+        model_label: "Neon".into(),
+        working_dir: "/proj".into(),
+        was_active: false,
+        thinking_text: String::new(),
+        analyzed_files: vec![],
+        modified_files: vec![],
+        tools: vec![],
+        usage: Default::default(),
+        error_text: None,
+        task_plan: None,
+        starred: false,
+    };
+    let raw_jsonl = super::backups::serialize_turns_jsonl(&[big_turn.clone()]);
+    let bak = super::io::session_jsonl_bak_path_in(dir.path(), "t-comp");
+    std::fs::write(&bak, &raw_jsonl).unwrap();
+    assert!(bak.metadata().unwrap().len() > 1000);
+
+    // Legacy uncompressed `.jsonl.bak` compresses in place and stays transparently readable.
+    assert_eq!(super::storage_opt::compress_legacy_session_backups_in(dir.path()), 1);
+    let gz_len = bak.metadata().unwrap().len();
+    assert!(gz_len < raw_jsonl.len() as u64 / 3, "backup should shrink via gzip");
+    let loaded = super::backups::read_session_jsonl(&bak);
+    assert_eq!(loaded.len(), 1);
+    assert_eq!(loaded[0].markdown_text, big_turn.markdown_text);
+
+    // `bg_delegates/` hard-cap trims excess files beyond 32.
+    let bg = dir.path().join("bg_delegates");
+    std::fs::create_dir_all(&bg).unwrap();
+    for i in 0..40 {
+        std::fs::write(bg.join(format!("bg-{i:02}.json")), "{}").unwrap();
+    }
+    let pruned = super::storage_opt::prune_extra_caches_in(dir.path(), false);
+    assert!(pruned >= 8, "bg_delegates must be hard-capped to 32 newest");
+    let remaining = std::fs::read_dir(&bg).unwrap().flatten().count();
+    assert_eq!(remaining, 32);
+}
