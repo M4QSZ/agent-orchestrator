@@ -2,6 +2,10 @@
 
 All notable changes to **Cockpit (`agent-orchestrator`)** will be documented in this file.
 
+## 0.2.256 (2026-12-30)
+
+- **Pets, UI, Runtime & Core:** Make Flat Glyphs default pet style with Classic and Dark Glass as options.
+
 ## 0.2.255 (2026-12-30)
 
 - **UI & Core:** Oval-capped timeline bars and frosted glass scroll-to-bottom button.
