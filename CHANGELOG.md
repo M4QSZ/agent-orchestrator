@@ -2,6 +2,10 @@
 
 All notable changes to **Cockpit (`agent-orchestrator`)** will be documented in this file.
 
+## 0.2.255 (2026-12-30)
+
+- **UI & Core:** Oval-capped timeline bars and frosted glass scroll-to-bottom button.
+
 ## 0.2.254 (2026-12-30)
 
 - **Runtime:** Deduplicate staged image attachments and verify FTS5 detail=column migration.
