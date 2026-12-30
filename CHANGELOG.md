@@ -2,6 +2,10 @@
 
 All notable changes to **Cockpit (`agent-orchestrator`)** will be documented in this file.
 
+## 0.2.262 (2026-12-30)
+
+- **UI:** Restore native turn card chrome, always-open task list, 60fps breath dot, and animated 3-row trail.
+
 ## 0.2.261 (2026-12-30)
 
 - **UI:** Restore three animated bars with rounded caps on desktop, iOS, Android and web.
