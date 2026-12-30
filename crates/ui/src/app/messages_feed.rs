@@ -435,9 +435,6 @@ impl AgentCockpitApp {
                                     };
                                     col.when_some(choices, |col, menu| col.child(menu.buttons(turn.id, &self.prompt_input)))
                                 })
-                                .when(!is_active && !turn.markdown_text.trim().is_empty(), |col| {
-                                    col.child(self.render_copy_bar(turn, cx))
-                                })
                                 .when(modified_count > 0, |col| {
                                     col.child(self.render_feed_turn_diffs(
                                         thread_id,
@@ -450,6 +447,9 @@ impl AgentCockpitApp {
                                         muted,
                                         cx,
                                     ))
+                                })
+                                .when(!is_active && !turn.markdown_text.trim().is_empty(), |col| {
+                                    col.child(self.render_copy_bar(turn, cx))
                                 })
                                 .when_some(turn.error_text.as_deref(), |col, error| {
                                     col.child(self.render_failure_card(turn, error, cx))
