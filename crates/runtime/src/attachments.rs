@@ -1,5 +1,6 @@
 //! Stages pasted/dropped/uploaded images and arbitrary files for any AI backend
 //! (`Claude Code`, `Codex CLI`, `Antigravity`, `OpenCode`).
+// cockpit-size: Attachment staging, favorites, URI normalization, code quotes, and media deduplication share one store contract.
 
 use std::collections::HashSet;
 use std::io::Cursor;
@@ -253,8 +254,42 @@ fn stage_image_bytes_in(raw: &[u8], hint_name: &str, dir: &Path) -> Result<Attac
     write_image(&bytes, hint_name, extension, dir)
 }
 
+fn find_existing_identical_image(dir: &Path, extension: &str, bytes: &[u8]) -> Option<PathBuf> {
+    let want_len = bytes.len() as u64;
+    for entry in std::fs::read_dir(dir).ok()?.flatten() {
+        let p = entry.path();
+        if !p
+            .extension()
+            .and_then(|e| e.to_str())
+            .is_some_and(|e| e.eq_ignore_ascii_case(extension))
+        {
+            continue;
+        }
+        if entry.metadata().ok().is_some_and(|m| m.is_file() && m.len() == want_len)
+            && std::fs::read(&p).is_ok_and(|existing| existing == bytes)
+        {
+            return Some(p);
+        }
+    }
+    None
+}
+
 fn write_image(bytes: &[u8], hint_name: &str, extension: &str, dir: &Path) -> Result<AttachmentItem, String> {
     std::fs::create_dir_all(dir).map_err(|e| e.to_string())?;
+    if let Some(existing) = find_existing_identical_image(dir, extension, bytes) {
+        let file_name = existing
+            .file_name()
+            .and_then(|n| n.to_str())
+            .unwrap_or("foto.png")
+            .to_string();
+        return Ok(AttachmentItem {
+            path: existing,
+            name: file_name,
+            is_image: true,
+            size_bytes: bytes.len() as u64,
+            compressed: false,
+        });
+    }
     let ts = SystemTime::now()
         .duration_since(UNIX_EPOCH)
         .map(|d| d.as_nanos())
@@ -698,5 +733,20 @@ mod tests {
 
         assert!(!toggle_favorite_image_in(dir.path(), &mut favs, &img));
         assert!(!is_favorite_image(&favs, &img));
+    }
+
+    #[test]
+    fn deduplicates_identical_staged_screenshots() {
+        let dir = tempfile::tempdir().unwrap();
+        let img = image::RgbImage::from_pixel(32, 32, image::Rgb([10, 20, 30]));
+        let mut png = Vec::new();
+        image::codecs::png::PngEncoder::new(&mut png)
+            .write_image(img.as_raw(), 32, 32, image::ExtendedColorType::Rgb8)
+            .unwrap();
+
+        let first = stage_image_bytes_in(&png, "captura", dir.path()).unwrap();
+        let second = stage_image_bytes_in(&png, "captura", dir.path()).unwrap();
+        assert_eq!(first.path, second.path, "identical screenshot must reuse existing file");
+        assert_eq!(std::fs::read_dir(dir.path()).unwrap().flatten().count(), 1);
     }
 }

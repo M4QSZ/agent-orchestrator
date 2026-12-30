@@ -479,34 +479,6 @@ pub(super) fn cap_jsonl_lines(path: &Path, max_bytes: u64, keep_lines: usize) ->
     atomic_write_bytes(path, out.as_bytes()).is_ok()
 }
 
-#[cfg_attr(not(test), allow(dead_code))]
-fn prune_old_files_keeping_newest(dir: &Path, max_age_secs: u64, keep_newest: usize) -> usize {
-    let Ok(rd) = std::fs::read_dir(dir) else {
-        return 0;
-    };
-    let cutoff = std::time::SystemTime::now()
-        .checked_sub(std::time::Duration::from_secs(max_age_secs));
-    let mut files: Vec<(std::time::SystemTime, std::path::PathBuf)> = Vec::new();
-    for entry in rd.flatten() {
-        let Ok(meta) = entry.metadata() else {
-            continue;
-        };
-        if meta.is_file() {
-            let mtime = meta.modified().unwrap_or(std::time::UNIX_EPOCH);
-            files.push((mtime, entry.path()));
-        }
-    }
-    files.sort_by(|a, b| b.0.cmp(&a.0));
-    let mut removed = 0usize;
-    for (idx, (mtime, path)) in files.into_iter().enumerate() {
-        if idx >= keep_newest && cutoff.is_none_or(|c| mtime < c) && std::fs::remove_file(path).is_ok()
-        {
-            removed += 1;
-        }
-    }
-    removed
-}
-
 fn prune_dir_size_cap(dir: &Path, max_bytes: u64, max_age_secs: u64) -> usize {
     let Ok(rd) = std::fs::read_dir(dir) else {
         return 0;

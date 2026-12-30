@@ -970,4 +970,41 @@ mod tests {
         );
         let _ = std::fs::remove_file(&tmp);
     }
+
+    #[test]
+    fn compact_brain_db_migrates_legacy_fts_to_detail_column_and_preserves_search() {
+        let dir = tempfile::tempdir().unwrap();
+        let db_path = dir.path().join("cockpit_brain.db");
+        {
+            let conn = Connection::open(&db_path).unwrap();
+            conn.execute_batch(
+                "CREATE VIRTUAL TABLE thread_turns_fts USING fts5(
+                     thread_id UNINDEXED, turn_idx UNINDEXED, role UNINDEXED,
+                     title, project, body, tokenize='unicode61 remove_diacritics 2'
+                 );
+                 INSERT INTO thread_turns_fts(thread_id, turn_idx, role, title, project, body)
+                 VALUES ('t-legacy', 0, 'Tú', 'Migración FTS5', 'cockpit', 'Texto buscable tras migrar a detail column.');",
+            )
+            .unwrap();
+        }
+        let mut active = std::collections::HashSet::new();
+        active.insert("t-legacy".to_string());
+        compact_brain_db_in(dir.path(), Some(&active));
+
+        let conn = Connection::open(&db_path).unwrap();
+        let ddl: String = conn
+            .query_row(
+                "SELECT sql FROM sqlite_master WHERE type = 'table' AND name = 'thread_turns_fts'",
+                [],
+                |r| r.get(0),
+            )
+            .unwrap();
+        assert!(
+            ddl.to_ascii_lowercase().contains("detail=column"),
+            "expected migrated FTS5 schema with detail=column, got: {ddl}"
+        );
+        let hits = search_threads_in(&db_path, "Migración buscable", 5).unwrap();
+        assert_eq!(hits.len(), 1);
+        assert_eq!(hits[0].thread_id, "t-legacy");
+    }
 }
