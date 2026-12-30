@@ -13,8 +13,8 @@ impl Spring1D {
     }
 
     pub fn step(&mut self, target: f32, dt: f32, stiffness: f32, damping: f32) -> bool {
-        let clamped_dt = dt.clamp(0.0, 0.05);
-        let steps = ((clamped_dt / (1.0 / 120.0)).ceil() as usize).clamp(1, 6);
+        let clamped_dt = dt.clamp(0.0, 0.12);
+        let steps = ((clamped_dt / (1.0 / 120.0)).ceil() as usize).clamp(1, 15);
         let h = clamped_dt / steps as f32;
         for _ in 0..steps {
             let acc = (target - self.pos) * stiffness - self.vel * damping;
@@ -39,7 +39,7 @@ pub(super) fn exp_follow(current: f32, target: f32, rate: f32, dt: f32, instant:
     if instant {
         return (target, false);
     }
-    let alpha = 1.0 - (-rate * dt.clamp(0.0005, 0.05)).exp();
+    let alpha = 1.0 - (-rate * dt.clamp(0.0005, 0.12)).exp();
     let next = current + (target - current) * alpha;
     if (target - next).abs() < 0.004 {
         (target, false)

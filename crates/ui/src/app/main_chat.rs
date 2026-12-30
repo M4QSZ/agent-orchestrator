@@ -905,6 +905,7 @@ impl AgentCockpitApp {
                     }),
             )
             .when_some(show_timeline, |row, thread| {
+                self.timeline_ux.in_island.set(use_sub_islands);
                 let timeline_el: gpui::AnyElement = if use_sub_islands {
                     self.view_islands.chat_timeline(
                         view_islands::ChatTimelineIslandProps {

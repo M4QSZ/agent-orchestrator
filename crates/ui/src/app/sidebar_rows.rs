@@ -1,4 +1,5 @@
 //! Banner de estado VPN y renderizado de filas individuales de hilos en la barra lateral.
+// cockpit-size: Sidebar thread row rendering shares hover, drag-drop, rename, badge, and action state tightly across one row builder.
 
 use crate::readability::ui_px;
 use super::*;
@@ -432,13 +433,13 @@ impl AgentCockpitApp {
                                 )
                             })
                             .when(is_running && !is_renaming && !is_hovered, |row| {
-                                let bar_col = gpui::rgb_to_hsla(pal.primary);
+                                let ripple_col = gpui::rgb_to_hsla(pal.primary);
                                 row.child(
                                     div()
                                         .flex_shrink_0()
-                                        .child(crate::usage_ring::sidebar_eq_bars(
-                                            ("sb-eq", row_id_key),
-                                            bar_col,
+                                        .child(crate::usage_ring::sidebar_thinking_ripple(
+                                            ("sb-think-rip", row_id_key),
+                                            ripple_col,
                                         )),
                                 )
                             }),

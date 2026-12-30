@@ -53,8 +53,7 @@ function render(){
         pill.className="run-pill"+(!pendingNewChat && t.id===tid?" active":"");
         pill.threadId=t.id; pill.onclick=selectThread;
         const b=resolveBrand(t.provider,t.model);
-        const eq=document.createElement("span"); eq.className="cockpit-eq"; eq.style.color=b.color; eq.setAttribute("aria-hidden","true");
-        eq.innerHTML="<i></i><i></i><i></i>";
+        const rp=document.createElement("span"); rp.className="cockpit-ripple"; rp.style.color=b.color; rp.setAttribute("aria-hidden","true");
         const ttl=document.createElement("span"); ttl.className="run-pill-title";
         ttl.textContent=t.assistant||cleanThreadTitle(t.title,t.turns)||"Chat";
         pill.appendChild(ttl);
@@ -63,7 +62,7 @@ function render(){
           qTag.textContent=t.queued+tr(" fila"," q");
           pill.appendChild(qTag);
         }
-        pill.appendChild(eq);
+        pill.appendChild(rp);
         runStrip.appendChild(pill);
       });
     }
@@ -252,7 +251,7 @@ function render(){
           const stText=(m.status&&String(m.status).trim())||(running?tr("Pensando…","Thinking…"):"");
           if(stText){
             const lp=document.createElement("div"); lp.className="live-pill";
-            const ind=document.createElement("span"); ind.className=running?"cockpit-orbital":"cockpit-ripple"; ind.style.color=brand.color; ind.setAttribute("aria-hidden","true");
+            const ind=document.createElement("span"); ind.className="cockpit-ripple"; ind.style.color=brand.color; ind.setAttribute("aria-hidden","true");
             const lt=document.createElement("span"); lt.style.color="var(--fg)"; lt.textContent=stText;
             lp.append(ind,lt); card.appendChild(lp);
           }

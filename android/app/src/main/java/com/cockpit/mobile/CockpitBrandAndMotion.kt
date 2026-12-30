@@ -1,5 +1,7 @@
 package com.cockpit.mobile
 
+// cockpit-size: Official AI SVG path catalog and native Canvas micro-animations share brand palette and draw primitives.
+
 import android.animation.ValueAnimator
 import android.content.Context
 import android.graphics.Canvas
@@ -29,7 +31,7 @@ import org.json.JSONArray
 
 /**
  * Logos vectoriales oficiales de marcas IA, acentos de proveedor y micro-animaciones
- * nativas de Cockpit (arco orbital, ondas de pensamiento y ecualizador de 3 barras)
+ * nativas de Cockpit (arco orbital y ondas de pensamiento)
  * en paridad visual 1:1 con Cockpit Desktop y Cockpit iOS.
  */
 enum class CockpitAiBrand {
@@ -687,9 +689,9 @@ class CockpitThinkingRippleView(
     }
 
     private fun startAnimIfNeeded() {
-        if (animator != null || visibility != VISIBLE) return
+        if (animator != null || visibility != VISIBLE || !ValueAnimator.areAnimatorsEnabled()) return
         animator = ValueAnimator.ofFloat(0f, 1f).apply {
-            duration = 1600L
+            duration = 1400L
             repeatCount = ValueAnimator.INFINITE
             interpolator = LinearInterpolator()
             addUpdateListener { invalidate() }
@@ -705,93 +707,26 @@ class CockpitThinkingRippleView(
     override fun onDraw(canvas: Canvas) {
         val side = minOf(width, height).toFloat()
         if (side <= 2f) return
-        phase = (SystemClock.uptimeMillis() % 1600L) / 1600f
+        val reduced = !ValueAnimator.areAnimatorsEnabled()
+        phase = if (reduced) 0.35f else (SystemClock.uptimeMillis() % 1400L) / 1400f
         val cx = width / 2f
         val cy = height / 2f
-        val maxR = side * 0.46f
+        val sw = (side * 0.08f).coerceIn(1.2f, 2.0f)
+        val maxR = ((side - sw) / 2f).coerceAtLeast(1f)
         val r = Color.red(accentColor)
         val g = Color.green(accentColor)
         val b = Color.blue(accentColor)
 
-        ringPaint.strokeWidth = (side * 0.09f).coerceIn(1.2f, 2.2f)
+        ringPaint.strokeWidth = sw
         for (i in 0..1) {
             val t = (phase + i * 0.5f) % 1f
-            val radius = maxR * (0.28f + 0.72f * t)
-            val alpha = ((1f - t) * 180f).toInt().coerceIn(0, 255)
+            val radius = maxR * (0.375f + 0.625f * t)
+            val alpha = ((1f - t) * 255f).toInt().coerceIn(0, 255)
             ringPaint.color = Color.argb(alpha, r, g, b)
             canvas.drawCircle(cx, cy, radius, ringPaint)
         }
-        val pulse = 0.78f + 0.22f * sin(phase * 2.0 * PI).toFloat()
-        corePaint.color = Color.argb((215 * pulse).toInt().coerceIn(80, 255), r, g, b)
-        canvas.drawCircle(cx, cy, maxR * 0.30f, corePaint)
-    }
-}
-
-/** Ecualizador de 3 barras animado de Cockpit (paridad con `sidebar_eq_bars`). */
-class CockpitEqBarsView(
-    context: Context,
-    private var accentColor: Int = CockpitTheme.accent,
-) : View(context) {
-    private var phase = 0f
-    private var animator: ValueAnimator? = null
-    private val barPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.FILL }
-    private val barRect = RectF()
-
-    fun setAccentColor(color: Int) {
-        accentColor = color
-        invalidate()
-    }
-
-    override fun onAttachedToWindow() {
-        super.onAttachedToWindow()
-        startAnimIfNeeded()
-    }
-
-    override fun onDetachedFromWindow() {
-        stopAnim()
-        super.onDetachedFromWindow()
-    }
-
-    override fun onVisibilityChanged(changedView: View, visibility: Int) {
-        super.onVisibilityChanged(changedView, visibility)
-        if (visibility == VISIBLE && isAttachedToWindow) startAnimIfNeeded() else stopAnim()
-    }
-
-    private fun startAnimIfNeeded() {
-        if (animator != null || visibility != VISIBLE) return
-        animator = ValueAnimator.ofFloat(0f, 1f).apply {
-            duration = 1100L
-            repeatCount = ValueAnimator.INFINITE
-            interpolator = LinearInterpolator()
-            addUpdateListener { invalidate() }
-            start()
-        }
-    }
-
-    private fun stopAnim() {
-        animator?.cancel()
-        animator = null
-    }
-
-    override fun onDraw(canvas: Canvas) {
-        val w = width.toFloat()
-        val h = height.toFloat()
-        if (w <= 2f || h <= 2f) return
-        phase = (SystemClock.uptimeMillis() % 1100L) / 1100f
-        val barW = (w / 5.2f).coerceIn(2f, 4f)
-        val gap = (w - barW * 3f) / 2f
-        val r = Color.red(accentColor)
-        val g = Color.green(accentColor)
-        val b = Color.blue(accentColor)
-        val cy = h / 2f
-        for (i in 0 until 3) {
-            val wave = (0.5 + 0.5 * sin((phase + i * 0.33) * 2.0 * PI)).toFloat()
-            val barH = h * (0.30f + 0.65f * wave)
-            val left = i * (barW + gap)
-            barRect.set(left, cy - barH / 2f, left + barW, cy + barH / 2f)
-            barPaint.color = Color.argb(((0.45f + 0.55f * wave) * 255f).toInt().coerceIn(80, 255), r, g, b)
-            canvas.drawRoundRect(barRect, barW / 2f, barW / 2f, barPaint)
-        }
+        corePaint.color = accentColor
+        canvas.drawCircle(cx, cy, side * (2.5f / 16f), corePaint)
     }
 }
 

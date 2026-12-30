@@ -65,15 +65,17 @@ impl TimelineAnimator {
         let any_audio = voice_active || input.system_active;
         let target_wake = if any_audio { 1.0 } else { 0.0 };
         let target_cursor = input.hover_cursor_slot.or_else(|| input.hover_slot.map(|i| i as f32));
-        let mut animating = self.advance_springs(
+        let (spring_active, interactive_spring) = self.advance_springs(
             config.reduce_motion,
             target_expand,
             target_wake,
             target_cursor,
             dt_secs,
         );
+        let mut animating = spring_active;
+        let mut interactive_animating = interactive_spring;
 
-        let expand_eased = smoothstep(self.expand.pos.clamp(0.0, 1.0));
+        let expand_eased = self.expand.pos.clamp(0.0, 1.0);
         let wake = smoothstep(self.audio_wake.pos.clamp(0.0, 1.0));
         let compact_scale = config.compact_scale.clamp(0.70, 1.25);
 
@@ -167,18 +169,22 @@ impl TimelineAnimator {
                 st.primary_mix = target_primary_mix;
                 st.init = true;
             } else {
-                let geom_rate = if target_w > st.width { 24.0 } else { 17.0 };
+                let geom_rate = if target_w > st.width { 46.0 } else { 36.0 };
                 let (w, wm) = exp_follow(st.width, target_w, geom_rate, dt_secs, false);
-                let (h, hm) = exp_follow(st.height, target_h, 20.0, dt_secs, false);
-                let (op, om) = exp_follow(st.opacity, target_op, 18.0, dt_secs, false);
-                let (vm, vmm) = exp_follow(st.voice_mix, target_voice_mix, 16.0, dt_secs, false);
-                let (pm, pmm) = exp_follow(st.primary_mix, target_primary_mix, 18.0, dt_secs, false);
+                let (h, hm) = exp_follow(st.height, target_h, 40.0, dt_secs, false);
+                let (op, om) = exp_follow(st.opacity, target_op, 38.0, dt_secs, false);
+                let (vm, vmm) = exp_follow(st.voice_mix, target_voice_mix, 30.0, dt_secs, false);
+                let (pm, pmm) = exp_follow(st.primary_mix, target_primary_mix, 38.0, dt_secs, false);
                 st.width = w;
                 st.height = h;
                 st.opacity = op;
                 st.voice_mix = vm;
                 st.primary_mix = pm;
-                animating |= wm | hm | om | vmm | pmm;
+                let geom_moving = wm | hm | om | vmm | pmm;
+                animating |= geom_moving;
+                if input.hovered || expand_eased > 0.001 {
+                    interactive_animating |= wm | hm | pmm;
+                }
             }
 
             width_sum += st.width;
@@ -212,6 +218,7 @@ impl TimelineAnimator {
             avg_width: width_sum / count.max(1) as f32,
             max_width: max_w,
             animating: !instant && animating,
+            interactive_animating: !instant && interactive_animating,
             bars,
         }
     }
@@ -223,7 +230,7 @@ impl TimelineAnimator {
         target_wake: f32,
         target_cursor: Option<f32>,
         dt: f32,
-    ) -> bool {
+    ) -> (bool, bool) {
         if reduce_motion {
             self.expand.snap(target_expand);
             self.audio_wake.snap(target_wake);
@@ -231,22 +238,24 @@ impl TimelineAnimator {
                 self.hover_cursor.snap(c);
                 self.hover_cursor_init = true;
             }
-            return false;
+            return (false, false);
         }
-        // Crisp critically-damped springs (~210ms open, ~270ms settle): taut, liquid, zero wobble.
-        let (ek, ed) = if target_expand > self.expand.pos { (220.0, 29.6) } else { (145.0, 24.0) };
-        let (ak, ad) = if target_wake > self.audio_wake.pos { (180.0, 26.8) } else { (80.0, 17.9) };
-        let mut active = self.expand.step(target_expand, dt, ek, ed);
-        active |= self.audio_wake.step(target_wake, dt, ak, ad);
+        // Snappy critically-damped springs (~130ms open, ~170ms settle, ~95ms cursor track).
+        let (ek, ed) = if target_expand > self.expand.pos { (380.0, 39.0) } else { (260.0, 32.2) };
+        let (ak, ad) = if target_wake > self.audio_wake.pos { (220.0, 29.6) } else { (110.0, 21.0) };
+        let expand_active = self.expand.step(target_expand, dt, ek, ed);
+        let wake_active = self.audio_wake.step(target_wake, dt, ak, ad);
+        let mut cursor_active = false;
         if let Some(c) = target_cursor {
             if !self.hover_cursor_init || self.expand.pos < 0.03 {
                 self.hover_cursor.snap(c);
                 self.hover_cursor_init = true;
             } else {
-                active |= self.hover_cursor.step(c, dt, 280.0, 33.4);
+                cursor_active = self.hover_cursor.step(c, dt, 520.0, 45.6);
             }
         }
-        active
+        let interactive = expand_active || cursor_active;
+        (interactive || wake_active, interactive)
     }
 }
 

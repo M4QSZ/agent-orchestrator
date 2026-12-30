@@ -83,7 +83,7 @@ class CockpitActivity : Activity() {
     internal lateinit var companion: ChatCompanion
     internal var notice: TextView? = null
     internal lateinit var headerStatusRow: LinearLayout
-    internal lateinit var headerWorkingEq: CockpitEqBarsView
+    internal lateinit var headerWorkingRipple: CockpitThinkingRippleView
     internal lateinit var statusLine: TextView
     internal lateinit var rightPanelBtn: LinearLayout
     internal lateinit var rightPanelIcon: ImageView
@@ -1639,13 +1639,13 @@ class CockpitActivity : Activity() {
             if (::runningStripScroll.isInitialized) runningStripScroll.visibility = View.GONE
             hostTitle.text = "Cockpit"
             headerStatusRow.visibility = View.GONE
-            headerWorkingEq.visibility = View.GONE
+            headerWorkingRipple.visibility = View.GONE
             statusLine.visibility = View.GONE
             hasActiveDiffs = false
         } else if (inLocalAi) {
             if (::runningStripScroll.isInitialized) runningStripScroll.visibility = View.GONE
             hostTitle.text = currentLocalChatTitle()
-            headerWorkingEq.visibility = View.GONE
+            headerWorkingRipple.visibility = View.GONE
             statusLine.text = uiText("Local AI · no PC", "IA local · sin PC")
             statusLine.visibility = View.VISIBLE
             headerStatusRow.visibility = View.VISIBLE

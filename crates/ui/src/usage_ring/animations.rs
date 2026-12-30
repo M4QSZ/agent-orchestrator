@@ -2,7 +2,7 @@
 // cockpit-size: Shared phase-aligned animation ticker, isolated SVG micro-views, and tiny-skia ring rasterizers share one cache lifecycle.
 //!
 //! Cada animación (`orbital_arc` y `thinking_ripple`) vive dentro de un `Entity<IsolatedAnimView>`
-//! retenido por `ElementId` con propiedades compartidas en `Rc<Cell<AnimSpec>>` (cero lectura de
+//! retenido por `ElementId` con propiedades compartidas en `Rc<Cell<AnimKind>>` (cero lectura de
 //! entidad desde la vista padre):
 //! - `window.request_animation_frame()` marca sucia **solo** la micro-vista de 14–16px, nunca
 //!   `AgentCockpitApp`, evitando re-renderizar toda la app 60–144 veces/s.
@@ -30,8 +30,8 @@ const CIRCUIT_BREAKER_DEGRADED_MS: u64 = 80;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
 pub(crate) enum AnimCadence {
-    /// Hover / scrubbing interactivo (~40 FPS).
-    Interactive = 25,
+    /// Hover / scrubbing interactivo (~60 FPS).
+    Interactive = 16,
     /// Spinners orbitales, ripples, barras de voz/audio y hover líquido (~30 FPS).
     Smooth = 33,
     /// Indicadores ambientales pequeños (12–16 px) en sidebar y pulsos en segundo plano (~20 FPS).
@@ -67,13 +67,17 @@ pub(crate) struct UiJankCircuitBreaker {
 
 impl UiJankCircuitBreaker {
     pub(crate) const HOT_REDRAWS_10S: u32 = 350;
+    pub(crate) const RUNAWAY_REDRAWS_10S: u32 = 900;
     pub(crate) const HOT_SLOW_FRAMES: u32 = 5;
-    pub(crate) const HEALTHY_REDRAWS_10S: u32 = 200;
+    pub(crate) const HEALTHY_REDRAWS_10S: u32 = 650;
     pub(crate) const HEALTHY_SLOW_FRAMES: u32 = 1;
 
     /// Evalúa una ventana de 10 s y devuelve `Some(true)` al dispararse o `Some(false)` al recuperarse.
+    /// No penaliza animaciones interactivas sanas a 60 FPS cuando `slow_frames` es 0.
     pub(crate) fn record_window(&mut self, redraws_10s: u32, slow_frames: u32) -> Option<bool> {
-        let hot = redraws_10s > Self::HOT_REDRAWS_10S || slow_frames > Self::HOT_SLOW_FRAMES;
+        let hot = slow_frames > Self::HOT_SLOW_FRAMES
+            || (redraws_10s > Self::HOT_REDRAWS_10S && slow_frames >= 2)
+            || redraws_10s > Self::RUNAWAY_REDRAWS_10S;
         let healthy =
             redraws_10s <= Self::HEALTHY_REDRAWS_10S && slow_frames <= Self::HEALTHY_SLOW_FRAMES;
         if hot {
@@ -306,8 +310,45 @@ pub(crate) fn unsubscribe_shared_anim(id: u64) {
 #[derive(Clone, Copy, PartialEq)]
 enum AnimKind {
     OrbitalArc { size: f32, color: Hsla, is_dark: bool },
-    ThinkingRipple { color: Hsla },
-    SidebarEqBars { color: Hsla },
+    ThinkingRipple { size: f32, color: Hsla },
+}
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(super) struct ThinkingRippleRing {
+    pub diameter: f32,
+    pub inset: f32,
+    pub alpha: f32,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(super) struct ThinkingRippleMetrics {
+    pub core_size: f32,
+    pub rings: [ThinkingRippleRing; 2],
+}
+
+pub(super) fn thinking_ripple_metrics(
+    size: f32,
+    elapsed_secs: f64,
+    paused: bool,
+) -> ThinkingRippleMetrics {
+    let phase = if paused {
+        0.35_f32
+    } else {
+        (elapsed_secs / 1.4).fract() as f32
+    };
+    let ring = |offset: f32| {
+        let wave = (phase + offset).fract();
+        let diameter = size * (0.375 + 0.625 * wave);
+        ThinkingRippleRing {
+            diameter,
+            inset: (size - diameter) * 0.5,
+            alpha: (1.0 - wave).clamp(0.0, 1.0),
+        }
+    };
+    ThinkingRippleMetrics {
+        core_size: size * (5.0 / 16.0),
+        rings: [ring(0.0), ring(0.5)],
+    }
 }
 
 struct IsolatedAnimView {
@@ -334,7 +375,6 @@ impl Render for IsolatedAnimView {
             let (label, cadence) = match spec {
                 AnimKind::OrbitalArc { .. } => ("orbital_arc", AnimCadence::Smooth),
                 AnimKind::ThinkingRipple { .. } => ("thinking_ripple", AnimCadence::Smooth),
-                AnimKind::SidebarEqBars { .. } => ("sidebar_eq_bars", AnimCadence::Ambient),
             };
             subscribe_shared_anim_entity_with(self.id, label, cadence, cx);
             anim_epoch().elapsed().as_secs_f64()
@@ -375,54 +415,27 @@ impl Render for IsolatedAnimView {
                     )
                     .into_any_element()
             }
-            AnimKind::ThinkingRipple { color } => {
-                let phase = (elapsed_secs / 1.4).fract() as f32;
+            AnimKind::ThinkingRipple { size, color } => {
+                let m = thinking_ripple_metrics(size, elapsed_secs, paused);
                 div()
-                    .size(ui_px(16.))
+                    .size(ui_px(size))
                     .flex_shrink_0()
                     .flex()
                     .relative()
                     .items_center()
                     .justify_center()
-                    .children([0.0, 0.5].into_iter().map(move |offset| {
-                        let wave = (phase + offset).fract();
-                        let diameter = 6.0 + 10.0 * wave;
-                        let inset = ui_px((16.0 - diameter) / 2.0);
+                    .children(m.rings.into_iter().map(move |ring| {
+                        let inset = ui_px(ring.inset);
                         div()
                             .absolute()
                             .top(inset)
                             .left(inset)
-                            .size(ui_px(diameter))
+                            .size(ui_px(ring.diameter))
                             .rounded_full()
                             .border_1()
-                            .border_color(color.opacity(1.0 - wave))
+                            .border_color(color.opacity(ring.alpha))
                     }))
-                    .child(div().size(ui_px(5.)).rounded_full().bg(color))
-                    .into_any_element()
-            }
-            AnimKind::SidebarEqBars { color } => {
-                let delta = ((elapsed_secs / 1.2) % 1.0) as f32;
-                div()
-                    .flex()
-                    .flex_row()
-                    .flex_shrink_0()
-                    .h(ui_px(12.))
-                    .items_center()
-                    .gap(ui_px(1.5))
-                    .children([0usize, 1, 2].into_iter().map(move |b_ix| {
-                        let wave = if paused {
-                            [0.45_f32, 0.85, 0.60][b_ix]
-                        } else {
-                            let t = (delta + b_ix as f32 * 0.33) * std::f32::consts::TAU;
-                            0.5 + 0.5 * t.sin()
-                        };
-                        div()
-                            .w(ui_px(2.))
-                            .h(ui_px(3.5 + 7.5 * wave))
-                            .rounded_full()
-                            .bg(color)
-                            .opacity(0.4 + 0.6 * wave)
-                    }))
+                    .child(div().size(ui_px(m.core_size)).rounded_full().bg(color))
                     .into_any_element()
             }
         }
@@ -546,20 +559,21 @@ pub fn orbital_arc(
 
 /// Animación concéntrica suave en GPU para el estado "Pensando…" del agente.
 pub fn thinking_ripple(id_seed: usize, color: Hsla) -> AnyElement {
+    thinking_ripple_sized(("think-rip", id_seed), 16.0, color)
+}
+
+/// Variación dimensionable de `thinking_ripple` (comparte fase y ticker GPU en Windows/macOS/Linux).
+fn thinking_ripple_sized(id: impl Into<ElementId>, size: f32, color: Hsla) -> AnyElement {
     IsolatedAnimElement {
-        id: ("think-rip", id_seed).into(),
-        spec: AnimKind::ThinkingRipple { color },
+        id: id.into(),
+        spec: AnimKind::ThinkingRipple { size, color },
     }
     .into_any_element()
 }
 
-/// Ecualizador de 3 barras aislado para hilos/carpetas en ejecución (pausa automáticamente sin foco).
-pub fn sidebar_eq_bars(id: impl Into<ElementId>, color: Hsla) -> AnyElement {
-    IsolatedAnimElement {
-        id: id.into(),
-        spec: AnimKind::SidebarEqBars { color },
-    }
-    .into_any_element()
+/// Ondas concéntricas de pensamiento para hilos/carpetas activas en la barra lateral (14 px).
+pub fn sidebar_thinking_ripple(id: impl Into<ElementId>, color: Hsla) -> AnyElement {
+    thinking_ripple_sized(id, 14.0, color)
 }
 
 #[derive(Clone, Copy, PartialEq, Eq, Hash)]

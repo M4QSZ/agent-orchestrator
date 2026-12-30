@@ -1,7 +1,7 @@
 //! Pruebas de regresión GPUI CE 0.3.0 (`TestApp`) para retención real de islas y circuit-breaker.
 //!
 //! Bloquea en CI cualquier regresión que vuelva a provocar tormentas de re-renderizado entre
-//! paneles hermanos cuando una micro-animación (`SidebarEqBars`, `TimelineAdaptiveBarsView`)
+//! paneles hermanos cuando una micro-animación (`ThinkingRipple`, `TimelineAdaptiveBarsView`)
 //! llama `cx.notify()`.
 
 use std::cell::Cell;
@@ -296,11 +296,16 @@ fn app_root_shell_retains_all_sibling_islands_during_child_anim_ticks() {
 fn adaptive_anim_cadence_and_circuit_breaker_degrade_and_recover() {
     set_anim_circuit_breaker(false);
     assert!(!is_anim_circuit_breaker_active());
-    assert_eq!(effective_anim_interval_ms(AnimCadence::Interactive), 25);
+    assert_eq!(effective_anim_interval_ms(AnimCadence::Interactive), 16);
     assert_eq!(effective_anim_interval_ms(AnimCadence::Smooth), 33);
     assert_eq!(effective_anim_interval_ms(AnimCadence::Ambient), 50);
 
     let mut breaker = UiJankCircuitBreaker::default();
+    // Healthy 60 FPS interactive animations with 0 slow frames must NEVER trip the breaker.
+    assert_eq!(breaker.record_window(600, 0), None);
+    assert_eq!(breaker.record_window(600, 0), None);
+    assert!(!breaker.is_tripped());
+
     // 1 hot window does not trip immediately (avoids transient resize spikes).
     assert_eq!(breaker.record_window(420, 2), None);
     assert!(!breaker.is_tripped());

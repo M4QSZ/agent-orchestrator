@@ -270,6 +270,7 @@ impl AgentCockpitApp {
                     return;
                 }
                 if key.key == "escape" && this.timeline_hover_slot.is_some() {
+                    bars::sync_live_hover(&this.timeline_ux.bars_bridge, false, None, cx);
                     this.reset_timeline_hover();
                 } else if let Some(pos) = keyboard_position(
                     &key.key, this.timeline_focus.is_focused(window), current_pos, total,
@@ -280,20 +281,22 @@ impl AgentCockpitApp {
                     else {
                         return;
                     };
+                    let next_slot = slot_for_exchange(pos, total, slot_count);
                     this.timeline_close_task = None;
                     this.timeline_ux.open_task = None;
                     this.timeline_ux.scrubbing = false;
                     this.timeline_ux.menu_open = true;
                     this.timeline_ux.bars_bridge.borrow_mut().cursor_slot = None;
                     this.timeline_keyboard_turn = Some(turn_id);
-                    this.timeline_hover_slot = Some(slot_for_exchange(pos, total, slot_count));
+                    this.timeline_hover_slot = Some(next_slot);
+                    bars::sync_live_hover(&this.timeline_ux.bars_bridge, true, Some(next_slot), cx);
                 } else {
                     return;
                 }
                 window.focus(&this.timeline_focus, cx);
                 window.prevent_default();
                 cx.stop_propagation();
-                cx.notify();
+                this.notify_timeline_view(cx);
             }))
             .relative()
             .size_full()
@@ -323,7 +326,7 @@ impl AgentCockpitApp {
                         if this.timeline_ux.scrubbing && ev.pressed_button != Some(MouseButton::Left) {
                             this.timeline_ux.scrubbing = false;
                             this.schedule_timeline_menu_open(window, cx);
-                            cx.notify();
+                            this.notify_timeline_view(cx);
                         }
                     }))
                     .on_mouse_up(
@@ -332,7 +335,7 @@ impl AgentCockpitApp {
                             if this.timeline_ux.scrubbing {
                                 this.timeline_ux.scrubbing = false;
                                 this.schedule_timeline_menu_open(window, cx);
-                                cx.notify();
+                                this.notify_timeline_view(cx);
                             }
                         }),
                     )
@@ -360,11 +363,22 @@ impl AgentCockpitApp {
                                                 || this.timeline_keyboard_turn.is_some()
                                                 || this.timeline_hover_slot != Some(idx)
                                             {
+                                                let needs_island_redraw = this.timeline_ux.menu_open
+                                                    || this.timeline_ux.scrubbing
+                                                    || this.timeline_keyboard_turn.is_some();
                                                 this.timeline_keyboard_turn = None;
                                                 this.timeline_hovered = true;
                                                 this.timeline_hover_slot = Some(idx);
+                                                bars::sync_live_hover(
+                                                    &this.timeline_ux.bars_bridge,
+                                                    true,
+                                                    Some(idx),
+                                                    cx,
+                                                );
                                                 this.schedule_timeline_menu_open(window, cx);
-                                                cx.notify();
+                                                if needs_island_redraw {
+                                                    this.notify_timeline_view(cx);
+                                                }
                                             }
                                         }
                                     }))
@@ -374,6 +388,12 @@ impl AgentCockpitApp {
                                             crate::chat_clipboard::suppress_text_selection(cx);
                                             this.timeline_keyboard_turn = None;
                                             this.timeline_hover_slot = Some(idx);
+                                            bars::sync_live_hover(
+                                                &this.timeline_ux.bars_bridge,
+                                                true,
+                                                Some(idx),
+                                                cx,
+                                            );
                                             this.jump_to_turn(target_ix, cx);
                                         }),
                                     )
@@ -386,8 +406,14 @@ impl AgentCockpitApp {
                                                 this.timeline_ux.open_task = None;
                                                 this.timeline_keyboard_turn = None;
                                                 this.timeline_hover_slot = Some(idx);
+                                                bars::sync_live_hover(
+                                                    &this.timeline_ux.bars_bridge,
+                                                    true,
+                                                    Some(idx),
+                                                    cx,
+                                                );
                                                 this.jump_to_turn(target_ix, cx);
-                                                cx.notify();
+                                                this.notify_timeline_view(cx);
                                             }
                                         },
                                     ))

@@ -148,9 +148,8 @@ function renderThreads(threads){
         btn.threadId=thread.id; btn.onclick=selectThread;
         const b=resolveBrand(thread.provider,thread.model);
         const lbl=document.createElement("span"); lbl.textContent=cleanThreadTitle(thread.title,thread.turns)||"Chat";
-        const eq=document.createElement("span"); eq.className="cockpit-eq"; eq.style.color=b.color; eq.setAttribute("aria-hidden","true");
-        eq.innerHTML="<i></i><i></i><i></i>";
-        btn.append(lbl,eq);
+        const rp=document.createElement("span"); rp.className="cockpit-ripple"; rp.style.color=b.color; rp.setAttribute("aria-hidden","true");
+        btn.append(lbl,rp);
         runList.appendChild(btn);
       });
     } else {

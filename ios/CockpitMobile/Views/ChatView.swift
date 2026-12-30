@@ -1,6 +1,8 @@
 import SwiftUI
 import UIKit
 
+// cockpit-size: Live chat feed, markdown blocks, turn cards, and streaming indicators share scroll anchoring and caches.
+
 private enum AssistantIconCache {
     static let cache: NSCache<NSString, UIImage> = {
         let c = NSCache<NSString, UIImage>()
@@ -503,11 +505,7 @@ private struct AssistantTurnCard: View {
                     ?? (turn.status?.isEmpty == false ? turn.status! : nil)
                     ?? uiText("Thinking…", "Pensando…")
                 HStack(spacing: 8) {
-                    if isStreamingTurn {
-                        CockpitOrbitalSpinner(size: 15, color: brand.accentColor)
-                    } else {
-                        CockpitThinkingRipple(size: 15, color: brand.accentColor)
-                    }
+                    CockpitThinkingRipple(size: 15, color: brand.accentColor)
                     Text(liveText)
                         .font(.footnote)
                         .foregroundColor(CockpitTheme.ink)

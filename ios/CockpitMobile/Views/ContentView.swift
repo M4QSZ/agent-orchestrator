@@ -1,6 +1,8 @@
 import SwiftUI
 import UIKit
 
+// cockpit-size: Root iOS view coordinates drawer gesture transitions, top chrome, running strip, and sheet presentation.
+
 @MainActor
 func announceStatus(_ text: String) {
     guard UIAccessibility.isVoiceOverRunning, UIApplication.shared.applicationState == .active else { return }
@@ -393,7 +395,7 @@ struct ContentView: View {
                                         .lineLimit(textSize.isAccessibilitySize ? 3 : 1)
                                         .fixedSize(horizontal: false, vertical: true)
                                     if store.isRunning && !store.localAiMode {
-                                        CockpitEqBars(color: brand.accentColor, size: CGSize(width: 12, height: 10))
+                                        CockpitThinkingRipple(size: 13, color: brand.accentColor)
                                     }
                                 }
                             }
@@ -560,7 +562,7 @@ struct ContentView: View {
                                     .font(.caption2.weight(.semibold))
                                     .foregroundColor(CockpitTheme.workingAmber)
                             }
-                            CockpitEqBars(color: brand.accentColor, size: CGSize(width: 12, height: 10))
+                            CockpitThinkingRipple(size: 13, color: brand.accentColor)
                         }
                         .padding(.horizontal, 10)
                         .frame(minHeight: 32)

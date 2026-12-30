@@ -1,6 +1,8 @@
 import SwiftUI
 import UIKit
 
+// cockpit-size: Drawer sections share gesture drag state, focus bindings, local-AI mode, and project tree expansion state.
+
 /// Cajón lateral deslizable en paridad 1:1 con `CockpitDrawer.kt` (Android):
 /// - Cabecera limpia solo con logo Cockpit + nombre (sin línea "Wi-Fi" debajo) + botón `+ Nuevo`.
 /// - En modo IA local: salir a PC/inicio, lista multi-chat persistente con búsqueda y borrado, Cambiar API key.
@@ -626,6 +628,9 @@ struct SidebarDrawerView: View {
                 .padding(.top, 6)
             ForEach(projectCounts, id: \.name) { item in
                 let isExpanded = expandedProjects.contains(item.name)
+                let projRunning = visible.contains {
+                    $0.assistant == nil && $0.running && $0.project.caseInsensitiveCompare(item.name) == .orderedSame
+                }
                 Button {
                     if isExpanded { expandedProjects.remove(item.name) } else { expandedProjects.insert(item.name) }
                 } label: {
@@ -645,6 +650,9 @@ struct SidebarDrawerView: View {
                             .foregroundColor(CockpitTheme.ink)
                             .lineLimit(textSize >= .xxLarge ? 3 : 1)
                         Spacer()
+                        if !isExpanded && projRunning {
+                            CockpitThinkingRipple(size: 13, color: CockpitTheme.accent)
+                        }
                         if item.count > 0 {
                             Text("\(item.count)")
                                 .font(.caption.weight(.bold))
@@ -703,7 +711,7 @@ struct SidebarDrawerView: View {
                                         Spacer()
                                         if pt.running {
                                             let ptBrand = CockpitAiBrand.resolve(provider: pt.provider, model: pt.model)
-                                            CockpitEqBars(color: ptBrand.accentColor, size: CGSize(width: 12, height: 10))
+                                            CockpitThinkingRipple(size: 13, color: ptBrand.accentColor)
                                         }
                                     }
                                     .padding(.horizontal, 12)
@@ -820,7 +828,7 @@ struct SidebarDrawerView: View {
                 if textSize < .xxLarge { Spacer() }
                 if t.running {
                     let rowBrand = CockpitAiBrand.resolve(provider: t.provider, model: t.model)
-                    CockpitEqBars(color: rowBrand.accentColor, size: CGSize(width: 14, height: 11))
+                    CockpitThinkingRipple(size: 14, color: rowBrand.accentColor)
                 } else if !meta.isEmpty {
                     Text(meta)
                         .font(.caption)

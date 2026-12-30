@@ -160,6 +160,9 @@ pub struct TimelineFrame {
     pub avg_width: f32,
     pub max_width: f32,
     pub animating: bool,
+    /// True while interactive hover/expand/cursor/bar-geometry transitions are still settling.
+    #[serde(default)]
+    pub interactive_animating: bool,
     pub bars: Vec<RenderedBar>,
 }
 

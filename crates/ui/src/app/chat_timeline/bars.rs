@@ -40,7 +40,34 @@ pub(super) struct AdaptiveBarsSpec {
 pub(super) struct TimelineBarsBridge {
     pub bounds: Option<(f32, f32)>,
     pub cursor_slot: Option<f32>,
+    pub live_hover: Option<(bool, Option<usize>)>,
+    last_cursor_wake: Option<Instant>,
     entity: Option<gpui::WeakEntity<TimelineAdaptiveBarsView>>,
+}
+
+pub(super) fn sync_live_hover(
+    bridge: &Rc<RefCell<TimelineBarsBridge>>,
+    hovered: bool,
+    hover_slot: Option<usize>,
+    cx: &mut gpui::App,
+) {
+    let wake = {
+        let mut guard = bridge.borrow_mut();
+        let next = Some((hovered, hover_slot));
+        let changed = guard.live_hover != next || (!hovered && guard.cursor_slot.is_some());
+        guard.live_hover = next;
+        if !hovered {
+            guard.cursor_slot = None;
+        }
+        if !changed {
+            return;
+        }
+        guard.last_cursor_wake = Some(Instant::now());
+        guard.entity.as_ref().and_then(|w| w.upgrade())
+    };
+    if let Some(ent) = wake {
+        ent.update(cx, |_, cx| cx.notify());
+    }
 }
 
 pub(super) fn set_live_cursor(
@@ -58,7 +85,17 @@ pub(super) fn set_live_cursor(
         if !changed {
             return;
         }
+        let woke_from_none = guard.cursor_slot.is_none() && cursor.is_some();
         guard.cursor_slot = cursor;
+        let now = Instant::now();
+        let throttle_ok = woke_from_none
+            || guard
+                .last_cursor_wake
+                .is_none_or(|t| now.saturating_duration_since(t).as_millis() >= 12);
+        if !throttle_ok {
+            return;
+        }
+        guard.last_cursor_wake = Some(now);
         guard.entity.as_ref().and_then(|w| w.upgrade())
     };
     if let Some(ent) = wake {
@@ -73,6 +110,7 @@ struct TimelineAdaptiveBarsView {
     animator: TimelineAnimator,
     last_thread_salt: usize,
     last_tick: Option<Instant>,
+    was_animating: bool,
 }
 
 impl Drop for TimelineAdaptiveBarsView {
@@ -91,6 +129,7 @@ impl TimelineAdaptiveBarsView {
         let salt = spec.borrow().thread_salt;
         cx.observe_window_activation(window, |view, _, cx| {
             view.last_tick = None;
+            view.was_animating = false;
             cx.notify();
         })
         .detach();
@@ -101,6 +140,7 @@ impl TimelineAdaptiveBarsView {
             animator: TimelineAnimator::new(),
             last_thread_salt: salt,
             last_tick: None,
+            was_animating: false,
         }
     }
 }
@@ -158,6 +198,10 @@ impl Render for TimelineAdaptiveBarsView {
             self.animator.reset();
             self.last_thread_salt = spec.thread_salt;
             self.last_tick = None;
+            self.was_animating = false;
+            let mut b = self.bridge.borrow_mut();
+            b.cursor_slot = None;
+            b.live_hover = None;
         }
 
         let window_active = window.is_window_active() && !crate::tray::is_hidden_in_tray();
@@ -168,14 +212,15 @@ impl Render for TimelineAdaptiveBarsView {
 
         let now = Instant::now();
         let dt = match self.last_tick {
-            None => 0.0,
+            None => 1.0 / 60.0,
             Some(prev) => {
                 let raw = now.saturating_duration_since(prev).as_secs_f32();
-                // Avoid a multi-frame jump on the first frame after waking from idle rest.
-                if raw > 0.08 {
+                // Avoid a multi-frame jump only when waking from idle rest, never during active animation
+                // (otherwise degraded 80ms circuit-breaker ticks run in 5x slow motion).
+                if !self.was_animating && raw > 0.08 {
                     1.0 / 60.0
                 } else {
-                    raw.clamp(0.001, 0.05)
+                    raw.clamp(0.001, 0.12)
                 }
             }
         };
@@ -188,15 +233,22 @@ impl Render for TimelineAdaptiveBarsView {
             reduce_motion,
             compact_scale: 1.0,
         };
-        let live_cursor = if spec.hovered {
-            self.bridge.borrow().cursor_slot
-        } else {
-            None
+        let slot_count = spec.slots.len();
+        let (effective_hovered, effective_hover_slot, live_cursor) = {
+            let b = self.bridge.borrow();
+            let (h, hs) = b.live_hover.unwrap_or((spec.hovered, spec.hover_slot));
+            let hs = hs.filter(|i| *i < slot_count);
+            let c = if h && slot_count > 0 {
+                b.cursor_slot.map(|v| v.clamp(0.0, (slot_count - 1) as f32))
+            } else {
+                None
+            };
+            (h, hs, c)
         };
         let input = TimelineFrameInput {
-            hovered: spec.hovered,
-            hover_slot: spec.hover_slot,
-            hover_cursor_slot: live_cursor.or_else(|| spec.hover_slot.map(|i| i as f32)),
+            hovered: effective_hovered,
+            hover_slot: effective_hover_slot,
+            hover_cursor_slot: live_cursor.or_else(|| effective_hover_slot.map(|i| i as f32)),
             voice: if window_active { spec.voice } else { VoiceActivity::Idle },
             voice_bands_override: None,
             system_bands,
@@ -204,21 +256,28 @@ impl Render for TimelineAdaptiveBarsView {
             elapsed_secs: crate::usage_ring::shared_anim_elapsed_secs() as f32,
         };
         let frame = self.animator.step(&spec.slots, config, input, dt);
+        self.was_animating = frame.animating;
 
         if window_active && !reduce_motion && frame.animating {
-            let cadence = if spec.hovered {
-                crate::usage_ring::AnimCadence::Interactive
-            } else if spec.voice != VoiceActivity::Idle || system_active {
-                crate::usage_ring::AnimCadence::Smooth
+            if frame.interactive_animating && !crate::usage_ring::is_anim_circuit_breaker_active() {
+                // Native vsync for brief interactive expand/glide/collapse (~130-170ms): zero timer stutter.
+                crate::usage_ring::unsubscribe_shared_anim(self.anim_id);
+                window.request_animation_frame();
             } else {
-                crate::usage_ring::AnimCadence::Ambient
-            };
-            crate::usage_ring::subscribe_shared_anim_entity_with(
-                self.anim_id,
-                "timeline_bars",
-                cadence,
-                cx,
-            );
+                let cadence = if effective_hovered || frame.expand > 0.005 {
+                    crate::usage_ring::AnimCadence::Interactive
+                } else if spec.voice != VoiceActivity::Idle || system_active {
+                    crate::usage_ring::AnimCadence::Smooth
+                } else {
+                    crate::usage_ring::AnimCadence::Ambient
+                };
+                crate::usage_ring::subscribe_shared_anim_entity_with(
+                    self.anim_id,
+                    "timeline_bars",
+                    cadence,
+                    cx,
+                );
+            }
         } else {
             crate::usage_ring::unsubscribe_shared_anim(self.anim_id);
         }

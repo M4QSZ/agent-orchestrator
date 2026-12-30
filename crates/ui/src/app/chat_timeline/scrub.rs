@@ -1,11 +1,11 @@
 //! Timeline hover dwell, drag-scrub pill, and pointer lifecycle helpers.
 
-use std::cell::RefCell;
+use std::cell::{Cell, RefCell};
 use std::rc::Rc;
 
 use crate::readability::ui_px;
 
-use super::bars::TimelineBarsBridge;
+use super::bars::{self, TimelineBarsBridge};
 use super::*;
 
 pub(super) const MENU_OPEN_DELAY_MS: u64 = 100;
@@ -15,6 +15,7 @@ pub(in crate::app) struct TimelineUxState {
     pub(super) menu_open: bool,
     pub(super) scrubbing: bool,
     pub(super) open_task: Option<Task<()>>,
+    pub(in crate::app) in_island: Cell<bool>,
     pub(super) bars_bridge: Rc<RefCell<TimelineBarsBridge>>,
 }
 
@@ -66,12 +67,24 @@ impl AgentCockpitApp {
         self.reset_timeline_hover();
     }
 
+    pub(super) fn notify_timeline_view(&self, cx: &mut Context<Self>) {
+        if self.timeline_ux.in_island.get() {
+            self.view_islands.notify_chat_timeline(cx);
+        } else {
+            cx.notify();
+        }
+    }
+
     pub(in crate::app) fn reset_timeline_hover(&mut self) {
         self.timeline_close_task = None;
         self.timeline_ux.open_task = None;
         self.timeline_ux.menu_open = false;
         self.timeline_ux.scrubbing = false;
-        self.timeline_ux.bars_bridge.borrow_mut().cursor_slot = None;
+        {
+            let mut b = self.timeline_ux.bars_bridge.borrow_mut();
+            b.cursor_slot = None;
+            b.live_hover = Some((false, None));
+        }
         self.timeline_menu_hovered = false;
         self.timeline_hovered = false;
         self.timeline_hover_slot = None;
@@ -105,7 +118,7 @@ impl AgentCockpitApp {
                     && this.timeline_hover_slot.is_some()
                 {
                     this.timeline_ux.menu_open = true;
-                    cx.notify();
+                    this.notify_timeline_view(cx);
                 }
             });
         }));
@@ -134,10 +147,23 @@ impl AgentCockpitApp {
             self.timeline_ux.open_task = None;
         }
         if inside && changed {
-            cx.notify();
+            bars::sync_live_hover(&self.timeline_ux.bars_bridge, true, self.timeline_hover_slot, cx);
+            if self.timeline_ux.menu_open {
+                self.notify_timeline_view(cx);
+            }
         }
         if !self.timeline_hovered && !self.timeline_menu_hovered {
-            // Let a pointer cross the seam between independent hit targets.
+            // If no floating menu is open, collapse immediately (0ms delay, zero full-app redraw).
+            if !self.timeline_ux.menu_open
+                && !self.timeline_ux.scrubbing
+                && self.timeline_keyboard_turn.is_none()
+            {
+                self.timeline_ux.open_task = None;
+                self.timeline_hover_slot = None;
+                bars::sync_live_hover(&self.timeline_ux.bars_bridge, false, None, cx);
+                return;
+            }
+            // Let a pointer cross the seam between the rail and the open floating menu.
             self.timeline_close_task = Some(cx.spawn_in(window, async move |weak, cx| {
                 cx.background_executor()
                     .timer(Duration::from_millis(140))
@@ -155,10 +181,10 @@ impl AgentCockpitApp {
                     this.timeline_ux.open_task = None;
                     this.timeline_ux.menu_open = false;
                     this.timeline_ux.scrubbing = false;
-                    this.timeline_ux.bars_bridge.borrow_mut().cursor_slot = None;
                     this.timeline_keyboard_turn = None;
                     this.timeline_hover_slot = None;
-                    cx.notify();
+                    bars::sync_live_hover(&this.timeline_ux.bars_bridge, false, None, cx);
+                    this.notify_timeline_view(cx);
                 });
             }));
         }

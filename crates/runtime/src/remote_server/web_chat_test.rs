@@ -203,4 +203,13 @@ fn web_client_wallpaper_stacking_and_picker_invariants() {
         html.contains("c.toDataURL(\"image/jpeg\",0.84)"),
         "web wallpaper loader must downscale large phone photos before persisting in localStorage"
     );
+    assert!(
+        !html.contains("cockpit-eq"),
+        "web client sidebar/strip/header must use unified .cockpit-ripple instead of legacy .cockpit-eq bars"
+    );
+    assert!(
+        html.contains(".cockpit-ripple::before{animation:cockpit-pulse 1.4s linear infinite}")
+            && html.contains(".cockpit-ripple::after{animation:cockpit-pulse 1.4s linear -0.7s infinite}"),
+        "web client .cockpit-ripple must animate dual staggered 1.4s concentric rings matching Desktop/iOS/Android"
+    );
 }

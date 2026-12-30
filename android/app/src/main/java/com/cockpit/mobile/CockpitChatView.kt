@@ -1,5 +1,7 @@
 package com.cockpit.mobile
 
+// cockpit-size: Live Android chat renderer coordinates transcript diffing, running strip, turn cards, and streaming pills.
+
 import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.Context
@@ -66,12 +68,12 @@ internal fun CockpitActivity.renderState() {
         if (proMode) snapshot.optString("resources").takeIf { it.isNotBlank() } else null,
     )
     if (subParts.isEmpty() && !isRunning) {
-        headerWorkingEq.visibility = View.GONE
+        headerWorkingRipple.visibility = View.GONE
         statusLine.visibility = View.GONE
         headerStatusRow.visibility = View.GONE
     } else {
-        headerWorkingEq.setAccentColor(CockpitBrandIcons.accentColor(activeBrand))
-        headerWorkingEq.visibility = if (isRunning) View.VISIBLE else View.GONE
+        headerWorkingRipple.setAccentColor(CockpitBrandIcons.accentColor(activeBrand))
+        headerWorkingRipple.visibility = if (isRunning) View.VISIBLE else View.GONE
         statusLine.text = subParts.joinToString(" · ").ifBlank { uiText("Working…", "Trabajando…") }
         statusLine.setTextColor(if (isRunning) CockpitTheme.ink else CockpitTheme.muted)
         statusLine.visibility = View.VISIBLE
@@ -119,8 +121,8 @@ internal fun CockpitActivity.renderState() {
                         )
                     }
                     addView(
-                        CockpitEqBarsView(this@renderState, CockpitBrandIcons.accentColor(rtBrand)),
-                        LinearLayout.LayoutParams(dp(12), dp(10)).apply { leftMargin = dp(6) },
+                        CockpitThinkingRippleView(this@renderState, CockpitBrandIcons.accentColor(rtBrand)),
+                        LinearLayout.LayoutParams(dp(13), dp(13)).apply { leftMargin = dp(6) },
                     )
                     setOnClickListener {
                         selected = rtId
@@ -534,8 +536,7 @@ internal fun CockpitActivity.addAssistantCard(
             setPadding(dp(12), dp(8), dp(12), dp(8))
             background = cardDrawable(CockpitTheme.card, CockpitTheme.hairlineStrong, 14)
             addView(
-                if (streaming) CockpitOrbitalSpinnerView(this@addAssistantCard, brandAccent)
-                else CockpitThinkingRippleView(this@addAssistantCard, brandAccent),
+                CockpitThinkingRippleView(this@addAssistantCard, brandAccent),
                 LinearLayout.LayoutParams(dp(15), dp(15)).apply { rightMargin = dp(8) },
             )
             addView(text(liveLabel, 13, CockpitTheme.ink).apply {

@@ -95,7 +95,7 @@ impl AgentCockpitApp {
         let active_folder_bg = pal.row_active;
         let unread_pill_bg = pal.pill_active_bg;
         let unread_pill_fg = gpui::Hsla { alpha: 0.88, ..cx.theme().foreground };
-        let eq_bar_col = pal.primary;
+        let running_ripple_col = pal.primary;
         let err_dot_col = pal.err;
         let is_folder_hovered = self.hovered_folder_ix == Some(f_ix);
 
@@ -294,9 +294,9 @@ impl AgentCockpitApp {
                                 r.child(
                                     div()
                                         .flex_shrink_0()
-                                        .child(crate::usage_ring::sidebar_eq_bars(
-                                            ("sb-folder-eq", f_ix),
-                                            gpui::rgb_to_hsla(eq_bar_col),
+                                        .child(crate::usage_ring::sidebar_thinking_ripple(
+                                            ("sb-folder-think-rip", f_ix),
+                                            gpui::rgb_to_hsla(running_ripple_col),
                                         )),
                                 )
                             })

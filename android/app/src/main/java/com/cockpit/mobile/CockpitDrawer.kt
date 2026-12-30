@@ -1,5 +1,7 @@
 package com.cockpit.mobile
 
+// cockpit-size: Android chats drawer shares swipe velocity physics, dialog lifecycle, project tree, and live thread rows.
+
 import android.animation.Animator
 import android.animation.AnimatorListenerAdapter
 import android.animation.ValueAnimator
@@ -498,8 +500,8 @@ internal fun CockpitActivity.openChatsDrawer() {
             }, LinearLayout.LayoutParams(0, -2, 1f).apply { rightMargin = dp(6) })
             if (running) {
                 r.addView(
-                    CockpitEqBarsView(this, CockpitBrandIcons.accentColor(rowBrand)),
-                    LinearLayout.LayoutParams(dp(14), dp(11)).apply { leftMargin = dp(4) },
+                    CockpitThinkingRippleView(this, CockpitBrandIcons.accentColor(rowBrand)),
+                    LinearLayout.LayoutParams(dp(14), dp(14)).apply { leftMargin = dp(4) },
                 )
             } else {
                 val meta = when {
@@ -617,6 +619,15 @@ internal fun CockpitActivity.openChatsDrawer() {
                     maxLines = 1
                     ellipsize = TextUtils.TruncateAt.END
                 }, LinearLayout.LayoutParams(0, -2, 1f).apply { rightMargin = dp(6) })
+                val projRunning = filtered.any {
+                    it.optString("project").equals(pName, ignoreCase = true) && it.optBoolean("running")
+                }
+                if (!isExpanded && projRunning) {
+                    pRow.addView(
+                        CockpitThinkingRippleView(this, CockpitTheme.accent),
+                        LinearLayout.LayoutParams(dp(13), dp(13)).apply { rightMargin = dp(6) },
+                    )
+                }
                 if (cnt > 0) {
                     pRow.addView(badgePill("$cnt", CockpitTheme.muted, CockpitTheme.elevated, CockpitTheme.border))
                 }
@@ -667,8 +678,8 @@ internal fun CockpitActivity.openChatsDrawer() {
                             }, LinearLayout.LayoutParams(0, -2, 1f))
                             if (ptRun) {
                                 ptRow.addView(
-                                    CockpitEqBarsView(this, CockpitBrandIcons.accentColor(ptBrand)),
-                                    LinearLayout.LayoutParams(dp(13), dp(11)).apply { leftMargin = dp(6) },
+                                    CockpitThinkingRippleView(this, CockpitBrandIcons.accentColor(ptBrand)),
+                                    LinearLayout.LayoutParams(dp(13), dp(13)).apply { leftMargin = dp(6) },
                                 )
                             }
                             projBox.addView(ptRow, LinearLayout.LayoutParams(-1, -2).apply { bottomMargin = dp(2) })

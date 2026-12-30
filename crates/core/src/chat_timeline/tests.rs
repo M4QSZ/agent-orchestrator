@@ -218,3 +218,28 @@ fn audio_filename_detection_matches_voice_notes_only() {
         assert!(!is_audio_attachment_name(no), "expected non-audio: {no}");
     }
 }
+
+#[test]
+fn hover_progresses_at_real_time_even_under_80ms_frames() {
+    let slots = sample_slots();
+    let cfg = TimelineConfig::default();
+    let mut anim = TimelineAnimator::new();
+    let mut frame = anim.step(&slots, cfg, TimelineFrameInput::default(), 1.0 / 60.0);
+    // 4 frames at 80ms = 320ms elapsed must reach full expansion without slow-motion drag.
+    for i in 1..=4 {
+        frame = anim.step(
+            &slots,
+            cfg,
+            TimelineFrameInput {
+                hovered: true,
+                hover_slot: Some(6),
+                hover_cursor_slot: Some(6.0),
+                elapsed_secs: i as f32 * 0.08,
+                ..Default::default()
+            },
+            0.08,
+        );
+    }
+    assert!(frame.expand > 0.92, "expected near-full expand at 320ms: {}", frame.expand);
+    assert!(frame.bars[6].width > 24.0, "expected expanded capsule: {}", frame.bars[6].width);
+}

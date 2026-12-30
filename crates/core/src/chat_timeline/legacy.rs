@@ -87,6 +87,7 @@ pub(super) fn eval_legacy(
         avg_width: width_sum / count.max(1) as f32,
         max_width: max_w,
         animating: input.system_active || slots.iter().any(|s| s.kind == SlotKind::Running),
+        interactive_animating: false,
         bars,
     }
 }

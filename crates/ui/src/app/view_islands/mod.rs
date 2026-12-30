@@ -189,6 +189,10 @@ impl ViewIslands {
             .into_any_element()
     }
 
+    pub(in crate::app) fn notify_chat_timeline(&self, cx: &mut gpui::App) {
+        self.chat_timeline.entity.update(cx, |_, cx| cx.notify());
+    }
+
     pub(in crate::app) fn right_panel(
         &self,
         props: RightPanelIslandProps,
