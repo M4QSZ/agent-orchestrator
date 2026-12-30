@@ -134,7 +134,7 @@ impl TimelineAnimator {
 
             let max_h = (slot_pitch * 0.50).clamp(3.0, 4.0);
             let dot_d = (4.0 * compact_scale).clamp(3.0, max_h);
-            let base_w = rest_base_width(slot, dot_d, compact_scale);
+            let base_w = dot_d;
             let stretch_span = (max_tick_width - base_w).max(12.0);
             let audio_lift = st.band * (1.0 - fan * 0.45) * stretch_span * 0.90 * (0.35 + 0.65 * wake);
             let target_w = (base_w + fan * stretch_span + audio_lift).clamp(dot_d, max_tick_width);
@@ -278,7 +278,7 @@ fn voice_bands_for(
 }
 
 fn idle_opacity(slot: &TimelineSlotInput, is_act: bool, is_running: bool) -> f32 {
-    if is_act || is_running { 0.92 }
+    if is_act || is_running { 0.96 }
     else if slot.kind == SlotKind::Error { 0.86 }
     else if slot.is_starred { 0.84 }
     else if slot.has_voice_note { 0.60 }
@@ -300,10 +300,4 @@ fn compute_voice_mix(
     else if voice_active { (voice_tint_band * 0.92).clamp(0.0, 1.0) }
     else if has_voice_note { (0.48 + focus * 0.35).clamp(0.0, 0.92) }
     else { 0.0 }
-}
-
-fn rest_base_width(slot: &TimelineSlotInput, dot_d: f32, compact_scale: f32) -> f32 {
-    if slot.is_marked { (14.0 * compact_scale).max(dot_d) }
-    else if slot.is_active || slot.kind == SlotKind::Running { (12.0 * compact_scale).max(dot_d) }
-    else { dot_d }
 }

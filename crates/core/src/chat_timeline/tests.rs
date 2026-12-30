@@ -38,15 +38,17 @@ fn adaptive_rest_matches_codex_slim_hairline_geometry() {
         input,
         1.0 / 60.0,
     );
-    // Inactive turns rest as 4x4px dots; active/running turns rest as 12px capsules.
+    // All turns (including active/running) rest as crisp 4x4px circular dots; active pops via primary color + opacity.
     assert!(adaptive.avg_width < legacy.avg_width * 0.78);
     assert!((adaptive.slot_pitch - 10.0).abs() < 0.01);
     assert!(adaptive.total_height < legacy.total_height * 0.75);
     assert!((adaptive.bars[0].width - 4.0).abs() < 0.05);
     assert!((adaptive.bars[0].height - 4.0).abs() < 0.05);
     assert!((adaptive.bars[0].width - adaptive.bars[0].height).abs() < 0.05);
-    assert!(adaptive.bars[11].width >= 11.8 && adaptive.bars[11].width <= 12.2);
+    assert!((adaptive.bars[11].width - 4.0).abs() < 0.05);
     assert!((adaptive.bars[11].height - 4.0).abs() < 0.05);
+    assert!(adaptive.bars[11].is_active && adaptive.bars[11].opacity >= 0.94);
+    assert!((adaptive.bars[13].width - 4.0).abs() < 0.05);
     assert!(adaptive.bars[4].is_starred && adaptive.bars[4].opacity >= 0.80);
     assert!(adaptive.bars[0].opacity < legacy.bars[0].opacity * 0.4);
 }
