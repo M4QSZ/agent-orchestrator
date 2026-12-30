@@ -958,6 +958,7 @@ impl AgentCockpitApp {
     ) -> gpui::AnyElement {
         let theme_pal = crate::theme::current_palette();
         let mode = self.right_panel_mode();
+        let compact = matches!(mode, state::RightPanelMode::Menu | state::RightPanelMode::Usage);
         let showing_browser = mode == state::RightPanelMode::Preview;
         // Keep the floating right card translucent in Frosted Glass mode (matching sidebar &
         // macOS) while `with_browser_backdrop` leaves the rounded WebView2 viewport 100% clear.
@@ -996,7 +997,7 @@ impl AgentCockpitApp {
             state::RightPanelMode::Usage => self.render_account_panel(cx).into_any_element(),
         };
 
-        let inner_el = if self.right_panel_tab_seq > 0 && !showing_browser {
+        let inner_el = if self.right_panel_tab_seq > 0 && !showing_browser && !compact {
             div()
                 .size_full()
                 .min_w_0()
@@ -1049,13 +1050,15 @@ impl AgentCockpitApp {
                     .flex_1()
                     .min_w_0()
                     .min_h_0()
+                    .when(compact, |wrap| wrap.flex().flex_col())
                     .pr(ui_px(8.))
                     .pb(ui_px(8.))
                     .pl(ui_px(4.))
                     .child(
                         v_flex()
                             .relative()
-                            .size_full()
+                            .w_full()
+                            .map(|card| if compact { card.max_h(gpui::relative(1.0)) } else { card.h_full() })
                             .min_w_0()
                             .min_h_0()
                             .rounded(panel_radius)

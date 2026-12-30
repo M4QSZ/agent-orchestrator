@@ -19,64 +19,13 @@ impl AgentCockpitApp {
         let fg_col = cx.theme().foreground;
         let pal = crate::theme::current_palette();
         let row_hover_bg = pal.row_hover;
-        let soft_pill = |c: gpui::Hsla| gpui::Hsla {
-            alpha: if is_dark { 0.14 } else { 0.12 },
-            ..c
-        };
 
         let inner: gpui::AnyElement = match item {
             SidebarRowItem::SectionSpacer => div().h(ui_px(10.)).w_full().into_any_element(),
             SidebarRowItem::BottomSpacer => div().h(ui_px(24.)).w_full().into_any_element(),
-            SidebarRowItem::AttentionHeader { total } => h_flex()
-                .px_3()
-                .pb(ui_px(1.))
-                .items_center()
-                .justify_between()
-                .child(
-                    div()
-                        .text_size(ui_px(10.5))
-                        .font_weight(gpui::FontWeight::MEDIUM)
-                        .text_color(muted)
-                        .child(format!(
-                            "{} ({total})",
-                            crate::i18n::tr(lang, "Attention", "Atención")
-                        )),
-                )
-                .child(
-                    h_flex()
-                        .items_center()
-                        .gap_1()
-                        .child(
-                            Button::new("sidebar-dismiss-all-attn")
-                                .xsmall()
-                                .ghost()
-                                .label(crate::i18n::tr(lang, "Clear", "Limpiar"))
-                                .tooltip(crate::i18n::tr(
-                                    lang,
-                                    "Dismiss all attention items",
-                                    "Descartar todos los avisos de atención",
-                                ))
-                                .on_click(cx.listener(|this, _, _, cx| {
-                                    this.dismiss_all_attention(cx);
-                                })),
-                        )
-                        .child(
-                            Button::new("sidebar-open-triage")
-                                .xsmall()
-                                .ghost()
-                                .label(crate::i18n::tr(lang, "All", "Ver"))
-                                .tooltip(crate::i18n::tr(
-                                    lang,
-                                    "Open Triage Inbox",
-                                    "Abrir Bandeja Triage",
-                                ))
-                                .on_click(cx.listener(|this, _, _, cx| {
-                                    this.active_modal = Some(ActiveModal::TriageInbox);
-                                    cx.notify();
-                                })),
-                        ),
-                )
-                .into_any_element(),
+            SidebarRowItem::AttentionHeader { total } => {
+                self.attention_header(*total, is_dark, cx)
+            }
             SidebarRowItem::AttentionPendingApproval { count } => {
                 let warn_col = gpui::rgb_to_hsla(pal.warn);
                 h_flex()
@@ -115,16 +64,11 @@ impl AgentCockpitApp {
                             ),
                     )
                     .child(
-                        div()
-                            .flex_shrink_0()
-                            .px(ui_px(6.))
-                            .py(ui_px(1.))
-                            .rounded_full()
-                            .bg(soft_pill(warn_col))
-                            .text_size(ui_px(9.5))
-                            .font_weight(gpui::FontWeight::MEDIUM)
-                            .text_color(warn_col)
-                            .child(crate::i18n::tr(lang, "Approve", "Permiso")),
+                        super::attention::badge(
+                            crate::i18n::tr(lang, "Approve", "Permiso"),
+                            warn_col,
+                            is_dark,
+                        ),
                     )
                     .into_any_element()
             }
@@ -150,6 +94,7 @@ impl AgentCockpitApp {
                 );
                 h_flex()
                     .id(("attn-inbox-row", a_ix))
+                    .group("attention-row")
                     .h(ui_px(ROW_H))
                     .pl_3()
                     .pr(ui_px(ACTION_PAD))
@@ -175,7 +120,7 @@ impl AgentCockpitApp {
                                     .min_w_0()
                                     .truncate()
                                     .text_size(ui_px(12.))
-                                    .text_color(gpui::Hsla { alpha: 0.90, ..fg_col })
+                                    .text_color(fg_col)
                                     .child(title.clone()),
                             ),
                     )
@@ -184,24 +129,15 @@ impl AgentCockpitApp {
                             .flex_shrink_0()
                             .items_center()
                             .gap_1()
-                            .child(
-                                div()
-                                    .flex_shrink_0()
-                                    .px(ui_px(6.))
-                                    .py(ui_px(1.))
-                                    .rounded_full()
-                                    .bg(soft_pill(dot_col))
-                                    .text_size(ui_px(9.5))
-                                    .font_weight(gpui::FontWeight::MEDIUM)
-                                    .text_color(dot_col)
-                                    .child(*tag),
-                            )
+                            .child(super::attention::badge(*tag, dot_col, is_dark))
                             .child(
                                 super::super::cockpit_button::keyboard_button(
                                     div().id(("attn-dismiss-btn", a_ix)),
                                     dismiss,
                                 )
                                 .size(ui_px(ACTION_SIZE))
+                                .invisible()
+                                .group_hover("attention-row", |s| s.visible())
                                 .rounded_full()
                                 .flex()
                                 .items_center()

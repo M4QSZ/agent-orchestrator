@@ -18,6 +18,8 @@
 /* @inline composer.css */
 
 /* @inline overlays.css */
+
+/* @inline metrics.css */
 </style>
 </head>
 <body>
@@ -149,7 +151,7 @@
 <dialog id="rightPanelDlg" class="modal-dlg" closedby="any" aria-label="Panel derecho" data-en-label="Right panel">
   <div class="dlg-hdr">
     <div>
-      <div class="dlg-title" data-en="Chat & device">Chat y equipo</div>
+      <div class="dlg-title" data-en="Session & performance">Sesión y rendimiento</div>
       <div id="rpStatusMeta" class="dlg-meta" data-en="Connected">Conectado</div>
     </div>
     <button id="rpCloseBtn" type="button" class="icon-btn sm" aria-label="Cerrar panel derecho" data-en-label="Close right panel">
@@ -157,6 +159,43 @@
     </button>
   </div>
   <div class="dlg-body">
+    <section class="session-card" aria-labelledby="tokenTitle">
+      <div class="session-heading">
+        <h2 id="tokenTitle" data-en="Chat tokens">Tokens del chat</h2>
+        <strong id="tokenTotal">—</strong>
+      </div>
+      <dl class="token-details">
+        <div><dt data-en="Input">Entrada</dt><dd id="tokenInput">—</dd></div>
+        <div><dt data-en="Output">Salida</dt><dd id="tokenOutput">—</dd></div>
+        <div><dt data-en="Cache">Caché</dt><dd id="tokenCache">—</dd></div>
+      </dl>
+    </section>
+    <section class="session-card" aria-labelledby="perfTitle">
+      <div class="session-heading">
+        <h2 id="perfTitle" data-en="PC performance">Rendimiento del equipo</h2>
+        <span id="perfStatus" role="status"></span>
+      </div>
+      <dl class="pc-metrics">
+        <div>
+          <dt>CPU</dt>
+          <dd><span class="pc-track" aria-hidden="true"></span><strong id="pcCpu">—</strong></dd>
+        </div>
+        <div>
+          <dt>GPU</dt>
+          <dd><span class="pc-track" aria-hidden="true"></span><strong id="pcGpu">—</strong></dd>
+        </div>
+        <div>
+          <dt>RAM</dt>
+          <dd><span class="pc-track" aria-hidden="true"></span><strong id="pcRam">—</strong></dd>
+          <dd id="ramSpace" class="pc-space"></dd>
+        </div>
+        <div>
+          <dt data-en="Disk">Disco</dt>
+          <dd><span class="pc-track" aria-hidden="true"></span><strong id="pcDisk">—</strong></dd>
+          <dd id="diskSpace" class="pc-space"></dd>
+        </div>
+      </dl>
+    </section>
     <button id="diffBtn" type="button" class="drw-item"><svg><use href="#ic-diff"/></svg><span data-en="Diff & modified files">Diff y archivos modificados</span></button>
     <button id="newChatTopBtn" type="button" class="drw-item"><svg><use href="#ic-plus"/></svg><span data-en="New chat">Nuevo chat</span></button>
     <button id="bellBtn" type="button" class="drw-item"><span data-en="Browser notifications">Notificaciones del navegador</span></button>
@@ -362,6 +401,8 @@
 /* @inline documents.js */
 
 /* @inline markdown.js */
+
+/* @inline metrics.js */
 
 /* @inline controls.js */
 /* @inline messages.js */

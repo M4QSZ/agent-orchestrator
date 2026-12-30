@@ -205,6 +205,14 @@ enum SnapshotParser {
                         provider: turnProvider
                     )
                 }
+                let tokenUsage: ChatTokenUsage? = (t["token_usage"] as? [String: Any]).map { u in
+                    ChatTokenUsage(
+                        input: (u["input"] as? NSNumber)?.int64Value ?? 0,
+                        output: (u["output"] as? NSNumber)?.int64Value ?? 0,
+                        cache: (u["cache"] as? NSNumber)?.int64Value ?? 0,
+                        total: (u["total"] as? NSNumber)?.int64Value ?? 0
+                    )
+                }
                 return ChatThread(
                     id: tid,
                     title: PairingHelpers.cleanThreadTitle(title, turns: turns),
@@ -215,6 +223,7 @@ enum SnapshotParser {
                     queued: queued,
                     model: model,
                     turns: turns,
+                    tokenUsage: tokenUsage,
                     modelId: nonNullString(t["model_id"]),
                     modelLabel: nonNullString(t["model_label"]),
                     modelAuto: t["model_auto"] as? Bool,

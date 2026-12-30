@@ -265,6 +265,17 @@ internal fun CockpitActivity.openRightDrawer() {
             },
             LinearLayout.LayoutParams(-1, -2).apply { bottomMargin = dp(8) },
         )
+
+        body.addView(
+            sheetOptionCard(
+                title = uiText("Session & performance", "Sesión y rendimiento"),
+                subtitle = uiText("Chat tokens, CPU, GPU, RAM & disk", "Tokens del chat, CPU, GPU, RAM y disco"),
+                leadingIcon = CockpitIcon.ZAP,
+            ) {
+                closeAnimated { showPerformanceSheet() }
+            },
+            LinearLayout.LayoutParams(-1, -2).apply { bottomMargin = dp(8) },
+        )
     }
 
     body.addView(

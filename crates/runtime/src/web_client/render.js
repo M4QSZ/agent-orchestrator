@@ -30,6 +30,7 @@ function render(){
   if(busy) subParts.push(tr("Trabajando…","Working…"));
   if(cur&&cur.queued) subParts.push(cur.queued+tr(" en fila"," queued"));
   updateText("sub",subParts.join(" · "));
+  sessionMetrics.renderTokens(cur);
   $("sub").classList.toggle("hide",subParts.length===0);
   const activeBrand=resolveBrand(cur&&cur.provider, state.active_model||(cur&&cur.model));
   const hdrEq=$("headerEq");

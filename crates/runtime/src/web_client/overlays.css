@@ -158,12 +158,6 @@
     background:var(--card);color:var(--fg);font-size:13px;
   }
   .drw-foot{margin-top:auto;display:flex;flex-direction:column;gap:6px;padding-top:10px}
-  #rightPanelDlg{
-    inset:0;
-    width:100vw;max-width:780px;height:100dvh;max-height:100dvh;
-    margin:0 auto;border-radius:0;border:0;
-    padding-top:env(safe-area-inset-top);padding-bottom:env(safe-area-inset-bottom);
-  }
 
   /* Top-layer Modal Dialogs — modern-web-guidance dialog & animate-to-from-top-layer */
   dialog.modal-dlg{

@@ -399,8 +399,8 @@ impl AgentCockpitApp {
                                     crate::i18n::t("Hide right panel", "Ocultar panel derecho")
                                 } else {
                                     crate::i18n::t(
-                                        "Show right panel (Session & Quotas, Browser, Diff, Terminal, Explorer, Tools)",
-                                        "Mostrar panel derecho (Sesión y cuotas, Navegador, Diff, Terminal, Explorador, Herramientas)",
+                                        "Show right panel (Session & performance, Browser, Diff, Terminal, Explorer, Tools)",
+                                        "Mostrar panel derecho (Sesión y rendimiento, Navegador, Diff, Terminal, Explorador, Herramientas)",
                                     )
                                 })
                                 .child(

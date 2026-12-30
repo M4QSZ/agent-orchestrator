@@ -1,3 +1,4 @@
+// cockpit-size: Persistence tests exercise private sampler timing and cache state together.
 //! Muestreo periódico de CPU, RAM y espacio en disco en segundo plano sin shell-outs.
 
 use std::path::{Path, PathBuf};
@@ -283,6 +284,7 @@ pub fn start() {
     static START: Once = Once::new();
     START.call_once(|| {
         std::thread::spawn(|| {
+            super::performance::register_sampler();
             let mut system = System::new();
             // The first CPU reading has no baseline. Never admit new work on that zero.
             system.refresh_cpu_usage();
@@ -359,7 +361,8 @@ pub fn start() {
                 } else {
                     25
                 };
-                std::thread::sleep(Duration::from_secs(sleep_secs));
+                let delay = if super::performance::watching() { 2 } else { sleep_secs };
+                std::thread::park_timeout(Duration::from_secs(delay));
             }
         });
         // Primary queue worker runs on every process. When `parallel_chats` is enabled on

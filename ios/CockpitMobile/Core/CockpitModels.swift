@@ -145,6 +145,27 @@ struct ChatTurn: Identifiable, Equatable {
     var provider: String? = nil
 }
 
+struct ChatTokenUsage: Equatable {
+    let input: Int64
+    let output: Int64
+    let cache: Int64
+    let total: Int64
+}
+
+struct PerformanceSnapshot: Equatable {
+    let cpuPct: Double?
+    let gpuPct: Double?
+    let ramUsedPct: Double?
+    let ramUsedGb: Double?
+    let ramFreeGb: Double?
+    let diskUsedPct: Double?
+    let diskFreeGb: Double?
+
+    var hasAnyMetric: Bool {
+        [cpuPct, gpuPct, ramUsedPct, ramUsedGb, ramFreeGb, diskUsedPct, diskFreeGb].contains { $0 != nil }
+    }
+}
+
 struct ChatThread: Identifiable, Equatable {
     let id: String
     let title: String
@@ -155,6 +176,7 @@ struct ChatThread: Identifiable, Equatable {
     let queued: Int
     let model: String
     let turns: [ChatTurn]
+    var tokenUsage: ChatTokenUsage? = nil
     var modelId: String? = nil
     var modelLabel: String? = nil
     var modelAuto: Bool? = nil

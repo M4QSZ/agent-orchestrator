@@ -113,6 +113,16 @@ struct RightPanelDrawerView: View {
                         ) {
                             closePanel { store.showUsageSheet = true }
                         }
+
+                        panelCard(
+                            icon: "cpu",
+                            title: uiText("Session & performance", "Sesión y rendimiento"),
+                            subtitle: uiText("Chat tokens, CPU, GPU, RAM & disk", "Tokens del chat, CPU, GPU, RAM y disco"),
+                            badge: nil,
+                            badgeActive: false
+                        ) {
+                            closePanel { store.showPerformanceSheet = true }
+                        }
                     }
 
                     panelCard(

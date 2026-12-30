@@ -1,5 +1,6 @@
 //! Caché de proyección y estado virtualizado (`gpui::ListState`) para la barra lateral.
 
+mod attention;
 mod build;
 mod render;
 mod render_more;

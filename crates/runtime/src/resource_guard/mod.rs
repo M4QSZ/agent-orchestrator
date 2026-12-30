@@ -5,6 +5,8 @@
 //! Windows, Linux y macOS mediante `sysinfo`.
 
 mod host_limits;
+mod performance;
+pub use performance::performance_snapshot;
 mod metrics;
 mod process_helpers;
 mod processes;

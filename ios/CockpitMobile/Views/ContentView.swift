@@ -305,6 +305,9 @@ struct ContentView: View {
         .sheet(isPresented: $store.showUsageSheet) {
             UsageSheetView().environmentObject(store)
         }
+        .sheet(isPresented: $store.showPerformanceSheet) {
+            PerformanceSheetView().environmentObject(store)
+        }
         .sheet(isPresented: $store.showModifiedFilesSheet) {
             ModifiedFilesSheetView().environmentObject(store)
         }

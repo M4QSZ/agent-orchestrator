@@ -497,6 +497,12 @@ impl Remote {
                 json!({"error":"hilo no encontrado"}),
             ));
         }
+        if path == "/v1/performance" {
+            if device(&self.lock_state(), token).is_none() {
+                return Some(reply(StatusCode::UNAUTHORIZED, json!({"error":"emparejamiento requerido"})));
+            }
+            return Some(reply(StatusCode::OK, json!(crate::resource_guard::performance_snapshot())));
+        }
         if path == "/v1/hello" {
             let state = self.lock_state();
             return Some(match device(&state, token) {

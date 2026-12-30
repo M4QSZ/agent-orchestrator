@@ -33,7 +33,7 @@ async function closeTopLayer(dlg){
 }
 
 /* Wire modal dialogs (closedby Safari fallback + smooth cancel + returnValue reset) */
-const modalDialogs=[$("diffDialog"),$("lightboxDialog"),$("docDialog"),$("assistantDialog")];
+const modalDialogs=[$("rightPanelDlg"),$("diffDialog"),$("lightboxDialog"),$("docDialog"),$("assistantDialog")];
 for(const dlg of modalDialogs){
   dlg.addEventListener("cancel",e=>{
     if(e.cancelable){ e.preventDefault(); closeTopLayer(dlg); }
@@ -57,7 +57,11 @@ if(!("closedBy" in HTMLDialogElement.prototype)){
 
 /* Navigation drawer controller — modern-web-guidance navigation-drawer */
 const drawer=$("drawer"), drawerOpen=$("drawerOpen"), drawerClose=$("drawerClose");
-const drawerTriggers=[drawerOpen,$("titleBtn"),$("transportBtn"),$("aiPill")];
+for(const btn of [$("transportBtn"),$("sessionFootBtn")]){
+  btn.setAttribute("aria-haspopup","dialog");
+  btn.setAttribute("aria-controls","rightPanelDlg");
+}
+const drawerTriggers=[drawerOpen,$("titleBtn"),$("aiPill")];
 for(const btn of drawerTriggers){
   btn.setAttribute("aria-haspopup","dialog");
   btn.setAttribute("aria-controls","drawer");

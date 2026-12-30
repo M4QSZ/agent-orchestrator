@@ -142,9 +142,10 @@ $("newChatBtn").onclick=startNewChat;
 $("newChatTopBtn").onclick=()=>{ closeTopLayer($("rightPanelDlg")); startNewChat(); };
 $("petTopBtn").onclick=()=>{ const c=currentThread(); if(c) togglePetWalk(c); };
 function openRightPanel(){
-  const m=$("rpStatusMeta");
-  if(m) m.textContent=$("sub")?.textContent||tr("Conectado","Connected");
-  if(!$("rightPanelDlg").open) $("rightPanelDlg").showModal();
+  if($("rightPanelDlg").open) return;
+  $("rightPanelDlg").showModal();
+  sessionMetrics.renderTokens(currentThread());
+  sessionMetrics.sync();
 }
 $("transportBtn").onclick=openRightPanel;
 $("rpCloseBtn").onclick=()=>closeTopLayer($("rightPanelDlg"));
@@ -192,7 +193,7 @@ $("drawerSearchToggle").onclick=()=>{
   if(open){ $("drawerSearch")?.focus(); } else { drawerSearchQuery=""; if($("drawerSearch")) $("drawerSearch").value=""; render(); }
 };
 $("draftsBtn").onclick=()=>showToast(tr("El borrador actual se guarda automáticamente en el campo de mensaje.","Your current draft is auto-saved in the composer."));
-$("sessionFootBtn").onclick=()=>{ closeDrawer(); $("rightPanelDlg").showModal(); };
+$("sessionFootBtn").onclick=()=>{ closeDrawer(); openRightPanel(); };
 (function initWallpaperWeb(){
   const KEY="cockpit_web_wallpaper_v1";
   function applyWp(dataUrl){

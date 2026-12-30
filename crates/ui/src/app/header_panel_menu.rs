@@ -11,7 +11,6 @@ impl AgentCockpitApp {
     ) -> impl IntoElement {
         let is_dark = cx.theme().is_dark();
         let pal = floating_palette(is_dark);
-        let theme_pal = crate::theme::current_palette();
         let pm = cx.theme().muted_foreground;
         let pfg = cx.theme().foreground;
         let active_dot = gpui::Hsla { alpha: 0.85, ..pfg };
@@ -176,7 +175,7 @@ impl AgentCockpitApp {
         let menu_scroll_bar = menu_scroll.clone();
 
         v_flex()
-            .size_full()
+            .w_full().max_h(gpui::relative(1.0))
             .min_w_0()
             .min_h_0()
             .child(
@@ -187,8 +186,6 @@ impl AgentCockpitApp {
                     .px_3()
                     .items_center()
                     .justify_between()
-                    .border_b_1()
-                    .border_color(theme_pal.hairline)
                     .child(
                         h_flex()
                             .min_w_0()
@@ -232,14 +229,13 @@ impl AgentCockpitApp {
             .child(
                 div()
                     .relative()
-                    .flex_1()
                     .min_h_0()
                     .w_full()
                     .child(
                         v_flex()
                             .id("header-panel-menu-scroll")
                             .track_scroll(&menu_scroll)
-                            .size_full()
+                            .w_full().max_h(gpui::relative(1.0))
                             .overflow_y_scroll()
                             .px_2p5()
                             .py_2()
@@ -251,7 +247,7 @@ impl AgentCockpitApp {
                             .child(panel_row(
                                 "rp-menu-usage",
                                 LucideIconName::Zap,
-                                crate::i18n::tr(lang, "Session & quotas", "Sesión y cuotas").into(),
+                                crate::i18n::tr(lang, "Session & performance", "Sesión y rendimiento").into(),
                                 (usage_badge_tokens > 0)
                                     .then(|| fmt_tokens(usage_badge_tokens)),
                                 usage_active,
@@ -441,7 +437,7 @@ impl AgentCockpitApp {
                                 ))
                             })
                             .when(disp.dev_panels_and_bugs || has_turns || active_wt.is_some(), |col| {
-                                col.child(menu_divider(is_dark))
+                                col
                                     .child(menu_section_header(crate::i18n::t("ACTIONS", "ACCIONES"), pm))
                             })
                             .when(disp.dev_panels_and_bugs, |col| {

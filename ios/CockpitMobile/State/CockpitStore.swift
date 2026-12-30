@@ -234,6 +234,7 @@ final class CockpitStore: ObservableObject {
     @Published var showThemePickerSheet = false
     @Published var showCloudAccountSheet = false
     @Published var showUsageSheet = false
+    @Published var showPerformanceSheet = false
     @Published var showModifiedFilesSheet = false
     @Published var showManualPairingSheet = false
     @Published var manualPrefillUrl = ""
@@ -1432,6 +1433,26 @@ final class CockpitStore: ObservableObject {
         let identifier = (threadId?.isEmpty == false) ? "cockpit.thread.\(threadId!)" : UUID().uuidString
         let req = UNNotificationRequest(identifier: identifier, content: content, trigger: nil)
         UNUserNotificationCenter.current().add(req)
+    }
+
+    func fetchPerformance() async -> PerformanceSnapshot? {
+        guard let target = node,
+              let raw = try? await transport.callNode(target: target, path: "/v1/performance") else {
+            return nil
+        }
+        func optDouble(_ key: String) -> Double? {
+            guard let v = (raw[key] as? NSNumber)?.doubleValue, v.isFinite, v >= 0 else { return nil }
+            return v
+        }
+        return PerformanceSnapshot(
+            cpuPct: optDouble("cpu_pct"),
+            gpuPct: optDouble("gpu_pct"),
+            ramUsedPct: optDouble("ram_used_pct"),
+            ramUsedGb: optDouble("ram_used_gb"),
+            ramFreeGb: optDouble("ram_free_gb"),
+            diskUsedPct: optDouble("disk_used_pct"),
+            diskFreeGb: optDouble("disk_free_gb")
+        )
     }
 
     func loadLiveDiff() {

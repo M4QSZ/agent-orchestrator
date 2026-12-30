@@ -36,7 +36,7 @@ async fn browser_chat_round_trip() {
                         let server = server.clone();
                         async move {
                             let result = match req.uri().path() {
-                                "/" | "/v1/pair" | "/v1/state" | "/v1/prompt" | "/v1/logout" => {
+                                "/" | "/v1/pair" | "/v1/state" | "/v1/performance" | "/v1/prompt" | "/v1/logout" => {
                                     server.route(req, addr.ip()).await
                                 }
                                 "/favicon.ico" => reply(StatusCode::NO_CONTENT, Value::Null),
@@ -136,6 +136,13 @@ fn exercise(origin: &str, code: String, thread: AgentId) {
     );
     let auth = format!("Bearer {}", session["token"].as_str().unwrap());
     let state = || req("GET", "/v1/state").set("Authorization", &auth);
+    let performance = || req("GET", "/v1/performance");
+    assert!(matches!(performance().call(), Err(ureq::Error::Status(401, _))));
+    let sample = parse(performance().set("Authorization", &auth).call().unwrap());
+    assert!(sample["cpu_pct"].is_number());
+    assert!(sample["ram_used_pct"].is_number());
+    assert!(sample.get("disk_used_pct").is_some());
+    assert!(sample.get("gpu_pct").is_some());
     let first = state().call().unwrap();
     let etag = first.header("ETag").unwrap().to_owned();
     assert_eq!(parse(first)["active"], json!(thread));

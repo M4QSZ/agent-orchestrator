@@ -253,6 +253,7 @@ impl AgentCockpitApp {
                         running: bool,
                         needs_attention: Option<String>,
                         queued: usize,
+                        usage: [u64; 4],
                         turns: Vec<TurnSnap>,
                     }
                     struct ModelSnap {
@@ -501,7 +502,7 @@ impl AgentCockpitApp {
                                             .into_iter()
                                             .rev()
                                             .collect(),
-                                        tokens: turn.usage.total(),
+                                        tokens: turn.usage.total_for(turn.kind),
                                         usage_input: turn.usage.input,
                                         usage_output: turn.usage.output,
                                         usage_cache: turn.usage.cache,
@@ -562,6 +563,16 @@ impl AgentCockpitApp {
                             );
                             ThreadSnap {
                                 id: thread.id,
+                                // Preserve totals even when the web transcript is truncated.
+                                usage: thread.turns.iter().filter(|turn| !turn.is_user)
+                                    .fold([0u64; 4], |mut sum, turn| {
+                                        let u = &turn.usage;
+                                        sum[0] += u.input;
+                                        sum[1] += u.output;
+                                        sum[2] += u.cache;
+                                        sum[3] += u.total_for(turn.kind);
+                                        sum
+                                    }),
                                 title: clean_remote_thread_title(&thread.title, &thread.turns),
                                 assistant,
                                 pinned: thread.pinned,
@@ -815,6 +826,12 @@ impl AgentCockpitApp {
                                     serde_json::json!({
                                         "id": thread.id,
                                         "title": thread.title,
+                                        "token_usage": {
+                                            "input": thread.usage[0],
+                                            "output": thread.usage[1],
+                                            "cache": thread.usage[2],
+                                            "total": thread.usage[3],
+                                        },
                                         "assistant": assistant.as_ref().map(|b| b.display_name.as_str()),
                                         "assistant_order": assistant.as_ref().and_then(|b| b.order),
                                         "assistant_accent": assistant.as_ref().map(|b| format!("#{:06x}", b.accent_rgb)),
