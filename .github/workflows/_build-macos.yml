@@ -1,0 +1,199 @@
+name: Build macOS & iOS Release
+
+on:
+  workflow_call:
+    inputs:
+      runner:
+        description: "GitHub-hosted macOS arm64 runner label (e.g. macos-latest or macos-15)"
+        required: true
+        type: string
+      ref:
+        description: "Git ref or tag to check out"
+        required: true
+        type: string
+      release_tag:
+        description: "Release tag (e.g. v0.2.258) for Info.plist version"
+        required: false
+        type: string
+        default: ""
+      artifact_suffix:
+        description: "Optional suffix to keep fallback artifact names unique"
+        required: false
+        type: string
+        default: ""
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: ${{ inputs.runner }}
+    env:
+      COPYFILE_DISABLE: "1"
+      GENERATE_SOURCEMAP: "false"
+      CARGO_PROFILE_RELEASE_DEBUG: "0"
+      CARGO_PROFILE_RELEASE_STRIP: symbols
+      CARGO_PROFILE_RELEASE_LTO: "off"
+      CARGO_PROFILE_RELEASE_CODEGEN_UNITS: "32"
+      CARGO_INCREMENTAL: "0"
+      RELEASE_TAG: ${{ inputs.release_tag }}
+      COCKPIT_LICENSE_PUBKEY_HEX: ${{ vars.COCKPIT_LICENSE_PUBKEY_HEX }}
+      COCKPIT_BILLING_URL: ${{ vars.COCKPIT_BILLING_URL }}
+      COCKPIT_MANAGED_RELAY_URL: ${{ vars.COCKPIT_MANAGED_RELAY_URL || 'https://cockpit-relay.maqzdev.workers.dev' }}
+      COCKPIT_SUPABASE_URL: ${{ vars.COCKPIT_SUPABASE_URL }}
+      COCKPIT_SUPABASE_KEY: ${{ vars.COCKPIT_SUPABASE_KEY }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ inputs.ref }}
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Check clean inputs and scrub metadata
+        shell: bash
+        run: |
+          python -B scripts/release_env.py
+          python -B scripts/test_release_package.py
+          python -B scripts/test_release_notes.py
+
+      - name: Install Rust stable
+        uses: dtolnay/rust-toolchain@stable
+
+      - name: Cache Cargo registry & release build artifacts
+        uses: Swatinem/rust-cache@v2
+        with:
+          shared-key: "release-fast"
+          cache-on-failure: true
+
+      - name: Build release binary
+        run: cargo build --locked --release -p orchestrator-ui -p orchestrator-runtime -p cockpit-cli-shims --bin orchestrator-ui --bin cockpit-mcp --bin cockpit-exec
+
+      - name: Package Cockpit app, DMG, and tarball (macOS)
+        shell: bash
+        run: |
+          VERSION=$(node -p "require('./package.json').version")
+          if [[ -n "$RELEASE_TAG" ]]; then
+            VERSION="${RELEASE_TAG#v}"
+          fi
+
+          stage="dist/Cockpit-macos-arm64"
+          app="$stage/Cockpit.app"
+          package_tmp="$(mktemp -d "$RUNNER_TEMP/cockpit-package.XXXXXX")"
+          trap 'rm -rf "$package_tmp"' EXIT
+          iconset="$package_tmp/Cockpit.iconset"
+          dmg_stage="$package_tmp/dmg"
+          mkdir -p "$app/Contents/MacOS" "$app/Contents/Resources" "$iconset" "$dmg_stage"
+          cp target/release/orchestrator-ui "$stage/orchestrator-ui"
+          cp target/release/cockpit-mcp "$stage/cockpit-mcp"
+          cp target/release/cockpit-exec "$stage/cockpit-exec"
+          cp target/release/orchestrator-ui "$app/Contents/MacOS/Cockpit"
+          cp target/release/cockpit-mcp "$app/Contents/MacOS/cockpit-mcp"
+          cp target/release/cockpit-exec "$app/Contents/MacOS/cockpit-exec"
+          chmod +x "$stage/orchestrator-ui" "$stage/cockpit-mcp" "$stage/cockpit-exec" "$app/Contents/MacOS/Cockpit" "$app/Contents/MacOS/cockpit-mcp" "$app/Contents/MacOS/cockpit-exec"
+          python scripts/release_package.py stage "$stage"
+          cp -R "$stage/scripts" "$app/Contents/Resources/scripts"
+          cat > "$app/Contents/Info.plist" <<'EOF'
+          <?xml version="1.0" encoding="UTF-8"?>
+          <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+          <plist version="1.0">
+          <dict>
+            <key>CFBundleName</key><string>Cockpit</string>
+            <key>CFBundleDisplayName</key><string>Cockpit</string>
+            <key>CFBundleIdentifier</key><string>com.m4qsz.cockpit</string>
+            <key>CFBundleExecutable</key><string>Cockpit</string>
+            <key>CFBundleIconFile</key><string>Cockpit</string>
+            <key>CFBundlePackageType</key><string>APPL</string>
+            <key>NSHighResolutionCapable</key><true/>
+            <key>NSAppSleepDisabled</key><true/>
+            <key>NSAppTransportSecurity</key>
+            <dict>
+              <key>NSAllowsLocalNetworking</key><true/>
+              <key>NSAllowsArbitraryLoadsInWebContent</key><true/>
+            </dict>
+          </dict>
+          </plist>
+          EOF
+          bash scripts/localize-macos.sh "$app/Contents"
+          plutil -insert CFBundleVersion -string "$VERSION" "$app/Contents/Info.plist"
+          plutil -insert CFBundleShortVersionString -string "$VERSION" "$app/Contents/Info.plist"
+          plutil -lint "$app/Contents/Info.plist"
+
+          icon_source="crates/ui/assets/cockpit-icon-512.png"
+          # Apple's 32-point Retina icon provides the 64x64 pixel image.
+          for size in 16 32 128 256 512; do
+            sips -z "$size" "$size" "$icon_source" --out "$iconset/icon_${size}x${size}.png"
+            retina=$((size * 2))
+            sips -z "$retina" "$retina" "$icon_source" --out "$iconset/icon_${size}x${size}@2x.png"
+          done
+          python scripts/release_assets.py "$iconset"
+          iconutil -c icns "$iconset" -o "$app/Contents/Resources/Cockpit.icns"
+
+          python scripts/release_assets.py "$app/Contents/Resources"
+          sips -g pixelWidth "$app/Contents/Resources/Cockpit.icns"
+          xattr -cr "$stage"
+          codesign --force --deep --sign - "$app"
+          codesign --verify --deep --strict "$app"
+          python scripts/release_package.py pack "$stage" dist/Cockpit-macos-arm64.tar.gz
+
+          ditto --noextattr --norsrc --noacl "$app" "$dmg_stage/Cockpit.app"
+          ln -s /Applications "$dmg_stage/Applications"
+          sudo chown -Rh 0:0 "$dmg_stage"
+          trap 'sudo chown -Rh "$(id -u):$(id -g)" "$dmg_stage" && rm -rf "$package_tmp"' EXIT
+          sudo hdiutil create -anyowners -srcowners any -fs HFS+ -volname "Cockpit" -srcfolder "$dmg_stage" -ov -format UDZO dist/Cockpit-macos-arm64.dmg
+          python scripts/release_package.py verify dist/Cockpit-macos-arm64.dmg
+
+      - name: Install XcodeGen
+        env:
+          HOMEBREW_NO_AUTO_UPDATE: "1"
+          HOMEBREW_NO_INSTALL_CLEANUP: "1"
+        run: brew install xcodegen
+
+      - name: Generate Xcode project (iOS SwiftUI)
+        working-directory: ios
+        run: xcodegen generate
+
+      - name: Archive for iPhone and iPad
+        working-directory: ios
+        run: |
+          xcodebuild archive \
+            -project CockpitMobile.xcodeproj \
+            -scheme CockpitMobile \
+            -configuration Release \
+            -destination 'generic/platform=iOS' \
+            -archivePath "$RUNNER_TEMP/Cockpit.xcarchive" \
+            CODE_SIGNING_ALLOWED=NO GCC_GENERATE_DEBUGGING_SYMBOLS=NO STRIP_INSTALLED_PRODUCT=YES \
+            "OTHER_SWIFT_FLAGS=\$(inherited) -debug-prefix-map $GITHUB_WORKSPACE=/build/app -file-prefix-map $HOME=/build/home"
+
+      - name: Package iOS IPA for personal signing
+        shell: bash
+        run: |
+          app="$RUNNER_TEMP/Cockpit.xcarchive/Products/Applications/Cockpit.app"
+          executable=$(/usr/libexec/PlistBuddy -c 'Print :CFBundleExecutable' "$app/Info.plist")
+          test "$(/usr/libexec/PlistBuddy -c 'Print :CFBundleSupportedPlatforms:0' "$app/Info.plist")" = iPhoneOS
+          xcrun lipo "$app/$executable" -verify_arch arm64
+
+          stage=$(mktemp -d)
+          mkdir -p "$stage/Payload" dist
+          ditto --noextattr --norsrc --noacl "$app" "$stage/Payload/Cockpit.app"
+          python scripts/release_assets.py "$stage/Payload/Cockpit.app"
+          python scripts/release_package.py pack "$stage" dist/Cockpit-iOS.ipa
+          unzip -tq dist/Cockpit-iOS.ipa
+
+      - name: Upload artifacts (macOS)
+        uses: actions/upload-artifact@v4
+        with:
+          name: Cockpit-macos-arm64${{ inputs.artifact_suffix }}
+          path: |
+            dist/Cockpit-macos-arm64.dmg
+            dist/Cockpit-macos-arm64.tar.gz
+          overwrite: true
+          if-no-files-found: error
+
+      - name: Upload iOS IPA artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: Cockpit-iOS${{ inputs.artifact_suffix }}
+          path: dist/Cockpit-iOS.ipa
+          overwrite: true
+          if-no-files-found: error
