@@ -2,6 +2,10 @@
 
 All notable changes to **Cockpit (`agent-orchestrator`)** will be documented in this file.
 
+## 0.2.264 (2026-12-30)
+
+- **UI & Mobile:** Add session tokens and PC performance panel across desktop, web, Android, and iOS.
+
 ## 0.2.263 (2026-12-30)
 
 - **UI:** Editorial inline modified files row with compact review card above copy bar.
