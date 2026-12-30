@@ -13,7 +13,8 @@ const KEEP_FULL_RECENT_TURNS: usize = 4;
 const MAX_OLD_THINKING_CHARS: usize = 2_000;
 const MAX_OLD_SNIPPET_CHARS: usize = 600;
 const MAX_OLD_TOOLS: usize = 20;
-const MAX_SNAPSHOT_CACHE_THREADS: usize = 24;
+// Soportar workspaces con >100 hilos sin expulsiones LRU ni reclonado constante en cada autoguardado.
+const MAX_SNAPSHOT_CACHE_THREADS: usize = 192;
 
 struct UiFnvHasher(u64);
 

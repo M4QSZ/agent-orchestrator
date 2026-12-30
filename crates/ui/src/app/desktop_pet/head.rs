@@ -17,6 +17,8 @@ struct HeadAnimState {
 thread_local! {
     static HEAD_ANIMS: RefCell<HashMap<(EntityId, String), HeadAnimState>> =
         RefCell::new(HashMap::new());
+    static HEAD_GAZE: RefCell<HashMap<(EntityId, String), usize>> =
+        RefCell::new(HashMap::new());
 }
 
 // Keep the chosen hue on light surfaces, including the nearly white pearl.
@@ -126,14 +128,24 @@ pub(crate) fn tracking_with_pose(
     side: f32,
 ) -> AnyElement {
     let id = id.to_owned();
+    let id_for_paint = id.clone();
     let allow_tracking = pose_override.is_none_or(is_ambient_preset_pose);
     canvas(
-        move |bounds, w, cx| {
+        move |_bounds, w, cx| {
             let reduced = cx.reduce_motion();
+            let view = w.current_view();
+            // NO leer `w.mouse_position()` durante prepaint: GPUI marcaría el island de
+            // `AgentCockpitApp` con `InputReads::POINTER` y re-renderizaría toda la app en cada
+            // píxel de movimiento del cursor. Usamos el último sector guardado por `on_mouse_event`.
             let looking = if reduced || !allow_tracking {
                 4
             } else {
-                gaze(w.mouse_position(), bounds.center())
+                HEAD_GAZE.with(|cell| {
+                    cell.borrow()
+                        .get(&(view, id.clone()))
+                        .copied()
+                        .unwrap_or(4)
+                })
             };
             let pose = if reduced {
                 "paused"
@@ -147,7 +159,6 @@ pub(crate) fn tracking_with_pose(
                 LOOK[looking]
             };
             let paused = reduced || !w.is_window_active() || crate::tray::is_hidden_in_tray();
-            let view = w.current_view();
             let pic_frame = clip(&id, pose, mono, true).map(|pic| {
                 // Paint the active frame directly and schedule a timer ONLY on actual frame
                 // boundaries instead of using `gpui::img(pic)` (which invokes
@@ -170,7 +181,7 @@ pub(crate) fn tracking_with_pose(
                             .frame_delay()
                             .map(|d| d.saturating_add(Duration::from_millis(1)))
                             .unwrap_or(Duration::from_millis(120))
-                            .max(Duration::from_millis(24));
+                            .max(Duration::from_millis(50));
                         let now = Instant::now();
                         let due = now + delay;
                         let keep_existing = state
@@ -204,9 +215,20 @@ pub(crate) fn tracking_with_pose(
             }
             let center = bounds.center();
             let view = w.current_view();
+            let pet_id = id_for_paint.clone();
             w.on_mouse_event(move |e: &MouseMoveEvent, phase, _, cx| {
-                if phase == DispatchPhase::Capture && gaze(e.position, center) != looking {
-                    cx.notify(view);
+                if phase == DispatchPhase::Capture {
+                    let next = gaze(e.position, center);
+                    if next != looking {
+                        HEAD_GAZE.with(|cell| {
+                            let mut map = cell.borrow_mut();
+                            if map.len() > 24 {
+                                map.retain(|(v, _), _| *v == view);
+                            }
+                            map.insert((view, pet_id.clone()), next);
+                        });
+                        cx.notify(view);
+                    }
                 }
             });
         },

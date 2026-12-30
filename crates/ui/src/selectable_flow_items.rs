@@ -90,8 +90,8 @@ impl Element for SelectableFlowToken {
 
     fn paint(
         &mut self,
-        id: Option<&GlobalElementId>,
-        inspector_id: Option<&InspectorElementId>,
+        _id: Option<&GlobalElementId>,
+        _inspector_id: Option<&InspectorElementId>,
         bounds: Bounds<Pixels>,
         _: &mut (),
         _: &mut (),
@@ -99,14 +99,18 @@ impl Element for SelectableFlowToken {
         cx: &mut App,
     ) {
         let layout = self.styled.layout().clone();
+        // Omitir tokens cuyo `TextLayout` no fue medido/prepintado (p. ej. inline fragments)
+        // para impedir el panic `measurement has not been performed` en `range_in_layout` / `update_runs`.
+        if layout.paint_background(window, cx).is_err() {
+            return;
+        }
         if let Some((start, end)) = self.collector.snapshot(cx)
             && let Some(range) = range_in_layout(&self.text, &layout, start, end)
         {
             let color = Theme::global(cx).tokens.colors.selection;
             paint_selection_quads(&layout, range, color, window);
         }
-        self.styled
-            .paint(id, inspector_id, bounds, &mut (), &mut (), window, cx);
+        let _ = layout.paint_foreground(window, cx);
         let mut data = self.collector.0.borrow_mut();
         data.runs.push(
             TextSelectionRun::new(self.text.clone(), layout.clone(), bounds)

@@ -254,6 +254,8 @@ pub(super) fn handle_self_rebuild(args: &Value) -> Value {
             "-p",
             "orchestrator-core",
             "-p",
+            "cockpit-predictive",
+            "-p",
             "orchestrator-runtime",
             "--lib",
             "-j",

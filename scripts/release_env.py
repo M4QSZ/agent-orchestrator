@@ -27,8 +27,10 @@ flags = []
 for root, target in roots.items():
     for prefix in sorted({str(root), root.as_posix()}):
         flags.append(f"--remap-path-prefix={prefix}={target}")
+existing_rustflags = os.environ.get("RUSTFLAGS", "").strip()
+merged_rustflags = " ".join([existing_rustflags, *flags]).strip()
 with open(os.environ["GITHUB_ENV"], "a", encoding="utf-8") as out:
-    print("RUSTFLAGS=" + " ".join(flags), file=out)
+    print("RUSTFLAGS=" + merged_rustflags, file=out)
     if os.name != "nt":
         flags = " ".join(f"-ffile-prefix-map={p}={t}" for p, t in roots.items())
         print("CFLAGS=" + flags, file=out)

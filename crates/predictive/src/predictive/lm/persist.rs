@@ -12,7 +12,7 @@ use super::ingest::ingest_user_text;
 use super::langid::Lang;
 use super::store::{NextCount, NgramStore};
 use crate::autocomplete_usage::AutocompleteUsage;
-use crate::workspace_state::atomic_write_bytes;
+use crate::io_support::atomic_write_bytes;
 
 const MAGIC: &[u8; 4] = b"CKLM";
 const VERSION_V1: u8 = 1;

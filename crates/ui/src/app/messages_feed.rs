@@ -20,12 +20,17 @@ impl AgentCockpitApp {
             thread.turns.iter().rposition(|t| t.is_user)
         };
         let view = cx.entity().clone();
+        // Capturar `logical_scroll_top` ANTES de entrar en `gpui::list`: durante la evaluación
+        // del closure, `ListState.0` (`RefCell`) está prestado mutably por GPUI y volver a
+        // llamarlo dentro de `render_single_chat_turn` provocaba `already mutably borrowed`.
+        let vis_top = self.chat_list_state.logical_scroll_top().item_ix;
 
         gpui::list(self.chat_list_state.clone(), move |turn_ix, _window, cx| {
             view.update(cx, |this, cx| {
                 this.render_single_chat_turn(
                     thread_id,
                     turn_ix,
+                    vis_top,
                     last_user_turn_ix,
                     left_gutter,
                     right_gutter,
@@ -45,6 +50,7 @@ impl AgentCockpitApp {
         &mut self,
         thread_id: ThreadId,
         turn_ix: usize,
+        vis_top: usize,
         last_user_turn_ix: Option<usize>,
         left_gutter: f32,
         right_gutter: f32,
@@ -80,7 +86,6 @@ impl AgentCockpitApp {
                 .filter(|t| t.markdown_state.is_some())
                 .count();
             if hydrated_count > 40 {
-                let vis_top = self.chat_list_state.logical_scroll_top().item_ix;
                 let keep_lo = vis_top.min(turn_ix).saturating_sub(16);
                 let keep_hi = turn_ix
                     .max(vis_top.saturating_add(24))

@@ -1,4 +1,5 @@
 //! Auto-actualizador nativo en Rust (`orchestrator-ui --apply-update` / `cockpit-mcp --apply-update`).
+// cockpit-size: Native self-update CLI orchestrates build locks, process replacement, rollback, and relaunch atomically.
 //!
 //! Sustituye por completo `scripts/apply-self-update.ps1`: elimina PowerShell en runtime,
 //! bloqueos de ExecutionPolicy/antivirus y flashes de consola, y unifica Windows, macOS y Linux.
@@ -439,6 +440,8 @@ pub fn run_self_update_cli(args: &[String]) -> i32 {
             "test",
             "-p",
             "orchestrator-core",
+            "-p",
+            "cockpit-predictive",
             "-p",
             "orchestrator-runtime",
             "--lib",

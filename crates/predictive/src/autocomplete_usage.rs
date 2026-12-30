@@ -11,8 +11,7 @@ use std::time::{SystemTime, UNIX_EPOCH};
 
 use serde::{Deserialize, Serialize};
 
-use crate::skills::app_data_dir;
-use crate::workspace_state::atomic_write_bytes;
+use crate::io_support::{app_data_dir, atomic_write_bytes};
 
 mod completion;
 mod continuation;

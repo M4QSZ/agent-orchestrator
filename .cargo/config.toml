@@ -3,11 +3,11 @@
 
 [alias]
 # Verificación rápida sin tocar GPUI (ideal al editar lógica de negocio)
-c-core = "check -p orchestrator-core -p orchestrator-runtime"
+c-core = "check -p orchestrator-core -p cockpit-predictive -p orchestrator-runtime"
 # Verificación completa de la UI sin generar binario final
-c-ui = "check -p orchestrator-ui"
-# Pruebas unitarias rápidas de core + runtime
-t-fast = "test -p orchestrator-core -p orchestrator-runtime --lib"
+c-ui = "check -p orchestrator-ui --tests"
+# Pruebas unitarias rápidas de core + predictive + runtime
+t-fast = "test -p orchestrator-core -p cockpit-predictive -p orchestrator-runtime --lib"
 # Compilación release rápida para pruebas locales (sin LTO lento)
 build-fast = "build --profile release-fast -p orchestrator-ui"
 

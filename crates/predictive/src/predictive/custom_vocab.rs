@@ -10,8 +10,7 @@ use std::sync::{OnceLock, RwLock};
 use std::time::{Duration, Instant, SystemTime};
 
 use crate::autocomplete_usage::fold_spanish;
-use crate::skills::app_data_dir;
-use crate::workspace_state::atomic_write_bytes;
+use crate::io_support::{app_data_dir, atomic_write_bytes};
 
 const MAX_CUSTOM_WORDS: usize = 4_096;
 const STAT_REFRESH_INTERVAL: Duration = Duration::from_secs(2);

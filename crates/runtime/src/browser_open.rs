@@ -17,37 +17,60 @@ pub(crate) fn validate_http_url(raw: &str) -> Result<&str, String> {
 
 #[cfg(target_os = "windows")]
 pub fn open_url(url: &str) -> Result<(), String> {
-    let url = validate_http_url(url)?;
-    // Usar Win32 ShellExecuteW directamente evita el bug clásico de `explorer.exe <url>` donde
-    // URLs largas con `?`, `&`, `=` o `%` (como OAuth PKCE) abren el Explorador de archivos.
-    #[link(name = "shell32")]
-    unsafe extern "system" {
-        fn ShellExecuteW(
-            hwnd: isize,
-            lp_operation: *const u16,
-            lp_file: *const u16,
-            lp_parameters: *const u16,
-            lp_directory: *const u16,
-            n_show_cmd: i32,
-        ) -> isize;
-    }
-    let op: Vec<u16> = "open\0".encode_utf16().collect();
-    let target: Vec<u16> = url.encode_utf16().chain(std::iter::once(0)).collect();
-    let rc = unsafe {
-        ShellExecuteW(
-            0,
-            op.as_ptr(),
-            target.as_ptr(),
-            std::ptr::null(),
-            std::ptr::null(),
-            1, // SW_SHOWNORMAL
-        )
-    };
-    if rc > 32 {
-        Ok(())
-    } else {
-        Err(format!("No se pudo abrir el navegador (ShellExecuteW={rc})."))
-    }
+    let url = validate_http_url(url)?.to_owned();
+    // Ejecutar `ShellExecuteW` en un hilo propio con COM STA (nunca en el hilo UI de GPUI):
+    // 1. Evita el bug de `explorer.exe <url>` con query strings OAuth largas (`?`, `&`, `=`, `%`).
+    // 2. Evita que el bucle modal Win32 (`DispatchMessageW`) dentro de `ShellExecuteW` re-entre
+    //    en `window_procedure` mientras `AppCell` está prestado (abort no recuperable).
+    // 3. Evita bloquear el renderizado de la UI mientras el navegador responde.
+    std::thread::Builder::new()
+        .name("cockpit-open-url".into())
+        .spawn(move || {
+            #[link(name = "ole32")]
+            unsafe extern "system" {
+                fn CoInitializeEx(pv_reserved: *const core::ffi::c_void, dw_co_init: u32) -> i32;
+                fn CoUninitialize();
+            }
+            #[link(name = "shell32")]
+            unsafe extern "system" {
+                fn ShellExecuteW(
+                    hwnd: isize,
+                    lp_operation: *const u16,
+                    lp_file: *const u16,
+                    lp_parameters: *const u16,
+                    lp_directory: *const u16,
+                    n_show_cmd: i32,
+                ) -> isize;
+            }
+            const COINIT_APARTMENTTHREADED: u32 = 0x2;
+            const COINIT_DISABLE_OLE1DDE: u32 = 0x4;
+            let com_hr = unsafe {
+                CoInitializeEx(
+                    std::ptr::null(),
+                    COINIT_APARTMENTTHREADED | COINIT_DISABLE_OLE1DDE,
+                )
+            };
+            let op: Vec<u16> = "open\0".encode_utf16().collect();
+            let target: Vec<u16> = url.encode_utf16().chain(std::iter::once(0)).collect();
+            let rc = unsafe {
+                ShellExecuteW(
+                    0,
+                    op.as_ptr(),
+                    target.as_ptr(),
+                    std::ptr::null(),
+                    std::ptr::null(),
+                    1, // SW_SHOWNORMAL
+                )
+            };
+            if com_hr >= 0 {
+                unsafe { CoUninitialize() };
+            }
+            if rc <= 32 {
+                tracing::warn!("ShellExecuteW failed to open URL (rc={rc})");
+            }
+        })
+        .map(|_| ())
+        .map_err(|e| format!("No se pudo abrir el navegador en segundo plano: {e}"))
 }
 
 #[cfg(any(target_os = "linux", test))]

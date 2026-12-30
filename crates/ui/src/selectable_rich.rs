@@ -102,6 +102,12 @@ impl SelectableStyledText {
             on_open_link,
         }
     }
+
+    /// Variante ligera sin resaltados ni enlaces, inmune a layouts sin medir y sin allocs
+    /// de `selected_text()` cuando no hay selección activa.
+    pub(crate) fn plain(id: impl Into<ElementId>, text: impl Into<SharedString>) -> Self {
+        Self::new(id, text, Vec::new(), Vec::new(), None)
+    }
 }
 
 struct SelectableStyledState {
@@ -180,8 +186,8 @@ impl Element for SelectableStyledText {
 
     fn paint(
         &mut self,
-        global_id: Option<&GlobalElementId>,
-        inspector_id: Option<&InspectorElementId>,
+        _global_id: Option<&GlobalElementId>,
+        _inspector_id: Option<&InspectorElementId>,
         bounds: Bounds<Pixels>,
         state: &mut Self::RequestLayoutState,
         hitbox: &mut Hitbox,
@@ -189,21 +195,30 @@ impl Element for SelectableStyledText {
         cx: &mut App,
     ) {
         let layout = self.styled_text.layout().clone();
-        let before = TextSelection::selected_text(window, cx);
+        // `paint_background` devuelve `Err` sin hacer panic cuando Taffy omitió medir o
+        // prepaint el nodo (p. ej. inline fragments, contenedor oculto o ancho 0). Evita
+        // el crash `measurement has not been performed` en `TextLayout::measured()`.
+        if layout.paint_background(window, cx).is_err() {
+            return;
+        }
+        let had_selection = TextSelection::has_selection(window, cx);
+        let before = had_selection.then(|| TextSelection::selected_text(window, cx));
         let projection = state.0.update_runs(
             &[TextSelectionRun::new(self.text.clone(), layout.clone(), bounds)
                 .with_document_order(0)],
             cx,
         );
-        if before != TextSelection::selected_text(window, cx) {
+        let now_has_selection = TextSelection::has_selection(window, cx);
+        if (had_selection || now_has_selection)
+            && before.unwrap_or_default() != TextSelection::selected_text(window, cx)
+        {
             window.refresh();
         }
         let color = Theme::global(cx).tokens.colors.selection;
         for range in projection.ranges().iter().flatten().cloned() {
             paint_selection_quads(&layout, range, color, window);
         }
-        self.styled_text
-            .paint(global_id, inspector_id, bounds, &mut (), &mut (), window, cx);
+        let _ = layout.paint_foreground(window, cx);
 
         if !self.links.is_empty()
             && let Some(open_link) = self.on_open_link.clone()

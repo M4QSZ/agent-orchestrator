@@ -96,7 +96,44 @@ pub mod pinned_ais;
 pub mod pinned_rules;
 pub mod project_config;
 pub mod whatsapp;
-pub mod autocomplete_usage;
 pub mod chat_relay;
 pub mod local_history;
-pub mod predictive;
+
+pub use cockpit_predictive::autocomplete_usage;
+pub use cockpit_predictive::predictive;
+
+/// Registra los hooks de `orchestrator-runtime` (`workspace_state` + `code_intel`) dentro de
+/// `cockpit-predictive` de forma idempotente (cero dependencias circulares).
+pub fn register_predictive_hooks() {
+    cockpit_predictive::predictive::lm::backfill::register_workspace_prompt_loader(|base_dir| {
+        let mut prompts = Vec::new();
+        if let Some(state) = crate::workspace_state::load_workspace_state_in(base_dir) {
+            for thread in &state.threads {
+                if thread.trashed_at.is_some() {
+                    continue;
+                }
+                for turn in &thread.turns {
+                    if !turn.is_user {
+                        continue;
+                    }
+                    let text = turn.user_text.trim();
+                    if !text.is_empty() {
+                        prompts.push(text.to_string());
+                    }
+                }
+            }
+        }
+        prompts
+    });
+    cockpit_predictive::predictive::entities::register_symbol_signature_extractor(|path, source| {
+        if !crate::code_intel::is_skeleton_supported(path) {
+            return None;
+        }
+        Some(
+            crate::code_intel::symbol_ranges_for_file(path, source)
+                .into_iter()
+                .map(|span| span.signature)
+                .collect(),
+        )
+    });
+}

@@ -57,6 +57,15 @@ pub fn plan_for_files(files: &[String]) -> RtsPlan {
             } else {
                 cmds.insert(format!("cargo test -p orchestrator-runtime --lib {mod_name}"));
             }
+        } else if let Some(rest) = norm.strip_prefix("crates/predictive/src/")
+            && let Some(stem) = rest.strip_suffix(".rs")
+        {
+            let mod_name = stem.split('/').next().unwrap_or(stem);
+            if matches!(mod_name, "lib" | "main" | "mod") {
+                cmds.insert("cargo test -p cockpit-predictive --lib".to_string());
+            } else {
+                cmds.insert(format!("cargo test -p cockpit-predictive --lib {mod_name}"));
+            }
         } else if let Some(rest) = norm.strip_prefix("crates/core/src/")
             && let Some(stem) = rest.strip_suffix(".rs")
         {

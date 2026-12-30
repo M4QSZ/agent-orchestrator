@@ -6,7 +6,7 @@ use std::collections::HashSet;
 use std::path::{Path, PathBuf};
 
 use crate::autocomplete_usage::{fold_spanish, is_stopword_pub};
-use crate::code_intel::{is_skeleton_supported, symbol_ranges_for_file};
+pub use symbols::register_symbol_signature_extractor;
 
 mod files;
 mod matching;

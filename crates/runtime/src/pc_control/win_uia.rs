@@ -117,7 +117,7 @@ fn walk_uia_nodes_com(hwnd_val: usize, limit: usize) -> Result<Vec<UiControlNode
         CoCreateInstance(&CUIAutomation, None, CLSCTX_INPROC_SERVER)
             .map_err(|e| format!("No se pudo crear IUIAutomation COM: {e}"))?
     };
-    let hwnd = HWND(hwnd_val as isize);
+    let hwnd = HWND(hwnd_val as *mut core::ffi::c_void);
     let Ok(root) = (unsafe { uia.ElementFromHandle(hwnd) }) else {
         return Ok(Vec::new());
     };

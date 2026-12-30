@@ -503,6 +503,7 @@ pub(super) fn sqlite_is_authoritative(base_dir: &Path) -> bool {
 }
 
 pub fn load_workspace_state_in(base_dir: &Path) -> Option<SavedWorkspaceState> {
+    crate::register_predictive_hooks();
     let index_path = base_dir.join("workspace_index.json");
     // Nivel 0 (SQLite WAL): si `workspace.db` (o su `-wal`) existe y es autoritativo,
     // cargar directamente desde SQLite WAL.

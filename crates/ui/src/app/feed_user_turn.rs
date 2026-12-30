@@ -365,15 +365,10 @@ impl AgentCockpitApp {
                                                                     .w_full()
                                                                     .min_w_0()
                                                                     .whitespace_normal()
-                                                                    .child(
-                                                                        gpui_kit::base::SelectableText::new(
-                                                                            ("user-msg-exp-sel", turn_id),
-                                                                            wrapped,
-                                                                        )
-                                                                        .document_order(
-                                                                            crate::chat_clipboard::current_selection_order(),
-                                                                        ),
-                                                                    )
+                                                                    .child(crate::selectable_rich::SelectableStyledText::plain(
+                                                                        ("user-msg-exp-sel", turn_id),
+                                                                        wrapped,
+                                                                    ))
                                                                     .into_any_element()
                                                             };
                                                         bubble.child(
@@ -435,15 +430,10 @@ impl AgentCockpitApp {
                                                                     .w_full()
                                                                     .min_w_0()
                                                                     .whitespace_normal()
-                                                                    .child(
-                                                                        gpui_kit::base::SelectableText::new(
-                                                                            ("user-msg-prev-sel", turn_id),
-                                                                            wrapped,
-                                                                        )
-                                                                        .document_order(
-                                                                            crate::chat_clipboard::current_selection_order(),
-                                                                        ),
-                                                                    ),
+                                                                    .child(crate::selectable_rich::SelectableStyledText::plain(
+                                                                        ("user-msg-prev-sel", turn_id),
+                                                                        wrapped,
+                                                                    )),
                                                             )
                                                         }
                                                     }

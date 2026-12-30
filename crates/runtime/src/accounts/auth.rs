@@ -1,5 +1,6 @@
 //! Flujos de inicio/cierre de sesión OAuth cancelables en segundo plano sin consola visible
 //! para Claude Code, Codex CLI, Antigravity y OpenCode / GitHub Copilot.
+// cockpit-size: Shared cancelable OAuth PTY runner, provider login parsers, and clipboard helpers share tight job-state invariants.
 
 use std::io::{Read, Write};
 use std::path::{Path, PathBuf};
@@ -398,13 +399,13 @@ fn set_clipboard_text_win32(text: &str) -> bool {
             };
             let ptr = GlobalLock(hmem);
             if ptr.is_null() {
-                let _ = GlobalFree(hmem);
+                let _ = GlobalFree(Some(hmem));
                 return false;
             }
             std::ptr::copy_nonoverlapping(wide.as_ptr() as *const c_void, ptr, byte_len);
             let _ = GlobalUnlock(hmem);
-            if SetClipboardData(CF_UNICODETEXT, HANDLE(hmem.0 as isize)).is_err() {
-                let _ = GlobalFree(hmem);
+            if SetClipboardData(CF_UNICODETEXT, Some(HANDLE(hmem.0))).is_err() {
+                let _ = GlobalFree(Some(hmem));
                 return false;
             }
             true

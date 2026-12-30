@@ -108,13 +108,10 @@ impl AgentCockpitApp {
                                 .text_xs()
                                 .text_color(muted)
                                 .whitespace_normal()
-                                .child(
-                                    gpui_kit::base::SelectableText::new(
-                                        ("think-sel", turn.id),
-                                        soft_wrap_long_tokens(&turn.thinking_text),
-                                    )
-                                    .document_order(crate::chat_clipboard::current_selection_order()),
-                                ),
+                                .child(crate::selectable_rich::SelectableStyledText::plain(
+                                    ("think-sel", turn.id),
+                                    soft_wrap_long_tokens(&turn.thinking_text),
+                                )),
                         ),
                 )
             })
@@ -161,13 +158,10 @@ impl AgentCockpitApp {
                                 .text_size(ui_px(11.))
                                 .text_color(muted)
                                 .whitespace_normal()
-                                .child(
-                                    gpui_kit::base::SelectableText::new(
-                                        ("analyzed-file-sel", turn.id.wrapping_mul(1024).wrapping_add(f_ix)),
-                                        soft_wrap_long_tokens(&format!("• {p}")),
-                                    )
-                                    .document_order(crate::chat_clipboard::current_selection_order()),
-                                )
+                                .child(crate::selectable_rich::SelectableStyledText::plain(
+                                    ("analyzed-file-sel", turn.id.wrapping_mul(1024).wrapping_add(f_ix)),
+                                    soft_wrap_long_tokens(&format!("• {p}")),
+                                ))
                         })),
                 )
             })

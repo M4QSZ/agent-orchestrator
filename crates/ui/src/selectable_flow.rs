@@ -292,7 +292,8 @@ impl Element for SelectableFlowBlock {
             data.runs.clear();
             data.parts.clear();
         }
-        let before = TextSelection::selected_text(window, cx);
+        let had_selection = TextSelection::has_selection(window, cx);
+        let before = had_selection.then(|| TextSelection::selected_text(window, cx));
         self.content.paint(window, cx);
         let (runs, parts) = {
             let data = self.collector.0.borrow();
@@ -300,7 +301,10 @@ impl Element for SelectableFlowBlock {
         };
         *state.parts_cell.borrow_mut() = parts;
         let _ = state.handle.update_runs(&runs, cx);
-        if before != TextSelection::selected_text(window, cx) {
+        let now_has_selection = TextSelection::has_selection(window, cx);
+        if (had_selection || now_has_selection)
+            && before.unwrap_or_default() != TextSelection::selected_text(window, cx)
+        {
             window.refresh();
         }
     }

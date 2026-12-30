@@ -939,10 +939,10 @@ pub(crate) fn render_selectable_text_with_flat_emojis(
             .whitespace_normal()
             .text_size(px(size_px))
             .text_color(text_color)
-            .child(
-                gpui_kit::base::SelectableText::new(id, text.to_owned())
-                    .document_order(crate::chat_clipboard::current_selection_order()),
-            )
+            .child(crate::selectable_rich::SelectableStyledText::plain(
+                id,
+                text.to_owned(),
+            ))
             .into_any_element();
     }
 

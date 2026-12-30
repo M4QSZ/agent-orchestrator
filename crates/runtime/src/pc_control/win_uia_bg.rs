@@ -134,7 +134,10 @@ pub(super) fn try_uia_background_act_on_node(
     let _com = ComGuard::init().ok()?;
     let uia: IUIAutomation =
         unsafe { CoCreateInstance(&CUIAutomation, None, CLSCTX_INPROC_SERVER).ok()? };
-    let root = unsafe { uia.ElementFromHandle(HWND(hwnd_val as isize)).ok()? };
+    let root = unsafe {
+        uia.ElementFromHandle(HWND(hwnd_val as *mut core::ffi::c_void))
+            .ok()?
+    };
     let cond = unsafe { uia.CreateTrueCondition().ok()? };
     let all = unsafe { root.FindAll(TreeScope_Descendants, &cond).ok()? };
     let count = unsafe { all.Length().unwrap_or(0) }.min(2_000);
@@ -225,7 +228,10 @@ pub(super) fn try_uia_background_act(
     let _com = ComGuard::init().ok()?;
     let uia: IUIAutomation =
         unsafe { CoCreateInstance(&CUIAutomation, None, CLSCTX_INPROC_SERVER).ok()? };
-    let root = unsafe { uia.ElementFromHandle(HWND(hwnd_val as isize)).ok()? };
+    let root = unsafe {
+        uia.ElementFromHandle(HWND(hwnd_val as *mut core::ffi::c_void))
+            .ok()?
+    };
     let cond = unsafe { uia.CreateTrueCondition().ok()? };
     let all = unsafe { root.FindAll(TreeScope_Descendants, &cond).ok()? };
     let count = unsafe { all.Length().unwrap_or(0) }.min(2_000);

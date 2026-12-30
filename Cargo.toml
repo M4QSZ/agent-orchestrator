@@ -1,6 +1,7 @@
 [workspace]
 members = [
     "crates/core",
+    "crates/predictive",
     "crates/cli-shims",
     "crates/runtime",
     "crates/ui",
@@ -19,6 +20,7 @@ description = "Native Rust + GPUI multi-engine AI orchestrator for desktop and m
 
 [workspace.dependencies]
 orchestrator-core = { path = "crates/core" }
+cockpit-predictive = { path = "crates/predictive" }
 orchestrator-runtime = { path = "crates/runtime" }
 
 anyhow = "1.0"

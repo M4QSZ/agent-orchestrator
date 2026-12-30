@@ -1,4 +1,5 @@
 //! Animaciones vectoriales GPU aisladas en vistas GPUI independientes y anillo de cuota.
+// cockpit-size: Shared phase-aligned animation ticker, isolated SVG micro-views, and tiny-skia ring rasterizers share one cache lifecycle.
 //!
 //! Cada animación (`orbital_arc` y `thinking_ripple`) vive dentro de un `Entity<IsolatedAnimView>`
 //! retenido por `ElementId` con propiedades compartidas en `Rc<Cell<AnimSpec>>` (cero lectura de
@@ -24,7 +25,9 @@ use gpui::{
 
 use super::tooltip::remaining_color;
 
-const SHARED_TICK_INTERVAL_MS: u64 = 16;
+// 30 FPS (33 ms) en vez de 62.5 FPS (16 ms): fluido para indicadores de 14–16 px y reduce
+// a la mitad los re-renders raíz de `AgentCockpitApp` cuando hay spinners o timeline activos.
+const SHARED_TICK_INTERVAL_MS: u64 = 33;
 
 pub(crate) fn shared_anim_elapsed_secs() -> f64 {
     anim_epoch().elapsed().as_secs_f64()

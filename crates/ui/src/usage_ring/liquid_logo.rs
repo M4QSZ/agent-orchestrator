@@ -1,11 +1,8 @@
-//! Indicador de cuota en vivo con relleno líquido animado dentro del isotipo de Cockpit.
+//! Indicador de cuota en vivo con relleno líquido dentro del isotipo de Cockpit.
+// cockpit-size: Area-calibrated Cockpit glyph rasterizer, wave cache, and GPUI view share tightly coupled geometry constants.
 //!
-//! Usa una micro-vista GPUI aislada (`LiquidLogoView`) suscrita al ticker compartido de 16 ms
-//! (60 FPS) con caché acotada de 32 frames por nivel cuantizado, de modo que:
-//! - Nunca dispara re-renders en `AgentCockpitApp`.
-//! - Se pausa automáticamente cuando la ventana está inactiva, oculta en bandeja,
-//!   con `reduce_motion()` activo, o en 0% / 100% / sin datos.
-//! - Al pasar el cursor encima, aumenta suavemente la amplitud y el vaivén del líquido.
+//! Usa una micro-vista GPUI (`LiquidLogoView`) estática en reposo (0 FPS en idle) y animada
+//! al pasar el cursor encima mediante el ticker compartido (caché acotada por fase cuantizada).
 
 use std::cell::Cell;
 use std::collections::HashMap;
@@ -27,7 +24,6 @@ use super::animations::{
 };
 
 const WAVE_LOOP_FRAMES: u8 = 32;
-const WAVE_PERIOD_SECS: f64 = 2.0;
 const HOVER_PERIOD_SECS: f64 = 1.4;
 
 #[derive(Clone, Copy, PartialEq)]
@@ -500,23 +496,22 @@ impl Render for LiquidLogoView {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let spec = self.spec.get();
         let has_fluid_surface = spec.has_fluid_surface();
-        let paused = !has_fluid_surface
-            || !window.is_window_active()
-            || cx.reduce_motion()
-            || crate::tray::is_hidden_in_tray();
-        let hovered = self.hovered && !paused;
+        // Animar la ola líquida SOLO bajo hover: el logo vive siempre montado en el footer
+        // lateral, y suscribirlo al ticker en reposo fuerza re-renders raíz continuos porque
+        // GPUI propaga las dependencias de entidades hijas al island de `AgentCockpitApp`.
+        let animating = self.hovered
+            && has_fluid_surface
+            && window.is_window_active()
+            && !cx.reduce_motion()
+            && !crate::tray::is_hidden_in_tray();
+        let hovered = animating;
 
-        let phase_step = if paused {
+        let phase_step = if !animating {
             unsubscribe_shared_anim(self.id);
             0
         } else {
             subscribe_shared_anim_entity(self.id, cx);
-            let period = if hovered {
-                HOVER_PERIOD_SECS
-            } else {
-                WAVE_PERIOD_SECS
-            };
-            let phase = (shared_anim_elapsed_secs() / period).fract() as f32;
+            let phase = (shared_anim_elapsed_secs() / HOVER_PERIOD_SECS).fract() as f32;
             ((phase * WAVE_LOOP_FRAMES as f32).floor() as u8) % WAVE_LOOP_FRAMES
         };
         let phase_norm = phase_step as f32 / WAVE_LOOP_FRAMES as f32;

@@ -29,7 +29,7 @@ pub use store::NgramStore;
 pub use triggers::TriggerIndex;
 
 use crate::autocomplete_usage::{AutocompleteUsage, now_unix_secs};
-use crate::skills::app_data_dir;
+use crate::io_support::app_data_dir;
 
 /// Par de modelos de lenguaje personales separados por idioma (español e inglés)
 /// más un banco liviano de mini-stores aislados por proyecto activo.

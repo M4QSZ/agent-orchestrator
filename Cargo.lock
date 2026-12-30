@@ -1168,9 +1168,19 @@ dependencies = [
 
 [[package]]
 name = "cockpit-cli-shims"
-version = "0.2.251"
+version = "0.1.0"
 dependencies = [
  "serde_json",
+]
+
+[[package]]
+name = "cockpit-predictive"
+version = "0.1.0"
+dependencies = [
+ "flate2",
+ "serde",
+ "serde_json",
+ "tempfile",
 ]
 
 [[package]]
@@ -6347,7 +6357,7 @@ checksum = "04744f49eae99ab78e0d5c0b603ab218f515ea8cfe5a456d7629ad883a3b6e7d"
 
 [[package]]
 name = "orchestrator-core"
-version = "0.2.251"
+version = "0.1.0"
 dependencies = [
  "chrono",
  "serde",
@@ -6365,6 +6375,7 @@ dependencies = [
  "base64 0.22.1",
  "calamine",
  "chrono",
+ "cockpit-predictive",
  "cpal",
  "flate2",
  "flume",
@@ -6392,7 +6403,7 @@ dependencies = [
  "tracing",
  "ureq",
  "wgproxyrs",
- "windows 0.57.0",
+ "windows 0.62.2",
  "zip",
 ]
 

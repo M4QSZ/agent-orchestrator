@@ -1,4 +1,5 @@
 //! Bounded LRU downscaled thumbnail cache with automatic Metal/GPU texture eviction.
+// cockpit-size: Single LRU store coordinates background decoding, GPU texture drop queue, and viewport visibility guards.
 //!
 //! Replaces raw `gpui::img(path)` on thumbnails/avatars so 4K/Retina screenshots (20–33 MB each
 //! uncompressed in RAM + Metal atlas) are decoded & resized off-thread to tiny BGRA textures
@@ -292,22 +293,10 @@ pub(crate) fn trim_os_memory() {
     *guard = Some(now);
     drop(guard);
 
-    #[cfg(target_os = "windows")]
-    {
-        #[link(name = "kernel32")]
-        unsafe extern "system" {
-            fn GetCurrentProcess() -> *mut core::ffi::c_void;
-            fn SetProcessWorkingSetSize(
-                h_process: *mut core::ffi::c_void,
-                dw_min: usize,
-                dw_max: usize,
-            ) -> i32;
-        }
-        unsafe {
-            let _ = SetProcessWorkingSetSize(GetCurrentProcess(), usize::MAX, usize::MAX);
-        }
-    }
-
+    // En Windows NO llamamos a `SetProcessWorkingSetSize(GetCurrentProcess(), -1, -1)`:
+    // vaciar el working set en cada cambio de foco manda páginas activas (código, cachés GPUI
+    // y heap de hilos) a `pagefile.sys` sin reducir `PrivateMemory`, provocando congelamientos
+    // de 5–13 s por hard page-faults al volver con Alt-Tab.
     #[cfg(all(target_os = "linux", target_env = "gnu"))]
     {
         unsafe extern "C" {

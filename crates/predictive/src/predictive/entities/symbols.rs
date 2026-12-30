@@ -193,8 +193,41 @@ fn take_leading_ident(s: &str) -> Option<String> {
     Some(ident)
 }
 
+type SymbolSignatureExtractor = fn(&Path, &str) -> Option<Vec<String>>;
+static SYMBOL_SIGNATURE_EXTRACTOR: std::sync::OnceLock<SymbolSignatureExtractor> =
+    std::sync::OnceLock::new();
+
+/// Registra un extractor enriquecido de firmas de símbolos (p. ej. `code_intel` desde `orchestrator-runtime`).
+pub fn register_symbol_signature_extractor(extractor: SymbolSignatureExtractor) {
+    let _ = SYMBOL_SIGNATURE_EXTRACTOR.set(extractor);
+}
+
+fn fallback_supported_source_ext(path: &Path) -> bool {
+    matches!(
+        path.extension().and_then(|e| e.to_str()).map(|s| s.to_ascii_lowercase()).as_deref(),
+        Some("rs" | "ts" | "tsx" | "js" | "jsx" | "mjs" | "py" | "go" | "cs" | "swift" | "kt" | "java" | "lua" | "luau" | "c" | "cpp" | "h" | "hpp")
+    )
+}
+
+fn fallback_extract_signatures(path: &Path, source: &str) -> Option<Vec<String>> {
+    if !fallback_supported_source_ext(path) {
+        return None;
+    }
+    let mut sigs = Vec::new();
+    for line in source.lines() {
+        let trimmed = line.trim();
+        if trimmed.is_empty() || trimmed.starts_with("//") || trimmed.starts_with('#') {
+            continue;
+        }
+        if extract_symbol_ident(trimmed).is_some() {
+            sigs.push(trimmed.to_string());
+        }
+    }
+    Some(sigs)
+}
+
 impl WorkspaceEntityIndex {
-    /// Extrae símbolos top-level recientes desde `rel_files` usando `code_intel` (sin subprocesos).
+    /// Extrae símbolos top-level recientes desde `rel_files` usando el extractor registrado (o fallback local).
     pub fn extract_recent_symbols(
         root: &Path,
         rel_files: &[String],
@@ -217,9 +250,6 @@ impl WorkspaceEntityIndex {
             } else {
                 root.join(rel_path)
             };
-            if !is_skeleton_supported(&full_path) {
-                continue;
-            }
             let Ok(meta) = std::fs::metadata(&full_path) else {
                 continue;
             };
@@ -229,13 +259,18 @@ impl WorkspaceEntityIndex {
             let Ok(source) = std::fs::read_to_string(&full_path) else {
                 continue;
             };
-            let spans = symbol_ranges_for_file(&full_path, &source);
+            let Some(signatures) = (match SYMBOL_SIGNATURE_EXTRACTOR.get() {
+                Some(extractor) => extractor(&full_path, &source),
+                None => fallback_extract_signatures(&full_path, &source),
+            }) else {
+                continue;
+            };
             let mut per_file = 0usize;
-            for span in spans {
+            for signature in signatures {
                 if per_file >= MAX_SYMBOLS_PER_FILE || out.len() >= MAX_TOTAL_SYMBOLS {
                     break;
                 }
-                let Some(ident) = extract_symbol_ident(&span.signature) else {
+                let Some(ident) = extract_symbol_ident(&signature) else {
                     continue;
                 };
                 let key = format!("{}::{}", ident.to_ascii_lowercase(), rel_norm.to_ascii_lowercase());
