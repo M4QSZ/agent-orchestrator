@@ -2,6 +2,10 @@
 
 All notable changes to **Cockpit (`agent-orchestrator`)** will be documented in this file.
 
+## 0.2.252 (2026-12-30)
+
+- **UI, Runtime & CI:** Fix 3 P0 crashes, stop 60fps idle redraw storm, extract cockpit-predictive & speed up GitHub builds.
+
 ## 0.2.251 (2026-12-30)
 
 - **Runtime, UI & Mobile:** Checkpoint dive-in, predictive EN/ES, timeline & desktop pet upgrades.
