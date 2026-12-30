@@ -29,7 +29,6 @@ impl AgentCockpitApp {
     ) -> impl IntoElement {
         let has_plan = resolved_plan.is_some();
         let palette = crate::theme::current_palette();
-        let surface = palette.glass_card_bg();
 
         v_flex()
             .w_full()
@@ -116,6 +115,7 @@ impl AgentCockpitApp {
                 )
             })
             .when(show_analyzed && analyzed_count > 0, |col| {
+                let (an_bg, an_border) = super::turn_failure_card::turn_card_chrome(palette);
                 col.child(
                     v_flex()
                         .w_full()
@@ -125,8 +125,8 @@ impl AgentCockpitApp {
                         .rounded(crate::theme::radius::surface())
                         .when(!cfg!(target_os = "windows"), |d| d.rounded_smoothing_ios())
                         .border_1()
-                        .border_color(palette.border)
-                        .bg(surface)
+                        .border_color(an_border)
+                        .bg(an_bg)
                         .child(
                             h_flex()
                                 .justify_between()

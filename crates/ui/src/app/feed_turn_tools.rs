@@ -1,439 +1,289 @@
-//! Barra ligera e independiente de actividad/pasos ejecutados (en vivo y finalizado).
+//! Rastro progresivo en vivo (últimas 3 acciones, no desplegable) con Brillo editorial.
 
 use crate::readability::ui_px;
 use super::*;
 
+#[derive(Clone, Debug, PartialEq, Eq)]
+struct LiveActivityItem {
+    verb: String,
+    detail: Option<String>,
+}
+
+fn live_action_verb(tool: &str, fallback: &str, is_en: bool) -> String {
+    let low = tool.trim().to_ascii_lowercase();
+    let bare = low.rsplit('/').next().unwrap_or(&low).rsplit("__").next().unwrap_or(&low);
+    if low.contains("read") || low.contains("view_file") || bare == "fs_read_range" {
+        if is_en { "Reading" } else { "Leyendo" }.into()
+    } else if low.contains("search") || low.contains("grep") || low.contains("glob")
+        || low.contains("find") || low.contains("fast_context") || low.contains("skeleton")
+        || bare == "fs_tree"
+    {
+        if is_en { "Searching" } else { "Buscando" }.into()
+    } else if low.contains("edit") || low.contains("write") || low.contains("patch") {
+        if is_en { "Editing" } else { "Editando" }.into()
+    } else if low.contains("verify") || low.contains("audit") || low.contains("test") || bare == "cockpit_rts" {
+        if is_en { "Verifying" } else { "Verificando" }.into()
+    } else if low.contains("bash") || low.contains("shell") || low.contains("command") || low.contains("exec") {
+        if is_en { "Running" } else { "Ejecutando" }.into()
+    } else if low.contains("chrome") || low.contains("browser") || low.contains("navigate") || low.contains("web") {
+        if is_en { "Browsing" } else { "Navegando" }.into()
+    } else if low.contains("delegate") || low.contains("subagent") || bare == "swarm" {
+        if is_en { "Delegating" } else { "Delegando" }.into()
+    } else if bare == "update_steps" || bare == "cockpit_tasks" || bare == "todowrite" {
+        if is_en { "Planning" } else { "Actualizando plan" }.into()
+    } else {
+        fallback.to_string()
+    }
+}
+
+fn classify_live_activity(tool: &str, sum: &str, is_en: bool) -> LiveActivityItem {
+    let friendly = orchestrator_core::agent::friendly_activity(tool, sum);
+    let (fallback_verb, raw_detail) = match friendly.split_once(" · ") {
+        Some((v, rest)) => (v, Some(rest)),
+        None => (friendly.as_str(), None),
+    };
+    let verb = live_action_verb(tool, fallback_verb, is_en);
+    let detail = raw_detail.and_then(|rest| {
+        let clean = if rest.contains('\\') || rest.contains('/') {
+            short_file_label(rest)
+        } else {
+            clip_chars(rest, 76)
+        };
+        (!clean.trim().is_empty()).then_some(clean)
+    });
+    LiveActivityItem { verb, detail }
+}
+
+fn recent_activity_trail(tools: &[(String, String)], is_en: bool) -> Vec<LiveActivityItem> {
+    let mut items: Vec<LiveActivityItem> = Vec::new();
+    for (tool, sum) in tools {
+        if tool == STEER_TOOL_KEY {
+            continue;
+        }
+        let item = classify_live_activity(tool, sum, is_en);
+        if items.last() != Some(&item) {
+            items.push(item);
+        }
+    }
+    let skip = items.len().saturating_sub(3);
+    items.split_off(skip)
+}
+
 impl AgentCockpitApp {
+    /// Standalone, left-aligned, non-expandable progressive activity trail (up to last 3 live steps).
+    #[allow(clippy::too_many_arguments)]
     pub(in crate::app) fn render_turn_activity_section(
         &self,
-        thread_id: ThreadId,
-        turn_ix: usize,
+        _thread_id: ThreadId,
+        _turn_ix: usize,
         turn: &ChatTurn,
-        has_plan: bool,
+        _has_plan: bool,
         real_tool_count: usize,
         has_steers: bool,
-        analyzed_count: usize,
-        analyzed_tip: String,
-        show_tools: bool,
+        _analyzed_count: usize,
+        _analyzed_tip: String,
+        _show_tools: bool,
         is_active: bool,
         is_dark: bool,
         fg: gpui::Hsla,
         muted: gpui::Hsla,
-        header_hover: gpui::Rgba,
-        cx: &mut Context<Self>,
+        _header_hover: gpui::Rgba,
+        _cx: &mut Context<Self>,
     ) -> gpui::AnyElement {
         let pal = crate::theme::current_palette();
-        let divider = pal.hairline;
         let ok_col: gpui::Hsla = gpui::rgb_to_hsla(pal.ok);
         let err_col: gpui::Hsla = gpui::rgb_to_hsla(pal.err);
         let is_turn_error = turn.status == orchestrator_core::agent::AgentStatus::Error;
-
         let is_en = crate::i18n::current() == crate::i18n::UiLanguage::En;
-        let log_count = if self.simple_mode { 0 } else { turn.process_logs.len() };
-        let mut meta_parts: Vec<String> = Vec::new();
-        if real_tool_count > 0 {
-            if is_en {
-                meta_parts.push(format!(
-                    "{real_tool_count} step{}",
-                    if real_tool_count == 1 { "" } else { "s" }
-                ));
-            } else {
-                meta_parts.push(format!(
-                    "{real_tool_count} paso{}",
-                    if real_tool_count == 1 { "" } else { "s" }
-                ));
-            }
-        }
-        if log_count > 0 {
-            if is_en {
-                meta_parts.push(format!(
-                    "{log_count} log{}",
-                    if log_count == 1 { "" } else { "s" }
-                ));
-            } else {
-                meta_parts.push(format!(
-                    "{log_count} registro{}",
-                    if log_count == 1 { "" } else { "s" }
-                ));
-            }
-        }
-        if analyzed_count > 0 {
-            if is_en {
-                meta_parts.push(format!(
-                    "{analyzed_count} file{}",
-                    if analyzed_count == 1 { "" } else { "s" }
-                ));
-            } else {
-                meta_parts.push(format!("{analyzed_count} arch"));
-            }
-        }
-        let meta_summary = meta_parts.join(" · ");
-        let finished_label = if !meta_summary.is_empty() {
-            format!(
-                "{} · {meta_summary}",
-                crate::i18n::t("Processes", "Procesos")
-            )
-        } else {
-            crate::i18n::t("Processes", "Procesos").to_string()
-        };
+        let trail = recent_activity_trail(&turn.tools, is_en);
 
-        let last_real_idx = turn.tools.iter().rposition(|(k, _)| k != STEER_TOOL_KEY);
-        // Keep raw tool steps and process/stderr logs tucked inside the collapsible dropdown
-        // so the chat only displays the task list, a calm "Pensando…" status, and the output.
-        let show_steers_body = !show_tools && has_steers;
-        let has_body = show_tools || show_steers_body;
-        let _ = has_plan;
+        let mut col = v_flex().w_full().min_w_0().gap(ui_px(3.)).px_0p5().py(ui_px(2.));
 
-        let step_scroll = self
-            .steps_scroll_handles
-            .borrow_mut()
-            .entry(turn.id)
-            .or_insert_with(ScrollHandle::new)
-            .clone();
-        let step_scroll_top = step_scroll.clone();
-        let step_scroll_bot = step_scroll.clone();
-
-        let indexed_entries: Vec<(usize, Option<usize>, &String, &String)> = if has_body {
-            let mut step_num = 0usize;
-            turn.tools
-                .iter()
-                .enumerate()
-                .map(|(i, (k, v))| {
-                    if k == STEER_TOOL_KEY {
-                        (i, None, k, v)
-                    } else {
-                        step_num += 1;
-                        (i, Some(step_num), k, v)
-                    }
-                })
-                .collect()
-        } else {
-            Vec::new()
-        };
-
-        let tools_text = if show_tools {
-            let mut copy_num = 0usize;
-            let mut lines = turn
-                .tools
-                .iter()
-                .map(|(tool, sum)| {
-                    if tool == STEER_TOOL_KEY {
-                        let (_, hm, _, txt) = parse_steer_entry(sum);
-                        format!("→ {} ({hm}): {txt}", crate::i18n::t("You steered", "Guiaste"))
-                    } else {
-                        copy_num += 1;
-                        format!(
-                            "{copy_num}. {}",
-                            orchestrator_core::agent::friendly_activity(tool, sum)
-                        )
-                    }
-                })
-                .collect::<Vec<_>>();
-            if log_count > 0 {
-                if !lines.is_empty() {
-                    lines.push(String::new());
-                }
-                lines.push(
-                    crate::i18n::t("--- Process logs ---", "--- Registros del proceso ---").to_string(),
+        if is_active {
+            if trail.is_empty() {
+                let heading = crate::i18n::t("Thinking…", "Pensando…");
+                col = col.child(
+                    h_flex()
+                        .w_full()
+                        .min_w_0()
+                        .items_center()
+                        .gap_2()
+                        .child(crate::usage_ring::thinking_breath_dot(("think-breath-empty", turn.id), fg))
+                        .child(crate::usage_ring::editorial_shimmer_text(("think-verb-empty", turn.id), heading, fg)),
                 );
-                lines.extend(turn.process_logs.iter().cloned());
-            }
-            lines.join("\n")
-        } else {
-            String::new()
-        };
-
-        let primary = cx.theme().primary;
-
-        let render_step_item = |(i, num_opt, tool, sum): &(usize, Option<usize>, &String, &String)| {
-            if *tool == STEER_TOOL_KEY {
-                Self::render_steer_inline_row(turn.id, *i, sum, is_dark, fg, muted)
-                    .into_any_element()
             } else {
-                let is_running_step = is_active && Some(*i) == last_real_idx;
-                let is_failed_step = is_turn_error && Some(*i) == last_real_idx;
-                let friendly = orchestrator_core::agent::friendly_activity(tool, sum);
-                let (verb, target_opt) = if let Some((v, rest)) = friendly.split_once(" · ") {
-                    let clean_rest = if rest.contains('\\') || rest.contains('/') {
-                        short_file_label(rest)
+                let len = trail.len();
+                for (ix, item) in trail.into_iter().enumerate() {
+                    let is_current = ix + 1 == len;
+                    if is_current {
+                        col = col.child(
+                            h_flex()
+                                .w_full()
+                                .min_w_0()
+                                .items_center()
+                                .gap_2()
+                                .child(crate::usage_ring::thinking_breath_dot(("think-breath", turn.id), fg))
+                                .child(crate::usage_ring::editorial_shimmer_text(
+                                    ("think-verb", turn.id),
+                                    item.verb,
+                                    fg,
+                                ))
+                                .when_some(item.detail, |row, det| {
+                                    row.child(
+                                        div()
+                                            .flex_1()
+                                            .min_w_0()
+                                            .truncate()
+                                            .text_xs()
+                                            .text_color(muted)
+                                            .child(det),
+                                    )
+                                }),
+                        );
                     } else {
-                        clip_chars(rest, 84)
-                    };
-                    (v.to_string(), (!clean_rest.is_empty()).then_some(clean_rest))
-                } else {
-                    (clip_chars(&friendly, 92), None)
-                };
-                Self::render_unified_step_row(
-                    num_opt.unwrap_or(1),
-                    is_running_step,
-                    is_failed_step,
-                    verb,
-                    target_opt,
-                    is_dark,
-                    fg,
-                    muted,
-                    primary,
-                )
-                .into_any_element()
+                        let fade = if len == 3 && ix == 0 { 0.44 } else { 0.68 };
+                        let dot_col = gpui::Hsla { alpha: fade * 0.72, ..muted };
+                        let txt_col = gpui::Hsla { alpha: fade, ..muted };
+                        col = col.child(
+                            h_flex()
+                                .w_full()
+                                .min_w_0()
+                                .items_center()
+                                .gap_2()
+                                .child(
+                                    div()
+                                        .size(ui_px(15.))
+                                        .flex_shrink_0()
+                                        .flex()
+                                        .items_center()
+                                        .justify_center()
+                                        .child(div().size(ui_px(5.)).rounded_full().bg(dot_col)),
+                                )
+                                .child(div().flex_shrink_0().text_xs().text_color(txt_col).child(item.verb))
+                                .when_some(item.detail, |row, det| {
+                                    row.child(
+                                        div()
+                                            .flex_1()
+                                            .min_w_0()
+                                            .truncate()
+                                            .text_xs()
+                                            .text_color(txt_col)
+                                            .child(det),
+                                    )
+                                }),
+                        );
+                    }
+                }
             }
-        };
-
-        let tip_left = analyzed_tip.clone();
-        let tip_right = analyzed_tip;
-
-        v_flex()
-            .w_full()
-            .min_w_0()
-            .when(has_body, |card| {
-                card.rounded(crate::theme::radius::surface()).when(!cfg!(target_os = "windows"), |d| d.rounded_smoothing_ios())
-                    .border_1()
-                    .border_color(pal.border)
-                    .bg(pal.glass_card_bg())
-            })
-            .child(
+        } else if is_turn_error {
+            let last_detail = trail.last().and_then(|i| i.detail.clone());
+            col = col.child(
                 h_flex()
                     .w_full()
                     .min_w_0()
-                    .px(if has_body { ui_px(12.) } else { ui_px(10.) })
-                    .py(if has_body { ui_px(8.) } else { ui_px(5.5) })
-                    .when(has_body, |h| h.rounded_tl(crate::theme::radius::surface_inner()).rounded_tr(crate::theme::radius::surface_inner()))
-                    .when(!has_body, |h| {
-                        h.rounded(crate::theme::radius::control())
-                            .when(pal.high_contrast, |hc| hc.border_1().border_color(pal.hairline))
-                    })
                     .items_center()
-                    .justify_between()
-                    .flex_wrap()
                     .gap_2()
-                    .hover(move |s| s.bg(header_hover))
                     .child(
-                        h_flex()
-                            .id(("live-activity-hdr", turn.id))
-                            .flex_1()
-                            .flex_basis(ui_px(120.))
-                            .min_w_0()
+                        div()
+                            .size(ui_px(15.))
+                            .flex_shrink_0()
+                            .flex()
                             .items_center()
-                            .gap_1p5()
-                            .cursor_pointer()
-                            .when(!is_active && analyzed_count > 0, |d| {
-                                d.tooltip(move |w, cx| {
-                                    make_wrapped_tooltip(tip_left.clone(), w, cx)
-                                })
-                            })
-                            .on_click(cx.listener(move |this, _, _, cx| {
-                                if let Some(th) = this.threads.iter_mut().find(|t| t.id == thread_id)
-                                    && let Some(tu) = th.turns.get_mut(turn_ix)
-                                {
-                                    tu.show_tools = !tu.show_tools;
-                                }
-                                cx.notify();
-                            }))
-                            .child(
-                                div()
-                                    .flex_shrink_0()
-                                    .flex()
-                                    .items_center()
-                                    .justify_center()
-                                    .child(if is_active {
-                                        crate::usage_ring::thinking_ripple(turn.id, fg)
-                                    } else if is_turn_error {
-                                        Icon::new(LucideIconName::Close)
-                                            .size(ui_px(11.5))
-                                            .text_color(err_col)
-                                            .into_any_element()
-                                    } else {
-                                        Icon::new(LucideIconName::Check)
-                                            .size(ui_px(11.5))
-                                            .text_color(gpui::Hsla { alpha: 0.78, ..ok_col })
-                                            .into_any_element()
-                                    }),
-                            )
-                            .child(
-                                div()
-                                    .min_w_0()
-                                    .truncate()
-                                    .text_xs()
-                                    .font_weight(if is_active || show_tools {
-                                        gpui::FontWeight::MEDIUM
-                                    } else {
-                                        gpui::FontWeight::NORMAL
-                                    })
-                                    .text_color(if is_active || show_tools {
-                                        fg
-                                    } else {
-                                        gpui::Hsla { alpha: 0.82, ..fg }
-                                    })
-                                    .child(if is_active {
-                                        crate::i18n::t("Thinking…", "Pensando…").to_string()
-                                    } else {
-                                        finished_label
-                                    }),
-                            )
-                            .when(!is_active && is_turn_error, |r| {
-                                r.child(
-                                    div()
-                                        .flex_shrink_0()
-                                        .text_size(ui_px(10.5))
-                                        .font_weight(gpui::FontWeight::MEDIUM)
-                                        .text_color(err_col)
-                                        .child(crate::i18n::t("· Error", "· Con error")),
-                                )
-                            }),
+                            .justify_center()
+                            .child(Icon::new(LucideIconName::Close).size(ui_px(11.5)).text_color(err_col)),
                     )
                     .child(
-                        h_flex()
+                        div()
                             .flex_shrink_0()
+                            .text_xs()
+                            .font_weight(gpui::FontWeight::MEDIUM)
+                            .text_color(err_col)
+                            .child(crate::i18n::t("Error", "Error")),
+                    )
+                    .when_some(last_detail, |row, det| {
+                        row.child(div().flex_1().min_w_0().truncate().text_xs().text_color(muted).child(det))
+                    }),
+            );
+        } else if real_tool_count > 0 {
+            let summary = if is_en {
+                format!("Completed · {real_tool_count} action{}", if real_tool_count == 1 { "" } else { "s" })
+            } else {
+                format!("Completado · {real_tool_count} acci{}", if real_tool_count == 1 { "ón" } else { "ones" })
+            };
+            col = col.child(
+                h_flex()
+                    .w_full()
+                    .min_w_0()
+                    .items_center()
+                    .gap_2()
+                    .child(
+                        div()
+                            .size(ui_px(15.))
+                            .flex_shrink_0()
+                            .flex()
                             .items_center()
-                            .gap_1()
-                            .when(show_tools, |hdr| {
-                                hdr.when(real_tool_count > 6, |r| {
-                                    r.child(
-                                        Button::new(("steps-top-btn", turn.id))
-                                            .xsmall()
-                                            .ghost()
-                                            .label("↑")
-                                            .tooltip(crate::i18n::t("Go to first step", "Ir al primer paso"))
-                                            .on_click(move |_, _, _| {
-                                                step_scroll_top.scroll_to_item(0);
-                                            }),
-                                    )
-                                    .child(
-                                        Button::new(("steps-bot-btn", turn.id))
-                                            .xsmall()
-                                            .ghost()
-                                            .label("↓")
-                                            .tooltip(crate::i18n::t("Go to last step", "Ir al último paso"))
-                                            .on_click(move |_, _, _| {
-                                                step_scroll_bot.scroll_to_bottom();
-                                            }),
-                                    )
-                                })
-                                .child(
-                                    Clipboard::new(("copy-tools", turn.id))
-                                        .xsmall()
-                                        .tooltip(crate::i18n::t("Copy step list", "Copiar listado de pasos"))
-                                        .value(tools_text),
-                                )
-                            })
+                            .justify_center()
                             .child(
-                                h_flex()
-                                    .id(("live-activity-toggle-r", turn.id))
-                                    .flex_shrink_0()
-                                    .items_center()
-                                    .gap_1()
-                                    .cursor_pointer()
-                                    .text_size(ui_px(10.))
-                                    .text_color(muted)
-                                    .when(is_active && analyzed_count > 0, |d| {
-                                        d.tooltip(move |w, cx| {
-                                            make_wrapped_tooltip(tip_right.clone(), w, cx)
-                                        })
-                                    })
-                                    .on_click(cx.listener(move |this, _, _, cx| {
-                                        if let Some(th) =
-                                            this.threads.iter_mut().find(|t| t.id == thread_id)
-                                            && let Some(tu) = th.turns.get_mut(turn_ix)
-                                        {
-                                            tu.show_tools = !tu.show_tools;
-                                        }
-                                        cx.notify();
-                                    }))
-                                    .when(is_active && !meta_summary.is_empty(), |r| {
-                                        r.child(div().max_w(ui_px(105.)).truncate().child(meta_summary))
-                                    })
-                                    .child(
-                                        Icon::new(if show_tools {
-                                            LucideIconName::ChevronUp
-                                        } else {
-                                            LucideIconName::ChevronDown
-                                        })
-                                        .size(ui_px(11.5)),
-                                    ),
+                                Icon::new(LucideIconName::Check)
+                                    .size(ui_px(11.))
+                                    .text_color(gpui::Hsla { alpha: 0.80, ..ok_col }),
                             ),
+                    )
+                    .child(
+                        div()
+                            .flex_1()
+                            .min_w_0()
+                            .truncate()
+                            .text_xs()
+                            .text_color(gpui::Hsla { alpha: 0.80, ..muted })
+                            .child(summary),
                     ),
-            )
-            .when(show_steers_body, |section| {
-                section.child(
-                    v_flex()
-                        .w_full()
-                        .border_t_1()
-                        .border_color(divider)
-                        .px_2()
-                        .py_1p5()
-                        .gap_1()
-                        .children(turn.tools.iter().enumerate().filter_map(|(i, (k, v))| {
-                            (k == STEER_TOOL_KEY).then(|| {
-                                Self::render_steer_inline_row(turn.id, i, v, is_dark, fg, muted)
-                            })
-                        })),
-                )
-            })
-            .when(show_tools, |section| {
-                section.child(
-                    div()
-                        .relative()
-                        .w_full()
-                        .border_t_1()
-                        .border_color(divider)
-                        .child(
-                            v_flex()
-                                .id(("live-steps-scroll", turn.id))
-                                .track_scroll(&step_scroll)
-                                .w_full()
-                                .max_h(ui_px(260.))
-                                .overflow_y_scroll()
-                                .p_1p5()
-                                .pr_3()
-                                .gap(ui_px(2.))
-                                .children(indexed_entries.iter().map(render_step_item))
-                                .when(log_count > 0, |col| {
-                                    col.child(
-                                        v_flex()
-                                            .w_full()
-                                            .min_w_0()
-                                            .when(!indexed_entries.is_empty(), |c| {
-                                                c.mt_1p5()
-                                                    .pt_1p5()
-                                                    .border_t_1()
-                                                    .border_color(divider)
-                                            })
-                                            .gap(ui_px(2.))
-                                            .child(
-                                                div()
-                                                    .text_size(ui_px(10.))
-                                                    .font_weight(gpui::FontWeight::SEMIBOLD)
-                                                    .text_color(muted)
-                                                    .child(format!(
-                                                        "{} ({})",
-                                                        crate::i18n::t("PROCESS LOGS", "REGISTROS DEL PROCESO"),
-                                                        turn.process_logs.len()
-                                                    )),
-                                            )
-                                            .children(turn.process_logs.iter().map(|line| {
-                                                div()
-                                                    .min_w_0()
-                                                    .text_size(ui_px(10.5))
-                                                    .font_family(
-                                                        cx.theme().mono_font_family.clone(),
-                                                    )
-                                                    .text_color(gpui::Hsla {
-                                                        alpha: 0.78,
-                                                        ..muted
-                                                    })
-                                                    .whitespace_normal()
-                                                    .child(soft_wrap_long_tokens(line))
-                                            })),
-                                    )
-                                }),
-                        )
-                        .child(
-                            Scrollbar::vertical(&step_scroll)
-                                .id(("live-steps-scrollbar", turn.id))
-                                .mode(ScrollbarMode::Always),
-                        ),
-                )
-            })
-            .into_any_element()
+            );
+        }
+
+        if has_steers {
+            col = col.children(turn.tools.iter().enumerate().filter_map(|(i, (k, v))| {
+                (k == STEER_TOOL_KEY).then(|| Self::render_steer_inline_row(turn.id, i, v, is_dark, fg, muted))
+            }));
+        }
+
+        col.into_any_element()
     }
 }
 
+#[cfg(test)]
+mod tests {
+    use super::{classify_live_activity, recent_activity_trail, STEER_TOOL_KEY};
+
+    #[test]
+    fn classifies_common_tools_with_crisp_live_verbs() {
+        let r = classify_live_activity("read_file", r#"{"path":"crates/ui/src/app/turn_plan.rs"}"#, false);
+        assert_eq!(r.verb, "Leyendo");
+        assert!(r.detail.as_deref().unwrap_or("").contains("turn_plan.rs"));
+
+        let s = classify_live_activity("fs_search", r#"{"query":"render_feed"}"#, false);
+        assert_eq!(s.verb, "Buscando");
+
+        let e = classify_live_activity("edit_file", r#"{"path":"src/main.rs"}"#, true);
+        assert_eq!(e.verb, "Editing");
+
+        let c = classify_live_activity("run_command", r#"{"command":"cargo check"}"#, false);
+        assert_eq!(c.verb, "Ejecutando");
+    }
+
+    #[test]
+    fn recent_trail_caps_to_last_three_and_skips_steers() {
+        let tools = vec![
+            ("read_file".into(), "a.rs".into()),
+            ("fs_search".into(), "foo".into()),
+            (STEER_TOOL_KEY.into(), "12:00|user steer".into()),
+            ("edit_file".into(), "b.rs".into()),
+            ("run_command".into(), "cargo test".into()),
+        ];
+        let trail = recent_activity_trail(&tools, false);
+        assert_eq!(trail.len(), 3);
+        assert_eq!(trail[0].verb, "Buscando");
+        assert_eq!(trail[1].verb, "Editando");
+        assert_eq!(trail[2].verb, "Ejecutando");
+    }
+}

@@ -294,11 +294,9 @@ impl AgentCockpitApp {
                                     turn,
                                     real_tool_count,
                                     analyzed_count,
-                                    modified_count,
                                     has_thought,
                                     show_thinking,
                                     show_analyzed,
-                                    show_diffs,
                                     show_raw,
                                     has_ansi,
                                     is_active,
@@ -342,17 +340,54 @@ impl AgentCockpitApp {
                                 )
                                 .when_some(turn.tools.iter().rev().find(|(name, _)| name.starts_with("⚠ ")),
                                     |col, (tool, detail)| {
-                                        let name = tool.trim_start_matches("⚠ ");
-                                        let prefix = crate::i18n::t("Tool failed", "Falló la herramienta");
-                                        let summary = if !disp.raw_console_and_tech_errors {
-                                            format!("{prefix} · {name}")
+                                        let raw_name = tool.trim_start_matches("⚠ ").trim();
+                                        let short_tool = raw_name.rsplit('/').next().unwrap_or(raw_name);
+                                        let clean_detail = detail
+                                            .lines()
+                                            .map(str::trim)
+                                            .find(|l| !l.is_empty() && !l.starts_with('#'))
+                                            .unwrap_or_else(|| detail.trim());
+                                        let pal = crate::theme::current_palette();
+                                        let warn_col = gpui::Hsla { alpha: 0.88, ..gpui::rgb_to_hsla(pal.warn) };
+                                        let label = if !disp.raw_console_and_tech_errors || clean_detail.is_empty() {
+                                            short_tool.to_string()
                                         } else {
-                                            format!("{prefix} · {name} · {detail}")
+                                            format!("{short_tool} · {}", clip_chars(clean_detail, 92))
                                         };
-                                        col.child(h_flex().gap_1p5().items_center().min_w_0().text_xs()
-                                            .text_color(gpui::rgb_to_hsla(crate::theme::current_palette().warn))
-                                            .child(Icon::new(LucideIconName::TriangleAlert).xsmall())
-                                            .child(div().flex_1().min_w_0().truncate().child(summary)))
+                                        col.child(
+                                            h_flex()
+                                                .w_full()
+                                                .min_w_0()
+                                                .items_center()
+                                                .gap_2()
+                                                .px_0p5()
+                                                .child(
+                                                    div()
+                                                        .size(ui_px(15.))
+                                                        .flex_shrink_0()
+                                                        .flex()
+                                                        .items_center()
+                                                        .justify_center()
+                                                        .child(Icon::new(LucideIconName::TriangleAlert).size(ui_px(11.5)).text_color(warn_col)),
+                                                )
+                                                .child(
+                                                    div()
+                                                        .flex_shrink_0()
+                                                        .text_xs()
+                                                        .font_weight(gpui::FontWeight::MEDIUM)
+                                                        .text_color(gpui::Hsla { alpha: 0.86, ..fg })
+                                                        .child(crate::i18n::t("Tool warning", "Aviso de herramienta")),
+                                                )
+                                                .child(
+                                                    div()
+                                                        .flex_1()
+                                                        .min_w_0()
+                                                        .truncate()
+                                                        .text_xs()
+                                                        .text_color(muted)
+                                                        .child(label),
+                                                ),
+                                        )
                                     })
                                 .when(!delegated.is_empty(), |col| {
                                     col.child(self.render_feed_turn_subagents(
@@ -439,55 +474,20 @@ impl AgentCockpitApp {
                                                 .id(("live-thinking-pill", turn.id))
                                                 .w_full()
                                                 .min_w_0()
-                                                .flex_wrap()
                                                 .items_center()
-                                                .gap_x_2()
-                                                .gap_y_1()
-                                                .py_0p5()
-                                                .when(has_thought, |row| {
-                                                    row.cursor_pointer().on_click(cx.listener(
-                                                        move |this, _, _, cx| {
-                                                            if let Some(th) = this
-                                                                .threads
-                                                                .iter_mut()
-                                                                .find(|t| t.id == thread_id)
-                                                                && let Some(tu) =
-                                                                    th.turns.get_mut(turn_ix)
-                                                            {
-                                                                tu.show_thinking = !tu.show_thinking;
-                                                            }
-                                                            cx.notify();
-                                                        },
-                                                    ))
-                                                })
-                                                // Bespoke concentric sonar ripple (never duplicates the AI brand logo)
-                                                .child(
-                                                    div().flex_shrink_0().child(
-                                                        crate::usage_ring::thinking_ripple(turn.id, fg),
-                                                    ),
-                                                )
-                                                .child(
-                                                    div()
-                                                        .min_w_0()
-                                                        .whitespace_normal()
-                                                        .text_xs()
-                                                        .font_weight(gpui::FontWeight::MEDIUM)
-                                                        .text_color(fg)
-                                                        .child(status_heading),
-                                                )
-                                                .when(has_thought, |row| {
-                                                    row.child(
-                                                        div()
-                                                            .flex_shrink_0()
-                                                            .text_size(ui_px(10.5))
-                                                            .text_color(muted)
-                                                            .child(if show_thinking {
-                                                                crate::i18n::t("▾ Hide", "▾ Ocultar")
-                                                            } else {
-                                                                crate::i18n::t("▸ Show thinking", "▸ Ver pensamiento")
-                                                            }),
-                                                    )
-                                                }),
+                                                .gap_2()
+                                                .px_0p5()
+                                                .py(ui_px(2.))
+                                                // Brillo editorial: breathing core + smooth shimmer (non-expandable)
+                                                .child(crate::usage_ring::thinking_breath_dot(
+                                                    ("live-think-dot", turn.id),
+                                                    fg,
+                                                ))
+                                                .child(crate::usage_ring::editorial_shimmer_text(
+                                                    ("live-think-word", turn.id),
+                                                    status_heading,
+                                                    fg,
+                                                )),
                                         )
                                     },
                                 )

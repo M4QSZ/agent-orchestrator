@@ -558,6 +558,7 @@ pub fn orbital_arc(
 }
 
 /// Animación concéntrica suave en GPU para el estado "Pensando…" del agente.
+#[allow(dead_code)]
 pub fn thinking_ripple(id_seed: usize, color: Hsla) -> AnyElement {
     thinking_ripple_sized(("think-rip", id_seed), 16.0, color)
 }

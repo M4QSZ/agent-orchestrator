@@ -1,6 +1,7 @@
-//! Renderizado unificado de la lista de tareas dentro del turno y resolución de secuencia.
+//! Renderizado compacto de la lista de tareas dentro del turno y resolución de secuencia.
 
 use crate::readability::ui_px;
+use super::turn_plan_nodes::render_task_nodes;
 use super::*;
 
 #[derive(Clone, Copy)]
@@ -55,8 +56,7 @@ pub(in crate::app) fn should_inherit_thread_plan(
     thread_plan_done < thread_plan_total || thread_plan_reopened > 0 || !any_turn_has_plan
 }
 
-/// Forwards compact checklist progress (`☐ En curso:` / `☑ Completado:`) to Cluster's
-/// local bridge when a `cluster_task_id` is linked (non-blocking, zero error if Cluster is offline).
+/// Forwards compact checklist progress to Cluster's local bridge when linked.
 pub(in crate::app) fn sync_plan_with_cluster(
     cluster_task_id: Option<u64>,
     plan: &orchestrator_core::TaskPlan,
@@ -73,10 +73,6 @@ pub(in crate::app) fn sync_plan_with_cluster(
 }
 
 impl AgentCockpitApp {
-    /// Resolves the effective task plan to show at the top of an assistant turn.
-    /// - Any turn with its own non-empty `task_plan` always shows it (never hidden by length or minimize).
-    /// - The latest assistant turn inherits an active/unfinished `thread.action_plan` (or one with no turn
-    ///   snapshot yet) so the living plan stays visible right above the current live activity.
     pub(in crate::app) fn resolve_turn_plan(
         thread: &ChatThread,
         turn_ix: usize,
@@ -117,8 +113,7 @@ impl AgentCockpitApp {
         }
     }
 
-    /// Renders the collapsible task-list section placed FIRST inside the unified turn execution card.
-    /// Minimizing collapses ONLY the checklist rows — the summary bar ALWAYS stays in place.
+    /// Compact half-width clean task card (no internal divider, no 46px bar, sober glyphs).
     pub(in crate::app) fn render_turn_task_plan_section(
         &self,
         thread_id: ThreadId,
@@ -141,46 +136,30 @@ impl AgentCockpitApp {
         let has_parts = plan.tasks.iter().any(|n| !n.children.is_empty());
         let multi_parts = plan.tasks.iter().filter(|n| !n.children.is_empty()).count() >= 2;
         let is_en = crate::i18n::current() == crate::i18n::UiLanguage::En;
+
         let parts_progress_label: Option<String> = if has_parts {
             let total_parts = plan.tasks.len();
-            let done_parts = plan
-                .tasks
-                .iter()
-                .filter(|n| {
-                    let (sd, st) = TaskPlan::node_leaf_counts(n);
-                    st > 0 && sd == st
-                })
-                .count();
-            let active_part_num = plan
-                .tasks
-                .iter()
+            let done_parts = plan.tasks.iter().filter(|n| {
+                let (sd, st) = TaskPlan::node_leaf_counts(n);
+                st > 0 && sd == st
+            }).count();
+            let active_part = plan.tasks.iter()
                 .position(|n| matches!(n.status, TaskStatus::InProgress | TaskStatus::Reopened))
-                .or_else(|| {
-                    plan.tasks.iter().position(|n| {
-                        let (sd, st) = TaskPlan::node_leaf_counts(n);
-                        sd < st
-                    })
-                })
+                .or_else(|| plan.tasks.iter().position(|n| {
+                    let (sd, st) = TaskPlan::node_leaf_counts(n);
+                    sd < st
+                }))
                 .map(|ix| ix + 1)
                 .unwrap_or(total_parts);
             if done_parts == total_parts {
-                Some(if is_en {
-                    format!("{done_parts}/{total_parts} parts")
-                } else {
-                    format!("{done_parts}/{total_parts} partes")
-                })
+                Some(if is_en { format!("{done_parts}/{total_parts} parts") } else { format!("{done_parts}/{total_parts} partes") })
             } else if is_en {
-                Some(format!("Part {active_part_num}/{total_parts}"))
+                Some(format!("Part {active_part}/{total_parts}"))
             } else {
-                Some(format!("Parte {active_part_num}/{total_parts}"))
+                Some(format!("Parte {active_part}/{total_parts}"))
             }
         } else {
             None
-        };
-        let pct = if total > 0 {
-            ((done as f32) / (total as f32)).clamp(0.0, 1.0)
-        } else {
-            0.0
         };
 
         let pal = crate::theme::current_palette();
@@ -188,446 +167,43 @@ impl AgentCockpitApp {
         let muted = cx.theme().muted_foreground;
         let primary = cx.theme().primary;
         let ok_col: gpui::Hsla = gpui::rgb_to_hsla(pal.ok);
-        let track_bg = pal.row_active;
-        let bar_fill = if all_done { ok_col } else { primary };
-        let icon_col: gpui::Hsla = if all_done {
-            ok_col
-        } else if plan.active_task_label().is_some() {
-            primary
-        } else {
-            muted
-        };
+        let (card_bg, card_border) = super::turn_failure_card::turn_card_chrome(pal);
 
-        let title = plan
-            .title
-            .as_deref()
+        let title = plan.title.as_deref()
             .filter(|s| !s.trim().is_empty())
             .unwrap_or_else(|| crate::i18n::t("Task list", "Lista de tareas"))
             .to_string();
         let active_label = plan.active_task_label();
         let collapsed_hint: Option<String> = if expanded {
             None
-        } else if reopened_count > 0 {
-            Some(match active_label {
-                Some(act) => {
-                    if is_en {
-                        format!("{reopened_count} reopened · {}", clip_chars(&act, 48))
-                    } else {
-                        format!(
-                            "{reopened_count} reabierta{} · {}",
-                            if reopened_count > 1 { "s" } else { "" },
-                            clip_chars(&act, 48)
-                        )
-                    }
-                }
-                None => {
-                    if is_en {
-                        format!("{reopened_count} reopened")
-                    } else {
-                        format!(
-                            "{reopened_count} reabierta{}",
-                            if reopened_count > 1 { "s" } else { "" }
-                        )
-                    }
-                }
-            })
         } else if let Some(act) = active_label {
-            Some(clip_chars(&act, 56))
+            Some(clip_chars(&act, 42))
         } else if all_done {
             Some(crate::i18n::t("Completed", "Completado").to_string())
         } else {
             let rem = total.saturating_sub(done);
-            if is_en {
-                Some(format!("{rem} remaining"))
-            } else {
-                Some(format!("{rem} pendiente{}", if rem == 1 { "" } else { "s" }))
-            }
+            Some(if is_en { format!("{rem} left") } else { format!("{rem} pendiente{}", if rem == 1 { "" } else { "s" }) })
         };
 
-        let first_open_part_id: Option<String> = if multi_parts {
-            plan.tasks
-                .iter()
+        let first_open_part_id = if multi_parts {
+            plan.tasks.iter()
                 .find(|n| matches!(n.status, TaskStatus::InProgress | TaskStatus::Reopened))
-                .or_else(|| {
-                    plan.tasks.iter().find(|n| {
-                        let (sd, st) = TaskPlan::node_leaf_counts(n);
-                        sd < st
-                    })
-                })
+                .or_else(|| plan.tasks.iter().find(|n| {
+                    let (sd, st) = TaskPlan::node_leaf_counts(n);
+                    sd < st
+                }))
                 .map(|n| n.id.clone())
         } else {
             None
         };
 
         let is_part_expanded = |node: &TaskNode| -> bool {
-            let default_open = if !multi_parts {
-                true
-            } else if matches!(node.status, TaskStatus::InProgress | TaskStatus::Reopened) {
-                true
-            } else {
-                first_open_part_id.as_deref() == Some(node.id.as_str())
-            };
-            let toggled = self
-                .toggled_plan_parts
-                .contains(&(thread_id, node.id.clone()));
+            let default_open = !multi_parts
+                || matches!(node.status, TaskStatus::InProgress | TaskStatus::Reopened)
+                || first_open_part_id.as_deref() == Some(node.id.as_str());
+            let toggled = self.toggled_plan_parts.contains(&(thread_id, node.id.clone()));
             if toggled { !default_open } else { default_open }
         };
-
-        #[allow(clippy::too_many_arguments)]
-        fn render_nodes(
-            nodes: &[TaskNode],
-            depth: usize,
-            thread_id: ThreadId,
-            turn_id: usize,
-            fg: gpui::Hsla,
-            muted: gpui::Hsla,
-            primary: gpui::Hsla,
-            ok_col: gpui::Hsla,
-            header_hover: gpui::Rgba,
-            pal: crate::theme::ActivePalette,
-            is_open: &dyn Fn(&TaskNode) -> bool,
-            cx: &mut Context<AgentCockpitApp>,
-        ) -> Vec<gpui::AnyElement> {
-            let mut out = Vec::with_capacity(nodes.len());
-            for (ix, node) in nodes.iter().enumerate() {
-                let is_parent = !node.children.is_empty();
-                if is_parent {
-                    let (sd, st) = TaskPlan::node_leaf_counts(node);
-                    let part_done = st > 0 && sd == st;
-                    let part_active = matches!(node.status, TaskStatus::InProgress | TaskStatus::Reopened);
-                    let part_open = is_open(node);
-                    let part_id = node.id.clone();
-                    let part_key = gpui::SharedString::from(format!(
-                        "task-part-{turn_id}-{depth}-{ix}-{}",
-                        node.id
-                    ));
-                    let part_badge: gpui::AnyElement = if part_done {
-                        div()
-                            .size(ui_px(13.))
-                            .flex_shrink_0()
-                            .rounded(crate::theme::radius::micro())
-                            .bg(gpui::Hsla { alpha: 0.16, ..ok_col })
-                            .border_1()
-                            .border_color(gpui::Hsla { alpha: 0.36, ..ok_col })
-                            .flex()
-                            .items_center()
-                            .justify_center()
-                            .child(
-                                Icon::new(LucideIconName::Check)
-                                    .size(ui_px(8.5))
-                                    .text_color(ok_col),
-                            )
-                            .into_any_element()
-                    } else if part_active {
-                        div()
-                            .size(ui_px(7.))
-                            .flex_shrink_0()
-                            .rounded_full()
-                            .bg(primary)
-                            .into_any_element()
-                    } else {
-                        div()
-                            .size(ui_px(7.))
-                            .flex_shrink_0()
-                            .rounded_full()
-                            .border_1()
-                            .border_color(pal.border)
-                            .into_any_element()
-                    };
-                    let children_els = if part_open {
-                        render_nodes(
-                            &node.children,
-                            depth + 1,
-                            thread_id,
-                            turn_id,
-                            fg,
-                            muted,
-                            primary,
-                            ok_col,
-                            header_hover,
-                            pal,
-                            is_open,
-                            cx,
-                        )
-                    } else {
-                        Vec::new()
-                    };
-                    out.push(
-                        v_flex()
-                            .w_full()
-                            .gap(ui_px(2.))
-                            .pt(if ix > 0 { ui_px(4.) } else { px(0.) })
-                            .child(
-                                h_flex()
-                                    .id(part_key)
-                                    .w_full()
-                                    .px_2()
-                                    .py(ui_px(4.))
-                                    .rounded(crate::theme::radius::compact())
-                                    .items_center()
-                                    .justify_between()
-                                    .gap_2()
-                                    .cursor_pointer()
-                                    .when(part_active, |r| {
-                                        r.bg(gpui::Hsla {
-                                            alpha: if pal.high_contrast { 0.14 } else if pal.is_dark { 0.08 } else { 0.05 },
-                                            ..primary
-                                        })
-                                    })
-                                    .hover(move |s| s.bg(header_hover))
-                                    .on_click(cx.listener(move |this, _, _, cx| {
-                                        let key = (thread_id, part_id.clone());
-                                        if !this.toggled_plan_parts.remove(&key) {
-                                            this.toggled_plan_parts.insert(key);
-                                        }
-                                        cx.notify();
-                                    }))
-                                    .child(
-                                        h_flex()
-                                            .flex_1()
-                                            .min_w_0()
-                                            .items_center()
-                                            .gap_1p5()
-                                            .child(part_badge)
-                                            .child(
-                                                div()
-                                                    .flex_1()
-                                                    .min_w_0()
-                                                    .truncate()
-                                                    .text_size(ui_px(10.5))
-                                                    .font_weight(gpui::FontWeight::SEMIBOLD)
-                                                    .text_color(if part_active {
-                                                        fg
-                                                    } else if part_done {
-                                                        gpui::Hsla { alpha: 0.72, ..muted }
-                                                    } else {
-                                                        gpui::Hsla { alpha: 0.80, ..muted }
-                                                    })
-                                                    .when(part_done, |d| d.line_through())
-                                                    .child(node.title.clone()),
-                                            ),
-                                    )
-                                    .child(
-                                        h_flex()
-                                            .flex_shrink_0()
-                                            .items_center()
-                                            .gap_1p5()
-                                            .when(part_active, |r| {
-                                                r.child(
-                                                    div()
-                                                        .text_size(ui_px(9.5))
-                                                        .font_weight(gpui::FontWeight::MEDIUM)
-                                                        .text_color(primary)
-                                                        .child(crate::i18n::t("In progress", "En curso")),
-                                                )
-                                            })
-                                            .child(
-                                                div()
-                                                    .text_size(ui_px(10.))
-                                                    .text_color(if part_done {
-                                                        ok_col
-                                                    } else {
-                                                        gpui::Hsla { alpha: 0.70, ..muted }
-                                                    })
-                                                    .child(format!("{sd}/{st}")),
-                                            )
-                                            .child(
-                                                Icon::new(if part_open {
-                                                    LucideIconName::ChevronUp
-                                                } else {
-                                                    LucideIconName::ChevronDown
-                                                })
-                                                .size(ui_px(10.5))
-                                                .text_color(muted),
-                                            ),
-                                    ),
-                            )
-                            .when(part_open && !children_els.is_empty(), |col| {
-                                col.child(
-                                    v_flex()
-                                        .w_full()
-                                        .ml(ui_px(8.))
-                                        .pl_2p5()
-                                        .border_l_1()
-                                        .border_color(pal.hairline)
-                                        .when(part_active, |d| {
-                                            d.border_color(gpui::Hsla { alpha: 0.35, ..primary })
-                                        })
-                                        .gap(ui_px(2.))
-                                        .children(children_els),
-                                )
-                            })
-                            .into_any_element(),
-                    );
-                    continue;
-                }
-
-                let is_done = node.status == TaskStatus::Completed;
-                let is_in_progress = node.status == TaskStatus::InProgress;
-                let is_reopened = node.status == TaskStatus::Reopened;
-                let row_key = gpui::SharedString::from(format!(
-                    "task-row-{turn_id}-{depth}-{ix}-{}",
-                    node.id
-                ));
-                let badge: gpui::AnyElement = match node.status {
-                    TaskStatus::Completed => div()
-                        .size(ui_px(14.))
-                        .flex_shrink_0()
-                        .rounded(crate::theme::radius::micro())
-                        .bg(gpui::Hsla { alpha: 0.16, ..ok_col })
-                        .border_1()
-                        .border_color(gpui::Hsla { alpha: 0.36, ..ok_col })
-                        .flex()
-                        .items_center()
-                        .justify_center()
-                        .child(
-                            Icon::new(LucideIconName::Check)
-                                .size(ui_px(9.))
-                                .text_color(ok_col),
-                        )
-                        .into_any_element(),
-                    TaskStatus::InProgress => {
-                        let ring_col = gpui::Hsla {
-                            alpha: if pal.high_contrast { 0.90 } else { 0.68 },
-                            ..primary
-                        };
-                        let dot_col = primary;
-                        div()
-                            .size(ui_px(14.))
-                            .flex_shrink_0()
-                            .child(
-                                gpui::canvas(
-                                    |_, _, _| (),
-                                    move |bounds, _, window, _| {
-                                        let center = bounds.center();
-                                        let outer = gpui::Bounds::centered_at(
-                                            center,
-                                            gpui::size(ui_px(14.), ui_px(14.)),
-                                        );
-                                        let inner = gpui::Bounds::centered_at(
-                                            center,
-                                            gpui::size(ui_px(5.5), ui_px(5.5)),
-                                        );
-                                        window.paint_quad(
-                                            gpui::PaintQuad::new(outer)
-                                                .corner_radii(ui_px(7.))
-                                                .border_widths(px(1.25))
-                                                .border_color(ring_col),
-                                        );
-                                        window.paint_quad(
-                                            gpui::PaintQuad::new(inner)
-                                                .corner_radii(ui_px(2.75))
-                                                .background(dot_col),
-                                        );
-                                    },
-                                )
-                                .size_full(),
-                            )
-                            .into_any_element()
-                    }
-                    TaskStatus::Reopened => div()
-                        .size(ui_px(14.))
-                        .flex_shrink_0()
-                        .rounded(crate::theme::radius::micro())
-                        .bg(pal.pill_active_bg)
-                        .border_1()
-                        .border_color(pal.row_active_border)
-                        .flex()
-                        .items_center()
-                        .justify_center()
-                        .text_size(ui_px(9.5))
-                        .font_weight(gpui::FontWeight::SEMIBOLD)
-                        .text_color(fg)
-                        .child("↺")
-                        .into_any_element(),
-                    TaskStatus::Blocked => div()
-                        .size(ui_px(14.))
-                        .flex_shrink_0()
-                        .rounded(crate::theme::radius::micro())
-                        .border_1()
-                        .border_color(pal.border)
-                        .flex()
-                        .items_center()
-                        .justify_center()
-                        .text_size(ui_px(9.))
-                        .text_color(muted)
-                        .child("—")
-                        .into_any_element(),
-                    TaskStatus::Pending => div()
-                        .size(ui_px(14.))
-                        .flex_shrink_0()
-                        .rounded(crate::theme::radius::micro())
-                        .border_1()
-                        .border_color(pal.border)
-                        .into_any_element(),
-                };
-
-                let label_color = if is_done {
-                    gpui::Hsla { alpha: 0.62, ..muted }
-                } else if is_in_progress || is_reopened {
-                    fg
-                } else {
-                    gpui::Hsla { alpha: 0.86, ..fg }
-                };
-
-                out.push(
-                    h_flex()
-                        .id(row_key)
-                        .w_full()
-                        .items_start()
-                        .gap_2()
-                        .px_2()
-                        .py(ui_px(4.))
-                        .rounded(crate::theme::radius::compact())
-                        .when(is_reopened, |r| {
-                            r.bg(pal.row_active)
-                                .border_1()
-                                .border_color(pal.row_active_border)
-                        })
-                        .when(is_in_progress, |r| {
-                            r.bg(gpui::Hsla {
-                                alpha: if pal.high_contrast { 0.18 } else if pal.is_dark { 0.09 } else { 0.07 },
-                                ..primary
-                            })
-                        })
-                        .child(div().pt(ui_px(1.5)).child(badge))
-                        .child(
-                            div()
-                                .flex_1()
-                                .min_w_0()
-                                .text_xs()
-                                .text_color(label_color)
-                                .when(is_done, |d| d.line_through())
-                                .when(is_in_progress || is_reopened, |d| {
-                                    d.font_weight(gpui::FontWeight::MEDIUM)
-                                })
-                                .whitespace_normal()
-                                .child(node.title.clone()),
-                        )
-                        .when(is_in_progress || is_reopened, |r| {
-                            r.child(
-                                div()
-                                    .flex_shrink_0()
-                                    .pt(ui_px(1.))
-                                    .text_size(ui_px(10.))
-                                    .font_weight(gpui::FontWeight::MEDIUM)
-                                    .text_color(if is_reopened {
-                                        gpui::Hsla { alpha: 0.88, ..fg }
-                                    } else {
-                                        primary
-                                    })
-                                    .child(if is_reopened {
-                                        crate::i18n::t("Reopened", "Reabierto")
-                                    } else {
-                                        crate::i18n::t("In progress", "En curso")
-                                    }),
-                            )
-                        })
-                        .into_any_element(),
-                );
-            }
-            out
-        }
 
         let toggle_tip = if expanded {
             crate::i18n::t("Collapse task list", "Minimizar lista de tareas")
@@ -637,19 +213,19 @@ impl AgentCockpitApp {
 
         v_flex()
             .w_full()
-            .rounded(crate::theme::radius::surface()).when(!cfg!(target_os = "windows"), |d| d.rounded_smoothing_ios())
+            .max_w(ui_px(440.))
+            .rounded(crate::theme::radius::surface())
+            .when(!cfg!(target_os = "windows"), |d| d.rounded_smoothing_ios())
             .border_1()
-            .border_color(pal.border)
-            .bg(pal.glass_card_bg())
+            .border_color(card_border)
+            .bg(card_bg)
+            .overflow_hidden()
             .child(
                 h_flex()
                     .id(("turn-plan-hdr", turn_id))
                     .w_full()
                     .px_3()
                     .py_2()
-                    .rounded_tl(crate::theme::radius::surface_inner())
-                    .rounded_tr(crate::theme::radius::surface_inner())
-                    .when(!expanded, |h| h.rounded_bl(crate::theme::radius::surface_inner()).rounded_br(crate::theme::radius::surface_inner()))
                     .items_center()
                     .justify_between()
                     .gap_2()
@@ -681,15 +257,6 @@ impl AgentCockpitApp {
                             .min_w_0()
                             .items_center()
                             .gap_1p5()
-                            .child(
-                                Icon::new(if all_done {
-                                    LucideIconName::Check
-                                } else {
-                                    LucideIconName::List
-                                })
-                                .size(ui_px(12.))
-                                .text_color(icon_col),
-                            )
                             .child(
                                 div()
                                     .flex_shrink_0()
@@ -729,13 +296,7 @@ impl AgentCockpitApp {
                             .when_some(parts_progress_label, |r, p_lbl| {
                                 r.child(
                                     div()
-                                        .px_1p5()
-                                        .py(ui_px(1.))
-                                        .rounded(crate::theme::radius::compact())
-                                        .bg(pal.pill_bg)
-                                        .border_1()
-                                        .border_color(pal.hairline)
-                                        .text_size(ui_px(10.))
+                                        .text_size(ui_px(10.5))
                                         .font_weight(gpui::FontWeight::MEDIUM)
                                         .text_color(if all_done { ok_col } else { primary })
                                         .child(p_lbl),
@@ -743,25 +304,10 @@ impl AgentCockpitApp {
                             })
                             .child(
                                 div()
-                                    .text_size(ui_px(10.5))
+                                    .text_size(ui_px(11.))
                                     .font_weight(gpui::FontWeight::MEDIUM)
                                     .text_color(if all_done { ok_col } else { muted })
                                     .child(format!("{done}/{total}")),
-                            )
-                            .child(
-                                div()
-                                    .w(ui_px(46.))
-                                    .h(ui_px(3.))
-                                    .rounded_full()
-                                    .bg(track_bg)
-                                    .overflow_hidden()
-                                    .child(
-                                        div()
-                                            .h_full()
-                                            .w(ui_px(46. * pct))
-                                            .rounded_full()
-                                            .bg(bar_fill),
-                                    ),
                             )
                             .child(
                                 Icon::new(if expanded {
@@ -769,47 +315,37 @@ impl AgentCockpitApp {
                                 } else {
                                     LucideIconName::ChevronDown
                                 })
-                                .size(ui_px(11.5))
+                                .size(ui_px(12.))
                                 .text_color(muted),
                             ),
                     ),
             )
             .when(expanded, |section| {
-                let items = render_nodes(
-                    &plan.tasks,
-                    0,
-                    thread_id,
-                    turn_id,
-                    fg,
-                    muted,
-                    primary,
-                    ok_col,
-                    header_hover,
-                    pal,
-                    &is_part_expanded,
-                    cx,
+                let items = render_task_nodes(
+                    &plan.tasks, 0, thread_id, turn_id, fg, muted, primary, ok_col,
+                    header_hover, pal, &is_part_expanded, cx,
                 );
-                // The inner viewport consumes the gesture first. Catch residual
-                // wheel/trackpad events at both edges before the chat List sees them.
-                section
-                    .on_scroll_wheel(|_, _, cx| cx.stop_propagation())
-                    .child(
-                        div()
-                            .id(("turn-plan-scroll", turn_id))
-                            .w_full()
-                            .max_h(ui_px(268.))
-                            .overflow_y_scroll()
-                            .border_t_1()
-                            .border_color(pal.hairline)
-                            .px_2()
-                            .py_1p5()
-                            .child(v_flex().w_full().flex_shrink_0().gap(ui_px(2.)).children(items)),
-                    )
+                let body = v_flex().w_full().flex_shrink_0().gap(ui_px(2.)).children(items);
+                if total > 8 {
+                    section
+                        .on_scroll_wheel(|_, _, cx| cx.stop_propagation())
+                        .child(
+                            div()
+                                .id(("turn-plan-scroll", turn_id))
+                                .w_full()
+                                .max_h(ui_px(268.))
+                                .overflow_y_scroll()
+                                .px_1p5()
+                                .pb_2()
+                                .child(body),
+                        )
+                } else {
+                    section.child(div().w_full().px_1p5().pb_2().child(body))
+                }
             })
             .into_any_element()
     }
 
-    /// Dynamic bottom padding helper (retained for tests/fallback; main chat dock now reserves flex space directly).
     #[allow(dead_code)]
     pub(in crate::app) fn composer_dock_clearance(&self, thread: &ChatThread) -> f32 {
         let mut h = 152.0_f32;
@@ -820,25 +356,12 @@ impl AgentCockpitApp {
             h += 42.0 + (thread.queued_prompts.len().min(3) as f32) * 34.0;
         }
         let tid_str = thread.id.to_string();
-        let live_procs = 0usize;
-        let live_timers = self
-            .agent_timers
-            .iter()
-            .filter(|t| t.thread_id == tid_str)
-            .count();
-        let live_rows = if live_procs == 1 && live_timers == 1 {
-            1
-        } else {
-            (live_procs + live_timers).min(4)
-        };
-        if live_rows > 0 {
-            h += 14.0 + (live_rows as f32) * 28.0;
+        let live_timers = self.agent_timers.iter().filter(|t| t.thread_id == tid_str).count();
+        if live_timers > 0 {
+            h += 14.0 + (live_timers.min(4) as f32) * 28.0;
         }
         if thread.compact_pending
-            || thread
-                .turns
-                .last()
-                .is_some_and(|t| t.status_reason.as_deref() == Some("Interrumpido al apagarse"))
+            || thread.turns.last().is_some_and(|t| t.status_reason.as_deref() == Some("Interrumpido al apagarse"))
         {
             h += 38.0;
         }
@@ -885,4 +408,3 @@ mod tests {
         assert!(!should_inherit_thread_plan(false, true, 0, 0, 0, false));
     }
 }
-

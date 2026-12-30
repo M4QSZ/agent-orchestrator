@@ -10,12 +10,14 @@
 mod animations;
 mod branding;
 mod liquid_logo;
+mod shimmer;
 mod tooltip;
 
 #[cfg(test)]
 mod tests;
 
-pub use animations::{mini_ring, orbital_arc, sidebar_thinking_ripple, thinking_ripple};
+pub use animations::{mini_ring, orbital_arc, sidebar_thinking_ripple};
+pub use shimmer::{editorial_shimmer_text, thinking_breath_dot};
 pub(crate) use animations::{
     AnimCadence, UiJankCircuitBreaker, active_anim_subscriber_summary,
     effective_anim_interval_ms, is_anim_circuit_breaker_active, next_shared_anim_id,

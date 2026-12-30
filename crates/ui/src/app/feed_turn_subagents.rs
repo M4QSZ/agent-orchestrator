@@ -1,4 +1,5 @@
 //! Pila desplegable minimalista de subagentes delegados por turno dentro del feed principal.
+// cockpit-size: Subagent stack header, expanded multi-worker rows, and single-worker step preview share session state.
 
 use crate::readability::ui_px;
 use super::*;
@@ -145,10 +146,11 @@ impl AgentCockpitApp {
             .w_full()
             .min_w_0()
             .when(has_body, |card| {
+                let (card_bg, card_border) = super::turn_failure_card::turn_card_chrome(pal);
                 card.rounded(crate::theme::radius::surface()).when(!cfg!(target_os = "windows"), |d| d.rounded_smoothing_ios())
                     .border_1()
-                    .border_color(pal.border)
-                    .bg(pal.glass_card_bg())
+                    .border_color(card_border)
+                    .bg(card_bg)
             })
             .child(
                 // Minimal frameless header matching `render_turn_activity_section`

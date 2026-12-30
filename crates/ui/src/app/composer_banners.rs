@@ -1,4 +1,5 @@
 //! Banners superiores del compositor: adjuntos, citas de código, auto-reanudación y avisos.
+// cockpit-size: Composer top banners share workspace trust, attachment previews, voice notices, and auto-resume state in one stack.
 
 use crate::readability::ui_px;
 use super::*;
@@ -433,53 +434,101 @@ impl AgentCockpitApp {
                 let target_local = chrono::DateTime::from_timestamp(resume_ts, 0)
                     .map(|dt| dt.with_timezone(&chrono::Local).format("%H:%M:%S").to_string())
                     .unwrap_or_default();
-                let text_col = if is_dark { rgb(0xfcd34d) } else { rgb(0xb45309) };
+                let pal = crate::theme::current_palette();
+                let (card_bg, _) = super::turn_failure_card::turn_card_chrome(pal);
+                let warn_hsla = gpui::rgb_to_hsla(pal.warn);
+                let warn_border = gpui::Hsla { alpha: if is_dark { 0.34 } else { 0.44 }, ..warn_hsla };
+                let warn_tag_bg = gpui::Hsla { alpha: if is_dark { 0.14 } else { 0.12 }, ..warn_hsla };
+                let fg = cx.theme().foreground;
+                let action_bg = gpui::Rgba { alpha: if is_dark { 0.62 } else { 0.78 }, ..pal.pill_bg };
+                let action_hover = pal.pill_active_bg;
                 col.child(
                     h_flex()
                         .w_full()
-                        .p_2()
+                        .px_2p5()
+                        .py_1p5()
                         .gap_2()
-                        .rounded(crate::theme::radius::control())
+                        .rounded(crate::theme::radius::surface())
+                        .when(!cfg!(target_os = "windows"), |d| d.rounded_smoothing_ios())
                         .border_1()
-                        .border_color(rgba(0xf59e0b55))
-                        .bg(rgba(0xf59e0b16))
+                        .border_color(warn_border)
+                        .bg(card_bg)
                         .justify_between()
                         .items_center()
                         .child(
-                            div()
+                            h_flex()
                                 .flex_1()
                                 .min_w_0()
-                                .text_xs()
-                                .font_weight(gpui::FontWeight::SEMIBOLD)
-                                .text_color(text_col)
-                                .child(if crate::i18n::current() == crate::i18n::UiLanguage::En {
-                                    format!(
-                                        "Limit reached · Auto-resumes in {rem_str} ({target_local})"
-                                    )
-                                } else {
-                                    format!(
-                                        "Límite alcanzado · Reanuda automáticamente en {rem_str} ({target_local})"
-                                    )
-                                }),
+                                .items_center()
+                                .gap_2()
+                                .child(Icon::new(LucideIconName::Clock).size(ui_px(13.)).text_color(warn_hsla))
+                                .child(
+                                    div()
+                                        .flex_shrink_0()
+                                        .px_2()
+                                        .py(ui_px(0.5))
+                                        .rounded_full()
+                                        .bg(warn_tag_bg)
+                                        .text_size(ui_px(10.))
+                                        .font_weight(gpui::FontWeight::MEDIUM)
+                                        .text_color(warn_hsla)
+                                        .child(crate::i18n::t("Quota", "Cuota")),
+                                )
+                                .child(
+                                    div()
+                                        .flex_shrink_0()
+                                        .text_xs()
+                                        .font_weight(gpui::FontWeight::SEMIBOLD)
+                                        .text_color(fg)
+                                        .child(crate::i18n::t("Limit reached", "Límite alcanzado")),
+                                )
+                                .child(
+                                    div()
+                                        .flex_1()
+                                        .min_w_0()
+                                        .truncate()
+                                        .text_size(ui_px(11.))
+                                        .text_color(muted)
+                                        .child(if crate::i18n::current() == crate::i18n::UiLanguage::En {
+                                            format!("· Auto-resumes in {rem_str} ({target_local})")
+                                        } else {
+                                            format!("· Reanuda en {rem_str} ({target_local})")
+                                        }),
+                                ),
                         )
                         .child(
                             h_flex()
                                 .flex_shrink_0()
+                                .items_center()
                                 .gap_1()
                                 .child(
-                                    Button::new("auto-resume-now-btn")
-                                        .xsmall()
-                                        .primary()
-                                        .label(crate::i18n::t("Retry now", "Reintentar ya"))
+                                    h_flex()
+                                        .id("auto-resume-now-btn")
+                                        .px_2()
+                                        .py(ui_px(3.5))
+                                        .rounded(crate::theme::radius::compact())
+                                        .bg(action_bg)
+                                        .items_center()
+                                        .gap_1p5()
+                                        .cursor_pointer()
+                                        .hover(move |s| s.bg(action_hover))
                                         .on_click(cx.listener(move |this, _, _, cx| {
                                             this.run_auto_resume_for_thread(ar_tid, cx);
-                                        })),
+                                        }))
+                                        .child(Icon::new(LucideIconName::RefreshCw).size(ui_px(11.5)).text_color(fg))
+                                        .child(
+                                            div()
+                                                .text_xs()
+                                                .font_weight(gpui::FontWeight::MEDIUM)
+                                                .text_color(fg)
+                                                .child(crate::i18n::t("Retry now", "Reintentar")),
+                                        ),
                                 )
                                 .child(
                                     Button::new("auto-resume-cancel-btn")
                                         .xsmall()
                                         .ghost()
-                                        .label(crate::i18n::t("Cancel wait", "Cancelar espera"))
+                                        .label(crate::i18n::t("Cancel", "Cancelar"))
                                         .on_click(cx.listener(move |this, _, _, cx| {
                                             if let Some(t) = this.threads.iter_mut().find(|x| x.id == ar_tid) {
                                                 t.auto_resume_at = None;
