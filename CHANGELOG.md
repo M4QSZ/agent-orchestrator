@@ -2,6 +2,10 @@
 
 All notable changes to **Cockpit (`agent-orchestrator`)** will be documented in this file.
 
+## 0.2.267 (2026-12-30)
+
+- Align sidebar attention status and hover dismiss action on the right.
+
 ## 0.2.266 (2026-12-30)
 
 - **UI:** Keep active timeline slot as circular dot at rest.
