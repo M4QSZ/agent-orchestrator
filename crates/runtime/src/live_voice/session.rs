@@ -170,9 +170,15 @@ async fn run_session_loop(
 
     let (mic_tx, mic_rx) = flume::bounded::<Vec<u8>>(64);
     let initial_mic_on = initial_ctx.auto_open_mic || cfg.mode == LiveVoiceMode::Continuous;
+    let initial_dive_silent = initial_ctx.pc_control_enabled && cfg.dive_in_silent;
     let _overlay_cleanup = OverlayCleanupGuard(initial_ctx.pc_control_enabled);
     let audio = match AudioEngine::start(mic_tx, initial_mic_on, cfg.speaker_echo_guard) {
-        Ok(engine) => engine,
+        Ok(engine) => {
+            if initial_dive_silent {
+                engine.set_speaker_muted(true);
+            }
+            engine
+        }
         Err(err) => {
             if let Some((lic, sid, started)) = managed_session_info {
                 crate::license::report_managed_voice_usage(&lic, &sid, started.elapsed().as_secs());

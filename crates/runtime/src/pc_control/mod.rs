@@ -20,6 +20,8 @@ mod win_input;
 #[cfg(target_os = "windows")]
 mod win_uia;
 #[cfg(target_os = "windows")]
+mod win_uia_bg;
+#[cfg(target_os = "windows")]
 mod win_windows;
 
 #[cfg(target_os = "macos")]
@@ -37,7 +39,7 @@ pub use diff::compute_rgb_diff_bbox;
 pub use hotkeys::parse_hotkey_vks;
 pub use types::{
     MouseAction, ScreenCapture, ScreenDiffCapture, UiControlNode, UiTreeSnapshot, WindowInfo,
-    map_image_to_screen,
+    map_image_to_screen, map_normalized_1000_to_screen,
 };
 pub use ocr::{ocr_screen_nodes, parse_ocr_tsv};
 pub use ui_resolver::{
@@ -151,6 +153,7 @@ pub fn capture_screen_diff(
     }
 }
 
+#[allow(dead_code)]
 pub(crate) fn try_uia_background_act(
     window_query: Option<&str>,
     target: &str,
@@ -160,12 +163,55 @@ pub(crate) fn try_uia_background_act(
 ) -> Option<Result<String, String>> {
     #[cfg(target_os = "windows")]
     {
-        win_uia::try_uia_background_act(window_query, target, control_type, action, text)
+        win_uia_bg::try_uia_background_act(window_query, target, control_type, action, text)
     }
     #[cfg(not(target_os = "windows"))]
     {
         unix_desktop::try_background_act(window_query, target, control_type, action, text)
     }
+}
+
+pub(crate) fn try_uia_background_act_on_node(
+    window_title: &str,
+    node: &UiControlNode,
+    action: &str,
+    text: Option<&str>,
+) -> Option<Result<String, String>> {
+    #[cfg(target_os = "windows")]
+    {
+        win_uia_bg::try_uia_background_act_on_node(window_title, node, action, text)
+    }
+    #[cfg(not(target_os = "windows"))]
+    {
+        unix_desktop::try_background_act(
+            Some(window_title),
+            &node.name,
+            Some(&node.control_type),
+            action,
+            text,
+        )
+    }
+}
+
+/// Inspecciona el árbol UI sin disparar el overlay ni pulso visual (para contexto del agente Dive In).
+pub fn inspect_ui_tree_quiet(
+    window_query: Option<&str>,
+    max_nodes: usize,
+) -> Result<UiTreeSnapshot, String> {
+    let res = {
+        #[cfg(target_os = "windows")]
+        {
+            win_uia::inspect_ui_tree_quiet(window_query, max_nodes)
+        }
+        #[cfg(not(target_os = "windows"))]
+        {
+            unix_desktop::inspect_ui_tree(window_query, max_nodes)
+        }
+    };
+    if let Ok(ref snap) = res {
+        ui_resolver::store_cached_ui_tree(snap.clone());
+    }
+    res
 }
 
 /// Inspecciona el árbol de controles accesibles de la ventana activa o coincidente con `window_query`.
@@ -244,7 +290,8 @@ pub fn keyboard_action(text: Option<&str>, keys: Option<&str>) -> Result<(), Str
         };
         crate::pc_overlay::begin_pc_action(&lbl)?;
         win_windows::ensure_non_cockpit_foreground();
-        crate::pc_overlay::check_not_aborted()?;
+        crate::pc_overlay::wait_if_user_yielding(1_200)?;
+        let _fg_guard = crate::pc_overlay::begin_foreground_input_guard();
         if let Some(t) = text {
             win_input::type_text(t);
         }

@@ -42,12 +42,18 @@ pub fn resample_16k_to_24k_pcm16(pcm: &[u8]) -> Vec<u8> {
 
 /// Adapt the shared Live Voice declarations to JSON Schema for OpenAI and Ollama.
 pub(super) fn voice_functions(dive_in_enabled: bool) -> Vec<Value> {
-    let mut setup = build_setup_message(&LiveVoiceConfig::default(), dive_in_enabled, None);
+    let direct_cfg = LiveVoiceConfig {
+        dive_in_delegate_to_agent: false,
+        ..LiveVoiceConfig::default()
+    };
+    let mut setup = build_setup_message(&direct_cfg, dive_in_enabled, None);
     let Value::Array(mut functions) = setup["setup"]["tools"][0]["functionDeclarations"].take()
     else {
         return Vec::new();
     };
-    let unsupported = ["browser_act", "pc_screenshot", "pc_focus_window"];
+    // Only filter raw video-stream `pc_screenshot` (OpenAI Realtime WS & Ollama text lack video stream);
+    // keep `pc_focus_window` and `browser_act` fully available!
+    let unsupported = ["pc_screenshot"];
     functions.retain(|f| !unsupported.contains(&f["name"].as_str().unwrap_or_default()));
     for function in &mut functions {
         if let Some(obj) = function.as_object_mut() {
@@ -75,19 +81,37 @@ pub(super) fn instructions(dive_in_enabled: bool) -> &'static str {
 }
 
 pub fn build_openai_session_update(cfg: &LiveVoiceConfig, dive_in_enabled: bool) -> Value {
-    let mut tools = voice_functions(dive_in_enabled);
+    let delegated_dive = dive_in_enabled && cfg.dive_in_delegate_to_agent;
+    let mut tools = if delegated_dive {
+        Vec::new()
+    } else {
+        voice_functions(dive_in_enabled)
+    };
     for tool in &mut tools {
         tool["type"] = json!("function");
     }
     let turn_detection = match cfg.mode {
         LiveVoiceMode::PushToTalk if !dive_in_enabled => Value::Null,
+        _ if delegated_dive && cfg.dive_in_silent => {
+            json!({"type": "server_vad", "silence_duration_ms": 450, "create_response": false})
+        }
         _ => json!({"type": "server_vad", "silence_duration_ms": 450}),
+    };
+    let modalities = if dive_in_enabled && cfg.dive_in_silent {
+        json!(["text"])
+    } else {
+        json!(["audio", "text"])
+    };
+    let instr = if delegated_dive {
+        "You are a silent voice transcription receiver for Cockpit Dive In. Do not chat or explain."
+    } else {
+        instructions(dive_in_enabled)
     };
     json!({
         "type": "session.update",
         "session": {
-            "modalities": ["audio", "text"],
-            "instructions": instructions(dive_in_enabled),
+            "modalities": modalities,
+            "instructions": instr,
             "voice": "alloy",
             "input_audio_format": "pcm16",
             "output_audio_format": "pcm16",
@@ -185,6 +209,7 @@ pub(super) async fn run_openai_realtime_session(
     cmd_rx: flume::Receiver<LiveVoiceCommand>,
     ev_tx: flume::Sender<LiveVoiceEvent>,
 ) {
+    let initial_dive = initial_ctx.pc_control_enabled;
     let _ = ev_tx.send(LiveVoiceEvent::StateChanged(LiveVoiceState::Connecting));
     let result = async {
         let model = match cfg.openai_model.trim() {
@@ -201,6 +226,9 @@ pub(super) async fn run_openai_realtime_session(
         let (mic_tx, mic_rx) = flume::bounded(64);
         let initial_mic_on = initial_ctx.auto_open_mic || cfg.mode == LiveVoiceMode::Continuous;
         let audio = AudioEngine::start(mic_tx, initial_mic_on, cfg.speaker_echo_guard)?;
+        if initial_ctx.pc_control_enabled && cfg.dive_in_silent {
+            audio.set_speaker_muted(true);
+        }
         let (ws, _) = tokio_tungstenite::connect_async(req).await?;
         let (mut sink, mut stream) = ws.split();
         let mut dive_in_enabled = initial_ctx.pc_control_enabled;
@@ -270,14 +298,43 @@ pub(super) async fn run_openai_realtime_session(
                         cfg.dry_run = on;
                         pc_overlay::set_dry_run(on);
                     }
+                    Ok(LiveVoiceCommand::SetDiveInSilent(on)) => {
+                        cfg.dive_in_silent = on;
+                        if dive_in_enabled {
+                            audio.set_speaker_muted(on);
+                            if on {
+                                audio.clear_playback();
+                            }
+                            refresh = true;
+                        }
+                    }
+                    Ok(LiveVoiceCommand::SetDiveInDelegateToAgent(on)) => {
+                        refresh = dive_in_enabled && cfg.dive_in_delegate_to_agent != on;
+                        cfg.dive_in_delegate_to_agent = on;
+                    }
                     Ok(LiveVoiceCommand::SetBlackoutApps(apps)) => super::screen_stream::set_custom_blackout_apps(apps),
                     Ok(LiveVoiceCommand::SendText(txt)) => {
-                        let create = json!({
-                            "type": "conversation.item.create",
-                            "item": { "type": "message", "role": "user", "content": [{ "type": "input_text", "text": txt.trim() }] }
-                        });
-                        sink.send(frame(create)).await?;
-                        sink.send(respond.clone()).await?;
+                        let clean = txt.trim();
+                        if dive_in_enabled && cfg.dive_in_delegate_to_agent {
+                            let _ = ev_tx.send(LiveVoiceEvent::InputTranscript(clean.to_string()));
+                            if !start_reflex(clean, &cfg, dive_in_enabled, &reflex_cache, &ev_tx) {
+                                let ctx_c = shared_ctx.clone();
+                                let ev_c = ev_tx.clone();
+                                let (guide, dry, u) = (cfg.guide_only, cfg.dry_run, clean.to_string());
+                                tokio::task::spawn_blocking(move || {
+                                    if let Err(err) = super::dive_router::dispatch_dive_in_command(&u, &ctx_c, guide, dry, &ev_c) {
+                                        let _ = ev_c.send(LiveVoiceEvent::Notice(err));
+                                    }
+                                });
+                            }
+                        } else {
+                            let create = json!({
+                                "type": "conversation.item.create",
+                                "item": { "type": "message", "role": "user", "content": [{ "type": "input_text", "text": clean }] }
+                            });
+                            sink.send(frame(create)).await?;
+                            sink.send(respond.clone()).await?;
+                        }
                     }
                 },
                 Ok(bytes) = mic_rx.recv_async() => {
@@ -308,6 +365,9 @@ pub(super) async fn run_openai_realtime_session(
                         let event = match dir {
                             ServerDirective::InteractionStatus(err) => LiveVoiceEvent::Error(err),
                             ServerDirective::AudioPcm24k(b) => {
+                                if dive_in_enabled && cfg.dive_in_silent {
+                                    continue;
+                                }
                                 audio.push_pcm24k(&b);
                                 LiveVoiceEvent::StateChanged(LiveVoiceState::Speaking)
                             }
@@ -316,10 +376,29 @@ pub(super) async fn run_openai_realtime_session(
                                 LiveVoiceEvent::StateChanged(LiveVoiceState::Listening)
                             }
                             ServerDirective::InputTranscript(t) => {
-                                start_reflex(&t, &cfg, dive_in_enabled, &reflex_cache, &ev_tx);
+                                let fired = start_reflex(&t, &cfg, dive_in_enabled, &reflex_cache, &ev_tx);
+                                if !fired
+                                    && dive_in_enabled
+                                    && cfg.dive_in_delegate_to_agent
+                                    && super::dive_router::should_route_to_agent(&t)
+                                {
+                                    let ctx_c = shared_ctx.clone();
+                                    let ev_c = ev_tx.clone();
+                                    let (guide, dry, u) = (cfg.guide_only, cfg.dry_run, t.clone());
+                                    tokio::task::spawn_blocking(move || {
+                                        if let Err(err) = super::dive_router::dispatch_dive_in_command(&u, &ctx_c, guide, dry, &ev_c) {
+                                            let _ = ev_c.send(LiveVoiceEvent::Notice(err));
+                                        }
+                                    });
+                                }
                                 LiveVoiceEvent::InputTranscript(t)
                             }
-                            ServerDirective::OutputTranscript(t) => LiveVoiceEvent::OutputTranscript(t),
+                            ServerDirective::OutputTranscript(t) => {
+                                if dive_in_enabled && cfg.dive_in_silent {
+                                    continue;
+                                }
+                                LiveVoiceEvent::OutputTranscript(t)
+                            }
                             ServerDirective::ToolCalls(calls) => {
                                 for call in calls {
                                     spawn_live_tool(call, shared_ctx.clone(), reflex_cache.clone(), video_tx.clone(), tool_tx.clone(), ev_tx.clone());
@@ -334,11 +413,17 @@ pub(super) async fn run_openai_realtime_session(
                 }
             }
         }
+        pc_overlay::set_voice_cursor_pulse(false);
+        if dive_in_enabled {
+            pc_overlay::notify_stop_pc_control(false);
+        }
         audio.clear_playback();
         Ok::<_, Box<dyn std::error::Error + Send + Sync>>(())
     }.await;
     pc_overlay::set_voice_cursor_pulse(false);
-    pc_overlay::notify_stop_pc_control(false);
+    if initial_dive {
+        pc_overlay::notify_stop_pc_control(false);
+    }
     let state = match result {
         Ok(()) => LiveVoiceState::Disconnected,
         Err(err) => {

@@ -424,7 +424,7 @@ impl AgentCockpitApp {
         let bot = self.active_bot();
         let is_dark = cx.theme().is_dark();
         let mono = self.theme_monochrome_accent;
-        let (primary, secondary, tertiary) = Self::assistant_aura_colors(
+        let (primary, secondary, _) = Self::assistant_aura_colors(
             bot.accent_rgb_u32(),
             is_dark,
             mono,
@@ -432,34 +432,24 @@ impl AgentCockpitApp {
         );
 
         let wash_top = if is_empty {
-            if is_dark { 0.16 } else { 0.15 }
+            if is_dark { 0.08 } else { 0.07 }
         } else if is_dark {
-            0.10
+            0.05
         } else {
-            0.09
+            0.04
         };
         let glow_strength = if is_empty {
-            if is_dark { 0.18 } else { 0.17 }
+            if is_dark { 0.13 } else { 0.11 }
         } else if is_dark {
-            0.10
+            0.07
         } else {
-            0.09
+            0.06
         };
 
         let vertical_wash = gpui::linear_gradient(
             180.,
             gpui::linear_color_stop(primary.opacity(wash_top), 0.0),
-            gpui::linear_color_stop(secondary.opacity(0.0), if is_empty { 0.78 } else { 0.48 }),
-        );
-        let diagonal_mesh = gpui::linear_gradient(
-            135.,
-            gpui::linear_color_stop(tertiary.opacity(wash_top * 0.65), 0.0),
-            gpui::linear_color_stop(primary.opacity(0.0), 0.64),
-        );
-        let counter_mesh = gpui::linear_gradient(
-            225.,
-            gpui::linear_color_stop(secondary.opacity(wash_top * 0.48), 0.0),
-            gpui::linear_color_stop(tertiary.opacity(0.0), 0.56),
+            gpui::linear_color_stop(secondary.opacity(0.0), if is_empty { 0.46 } else { 0.30 }),
         );
 
         div()
@@ -468,8 +458,6 @@ impl AgentCockpitApp {
             .overflow_hidden()
             .when(outer_r > 0.0, |d| d.rounded(ui_px(outer_r)))
             .child(div().absolute().inset_0().bg(vertical_wash))
-            .child(div().absolute().inset_0().bg(diagonal_mesh))
-            .child(div().absolute().inset_0().bg(counter_mesh))
             .child(
                 gpui::canvas(
                     |_, _, _| (),
@@ -479,8 +467,8 @@ impl AgentCockpitApp {
                         if w <= 1.0 || h <= 1.0 {
                             return;
                         }
-                        // Paint smooth concentric radial bands so the glow feathers seamlessly
-                        // across the entire window without any hard ellipse outlines.
+                        // Paint smooth concentric radial bands centered behind the hero so the
+                        // glow stays airy and luminous without muddying sidebars or edges.
                         let paint_soft_glow = |window: &mut Window,
                                                cx_frac: f32,
                                                cy_frac: f32,
@@ -493,7 +481,6 @@ impl AgentCockpitApp {
                             let center_x = f32::from(bounds.origin.x) + w * cx_frac;
                             let center_y = f32::from(bounds.origin.y) + h * cy_frac;
                             for i in 0..STEPS {
-                                // Largest outer ring first, stepping smoothly inward.
                                 let frac = 1.0 - (i as f32 / STEPS as f32);
                                 let cur_rx = rx * frac;
                                 let cur_ry = ry * frac;
@@ -501,41 +488,31 @@ impl AgentCockpitApp {
                                     gpui::point(px(center_x - cur_rx), px(center_y - cur_ry)),
                                     gpui::size(px(cur_rx * 2.0), px(cur_ry * 2.0)),
                                 );
-                                // Smoothstep weighting keeps outer edge nearly imperceptible.
                                 let weight = 0.45 + 0.55 * (1.0 - frac);
                                 window.paint_quad(
                                     gpui::PaintQuad::new(rect)
-                                        .background(color.opacity((step_alpha * weight).min(0.08)))
+                                        .background(color.opacity((step_alpha * weight).min(0.06)))
                                         .corner_radii(px(cur_rx.max(cur_ry))),
                                 );
                             }
                         };
 
-                        let base_rx = (w * 0.46).max(320.0);
+                        let base_rx = (w * 0.34).clamp(240.0, 480.0);
                         let base_ry = if is_empty {
-                            (h * 0.42).max(240.0)
+                            (h * 0.34).clamp(190.0, 340.0)
                         } else {
-                            (h * 0.28).max(170.0)
+                            (h * 0.20).clamp(120.0, 220.0)
                         };
-                        let main_cy = if is_empty { 0.34 } else { 0.08 };
+                        let main_cy = if is_empty { 0.32 } else { 0.08 };
                         paint_soft_glow(window, 0.50, main_cy, base_rx, base_ry, primary, glow_strength);
                         paint_soft_glow(
                             window,
-                            0.28,
-                            if is_empty { 0.26 } else { 0.04 },
-                            base_rx * 0.72,
-                            base_ry * 0.78,
-                            tertiary,
-                            glow_strength * 0.55,
-                        );
-                        paint_soft_glow(
-                            window,
-                            0.74,
-                            if is_empty { 0.30 } else { 0.06 },
-                            base_rx * 0.68,
-                            base_ry * 0.74,
+                            0.58,
+                            main_cy + 0.04,
+                            base_rx * 0.62,
+                            base_ry * 0.66,
                             secondary,
-                            glow_strength * 0.55,
+                            glow_strength * 0.40,
                         );
                     },
                 )

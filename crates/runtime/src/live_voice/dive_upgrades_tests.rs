@@ -117,15 +117,30 @@ fn local_ocr_tsv_maps_coordinates_to_screen_space() {
 
 #[test]
 fn openai_realtime_protocol_and_local_offline_wav() {
-    let upd = build_openai_session_update(&LiveVoiceConfig::default(), true);
-    assert_eq!(upd["type"], "session.update");
-    assert!(
-        upd["session"]["tools"]
-            .as_array()
-            .unwrap()
-            .iter()
-            .any(|t| t["name"] == "pc_act")
-    );
+    // Default delegated silent Dive In uses text-only modality, zero desktop tools & create_response=false.
+    let delegated = build_openai_session_update(&LiveVoiceConfig::default(), true);
+    assert_eq!(delegated["type"], "session.update");
+    assert_eq!(delegated["session"]["modalities"], serde_json::json!(["text"]));
+    assert_eq!(delegated["session"]["turn_detection"]["create_response"], false);
+    assert!(delegated["session"]["tools"].as_array().unwrap().is_empty());
+
+    // Direct CUA mode keeps pc_act, pc_focus_window, and browser_act available.
+    let direct_cfg = LiveVoiceConfig {
+        dive_in_delegate_to_agent: false,
+        dive_in_silent: false,
+        ..Default::default()
+    };
+    let upd = build_openai_session_update(&direct_cfg, true);
+    assert_eq!(upd["session"]["modalities"], serde_json::json!(["audio", "text"]));
+    let tool_names: Vec<&str> = upd["session"]["tools"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter_map(|t| t["name"].as_str())
+        .collect();
+    assert!(tool_names.contains(&"pc_act"));
+    assert!(tool_names.contains(&"pc_focus_window"));
+    assert!(tool_names.contains(&"browser_act"));
 
     let pcm16 = vec![0u8; 320]; // 160 samples at 16kHz -> 240 samples (480 bytes) at 24kHz
     assert_eq!(resample_16k_to_24k_pcm16(&pcm16).len(), 480);
@@ -254,4 +269,53 @@ fn offline_vad_waits_for_speech_then_900_ms_of_uninterrupted_silence() {
         }
     }
     assert!(capture.push(&quiet, mode));
+}
+
+#[test]
+fn dive_router_emergency_stop_works_even_in_guide_mode_and_dry_run_mouse_scales() {
+    use std::sync::{Arc, Mutex};
+    use super::dive_router::try_fire_reflex_or_route;
+    use super::protocol::LiveToolCall;
+    use super::tools::{RecentReflexCache, run_live_tool_sync};
+    use super::LiveVoiceContext;
+
+    crate::pc_overlay::clear_pc_control_abort();
+    let cfg = LiveVoiceConfig {
+        voice_fast_reflexes: false,
+        guide_only: true,
+        ..Default::default()
+    };
+    let ctx = Arc::new(Mutex::new(LiveVoiceContext {
+        pc_control_enabled: true,
+        ..Default::default()
+    }));
+    let cache = Arc::new(RecentReflexCache::new());
+    let (ev_tx, _ev_rx) = flume::unbounded();
+    assert!(try_fire_reflex_or_route("para", &cfg, &ctx, &cache, &ev_tx));
+    assert!(crate::pc_overlay::load_state().aborted);
+    crate::pc_overlay::clear_pc_control_abort();
+
+    // Dry-Run pc_mouse with normalized_1000 must succeed without throwing or using raw 0..1000 pixels.
+    set_dry_run(true);
+    let (vtx, _vrx) = flume::bounded(2);
+    let (_, name, res) = run_live_tool_sync(
+        LiveToolCall {
+            id: "dry-mouse-1".into(),
+            name: "pc_mouse".into(),
+            args: serde_json::json!({
+                "action": "click",
+                "x": 500,
+                "y": 500,
+                "coord_space": "normalized_1000"
+            }),
+        },
+        &ctx,
+        &cache,
+        &vtx,
+        &ev_tx,
+    );
+    set_dry_run(false);
+    assert_eq!(name, "pc_mouse");
+    assert_eq!(res["ok"], true);
+    assert_eq!(res["dry_run"], true);
 }

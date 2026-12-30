@@ -162,7 +162,10 @@ pub fn detect_draft_prefer_spanish(
             "problema", "codigo", "paso", "si", "necesito", "mejores", "sistema",
             "prediccion", "texto", "tambien", "sube", "subelo", "arreglalo", "avisas",
             "listo", "ahora", "antes", "despues", "porque", "hacer", "tengo", "tienes",
-            "falta", "mejorar", "funciona", "rendimiento", "memoria", "pantalla",
+            "falta", "mejorar", "funciona", "rendimiento", "memoria", "pantalla", "hola",
+            "gracias", "perfecto", "claro", "genial", "oye", "lee", "baja", "pasa", "soy",
+            "era", "eran", "eres", "somos", "son", "porfa", "buenos", "buenas", "noche",
+            "casa", "mundo", "quien", "nadie", "alguien", "casi", "luego", "ademas",
         ];
         // Unambiguous English prose cues (intentionally excludes dev loanwords commonly
         // mixed into Spanish like `build`, `commit`, `push`, `branch`, `test`, `debug`, `code`).
@@ -171,7 +174,12 @@ pub fn detect_draft_prefer_spanish(
             "would", "should", "what", "why", "how", "where", "when", "which", "who", "if",
             "the", "this", "that", "these", "those", "with", "without", "for", "from", "into",
             "about", "help", "write", "summarize", "continue", "changes", "yes", "don't",
-            "doesn't", "can't", "won't", "it's", "i'm", "let's", "we're", "you", "your", "our",
+            "doesn't", "didn't", "isn't", "aren't", "wasn't", "weren't", "haven't", "hasn't",
+            "hadn't", "wouldn't", "couldn't", "shouldn't", "can't", "won't", "it's", "i'm",
+            "let's", "we're", "you're", "they're", "that's", "there's", "here's", "what's",
+            "who's", "i've", "i'll", "i'd", "you've", "you'll", "we've", "we'll", "they've",
+            "they'll", "it", "is", "am", "hi", "hello", "thanks", "sorry", "my", "she", "her",
+            "him", "them", "compile", "optimize", "refactor", "running", "you", "your", "our",
             "they", "their", "there", "here", "have", "been", "are", "was", "were", "will",
             "does", "did", "not", "but", "and", "just", "also", "only", "still", "need", "want",
             "make", "sure", "actually", "really", "maybe", "example", "phrase", "words",
@@ -197,8 +205,18 @@ pub fn detect_draft_prefer_spanish(
             let in_es_cue = ES_CUES.contains(&tok.as_str());
             let in_en_cue = EN_CUES.contains(&tok.as_str());
             // Never let a short incomplete prefix (e.g. `arr`, `car`, `pan`, `for`, `men`, `has`)
-            // hijack the user's UI language before they finish typing the word.
-            if !is_incomplete_tail || tok_chars >= 5 {
+            // hijack the user's UI language before they finish typing the word, but DO count
+            // unmistakable >=4-char cues (`hola`, `oye`, `vale`, `hello`) with zero opposite-lang prefix.
+            let allow_tail_cue = !is_incomplete_tail
+                || tok_chars >= 5
+                || (tok_chars == 4
+                    && ((in_es_cue
+                        && !in_en_cue
+                        && !crate::predictive::en_lexicon::has_prefix(&tok))
+                        || (in_en_cue
+                            && !in_es_cue
+                            && !crate::predictive::es_lexicon::has_prefix(&tok))));
+            if allow_tail_cue {
                 if in_es_cue {
                     es_hits += 2;
                 }
@@ -220,12 +238,16 @@ pub fn detect_draft_prefer_spanish(
         {
             let folded_last = fold_spanish(clean_word_token(last));
             if folded_last.chars().count() >= 5 {
-                let es_p = ES_CUES.iter().any(|w| w.starts_with(&folded_last));
-                let en_p = EN_CUES.iter().any(|w| w.starts_with(&folded_last));
-                if es_p && !en_p {
-                    es_hits += 1;
-                } else if en_p && !es_p {
-                    en_hits += 1;
+                let both_lexicons = crate::predictive::es_lexicon::has_prefix(&folded_last)
+                    && crate::predictive::en_lexicon::has_prefix(&folded_last);
+                if !both_lexicons {
+                    let es_p = ES_CUES.iter().any(|w| w.starts_with(&folded_last));
+                    let en_p = EN_CUES.iter().any(|w| w.starts_with(&folded_last));
+                    if es_p && !en_p {
+                        es_hits += 1;
+                    } else if en_p && !es_p {
+                        en_hits += 1;
+                    }
                 }
             }
         }

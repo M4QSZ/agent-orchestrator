@@ -588,7 +588,22 @@ pub(super) fn predict_ghost_suggestion_detailed(
                     draft_prefer_es,
                 )
             {
-                candidates.push((295, inflected_sfx, SuggestionTier::Morphology));
+                let prior_words: Vec<&str> = prefix_before_last.split_whitespace().collect();
+                let full_word = format!("{last_word}{inflected_sfx}");
+                let tense_ok = if draft_prefer_es {
+                    orchestrator_runtime::predictive::sentence_tense_coherence(
+                        &prior_words,
+                        &full_word,
+                    ) > -80
+                } else {
+                    orchestrator_runtime::predictive::english_sentence_tense_coherence(
+                        &prior_words,
+                        &full_word,
+                    ) > -80
+                };
+                if tense_ok {
+                    candidates.push((295, inflected_sfx, SuggestionTier::Morphology));
+                }
             }
         }
     }
@@ -786,6 +801,14 @@ pub(super) fn predict_ghost_suggestion_detailed(
                 &raw_suffix,
                 tier_clause_limit,
             )
+        } else if !is_slash
+            && !trimmed.starts_with('@')
+            && !matches!(
+                tier,
+                SuggestionTier::SlashArg | SuggestionTier::Entity | SuggestionTier::FileCue
+            )
+        {
+            orchestrator_runtime::predictive::trim_dangling_ghost_end(&raw_suffix)
         } else {
             raw_suffix
         };

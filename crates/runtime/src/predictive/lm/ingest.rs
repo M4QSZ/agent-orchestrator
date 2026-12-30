@@ -6,6 +6,37 @@ use super::langid::{
 use super::store::NgramStore;
 use crate::autocomplete_usage::{contains_secret_or_pii, is_synthetic_internal_prompt};
 
+/// Detecta logs pegados, mensajes OAuth/HTTP o stacktraces que no deben entrar al LM personal.
+fn looks_like_pasted_error_or_log(seg: &str) -> bool {
+    let low = seg.to_ascii_lowercase();
+    [
+        "oauth session expired",
+        "authentication failed",
+        "authenticate oauth",
+        "token expired",
+        "permission denied",
+        "access denied",
+        "rate limit exceeded",
+        "connection refused",
+        "status code 4",
+        "status code 5",
+        "http 401",
+        "http 403",
+        "http 500",
+        "http 502",
+        "http 503",
+        "traceback (most recent",
+        "stack backtrace",
+        "panicked at",
+        "thread 'main' panicked",
+        "error[e0",
+        "caused by:",
+        "exited with code",
+    ]
+    .iter()
+    .any(|needle| low.contains(needle))
+}
+
 /// Ingiere texto de usuario en el store correspondiente al idioma de cada oración.
 /// Respeta privacidad (`contains_secret_or_pii`), descarta prompts internos y bloques de código.
 pub fn ingest_user_text(
@@ -31,7 +62,11 @@ pub fn ingest_user_text(
 
     for seg in crate::autocomplete_usage::split_sentences_preserving_dots(&sample) {
         let s = seg.trim();
-        if s.len() < 3 || s.starts_with('/') || is_synthetic_internal_prompt(s) {
+        if s.len() < 3
+            || s.starts_with('/')
+            || is_synthetic_internal_prompt(s)
+            || looks_like_pasted_error_or_log(s)
+        {
             continue;
         }
         let lang = detect_sentence_lang(s, default_es);

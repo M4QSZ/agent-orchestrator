@@ -137,7 +137,12 @@ pub(super) fn animate_and_decorate(
     } else if idle_pose {
         let lx = (look % 3) as f32 - 1.0;
         let ly = ((look / 3) % 3) as f32 - 1.0;
-        let breath = [0.0, 0.012, 0.022, 0.012, 0.016, 0.0][frame % 6];
+        let breath = if count > 4 && frame >= 4 {
+            let bp = (frame - 4) as f32 / (count - 4) as f32;
+            0.012 * (1.0 - (bp * TAU).cos())
+        } else {
+            0.0
+        };
         (
             lx * 3.2,
             lx * 2.2,
@@ -165,8 +170,8 @@ pub(super) fn animate_and_decorate(
         );
         let sc = if has_props { 0.84 } else { 0.90 };
         let (deg, dx, dy, sy) = match pose {
-            "walk" => (4.2 * stride, 0.0, -step * 5.0, 1.0 - step * 0.04),
-            "climb" => (5.2 * stride, 1.0, -step * 3.5, 1.0 + step * 0.03),
+            "walk" => (5.2 * stride, 0.0, -step * 5.0, 1.0 - step * 0.055),
+            "climb" => (5.5 * stride, 1.5 * wave, -step * 4.0, 1.0 + step * 0.045),
             "drag" => (8.0 * wave, 0.0, -2.0 - stride * 2.2, 1.05),
             "eat" => (3.0 * wave, 0.0, 0.0, 0.96 + 0.04 * stride),
             "pet" => (-5.0 + wave * 3.2, 0.0, -2.5 - 2.2 * wave, 0.96),
@@ -174,7 +179,7 @@ pub(super) fn animate_and_decorate(
             "permission" => (3.5 * wave, 0.0, -(1.0 - stride) * 3.2, 1.0),
             "error" => (
                 0.0,
-                if frame < 6 { 4.2 * (frame as f32 * 2.4).sin() } else { 0.0 },
+                if phase < 0.75 { 4.2 * (phase * TAU * 3.0).sin() } else { 0.0 },
                 0.0,
                 0.97,
             ),
@@ -209,22 +214,9 @@ pub(super) fn animate_and_decorate(
     let highlight = tint(color, 0.72);
     let lift = (-dy).max(0.0);
 
+    // Only Classic pets (`simple:`) have walking/climbing feet; Glass and Flat glyphs
+    // glide and squish organically without feet while keeping expressive hands below.
     if matches!(pose, "walk" | "climb") {
-        let reach = if pose == "climb" { 12.0 } else { 8.5 };
-        for dir in [-1.0_f32, 1.0] {
-            paw(
-                &mut out,
-                64.0 + dir * (11.0 + reach * stride),
-                114.0 - (dir * wave).max(0.0) * 8.0,
-                8.5,
-                4.8,
-                shade,
-                accent,
-            );
-        }
-        if pose == "climb" {
-            paw(&mut out, 96.0 + stride * 10.0, 108.0 - 5.0 * wave, 6.5, 5.5, shade, accent);
-        }
         return out;
     }
 
@@ -278,7 +270,7 @@ pub(super) fn animate_and_decorate(
             .into_iter()
             .enumerate()
             {
-                let col = if idx == 1 && frame % 2 == 1 { highlight } else { accent };
+                let col = if idx == 1 && ((phase * 2.0) as usize) % 2 == 1 { highlight } else { accent };
                 let mut z = PathBuilder::new();
                 z.move_to(zx - sz, zy - sz);
                 z.line_to(zx + sz, zy - sz);
@@ -316,7 +308,7 @@ pub(super) fn animate_and_decorate(
         }
         "eat" => {
             let x = 64.0;
-            let r = (9.6 - frame as f32 * 1.5).max(3.6);
+            let r = (9.6 - phase * 6.0).max(3.6);
             let y = (98.0 + stride * 5.0).min(112.0);
             dot(&mut out, x, y, r, Color::from_rgba8(238, 94, 75, 255));
             fill(&mut out, &oval(x + 3.0, y - r, 3.8, 2.4), Color::from_rgba8(115, 189, 98, 255));

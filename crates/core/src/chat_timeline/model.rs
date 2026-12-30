@@ -5,7 +5,7 @@ use serde::{Deserialize, Serialize};
 /// Maximum visual slots before dense chats bucket multiple turns together.
 pub const MAX_BUCKETS: usize = 22;
 
-/// Number of perceptual frequency bands (mirrors `orchestrator_runtime::system_audio::BAND_COUNT`).
+/// Number of perceptual frequency bands (mirrors runtime system-audio `BAND_COUNT`).
 pub const BAND_COUNT: usize = 22;
 
 /// Visual behavior preset: `Legacy` reproduces current Cockpit ("Antes"),
@@ -164,6 +164,11 @@ pub fn slot_for_exchange(position: usize, total: usize, count: usize) -> usize {
         return 0;
     }
     ((position + 1) * count).div_ceil(total).saturating_sub(1).min(count - 1)
+}
+
+/// Steady Codex-style vertical pitch (`10px` nominal) shared by visual bars and hit targets.
+pub fn slot_pitch_for(slot_count: usize, rail_height: f32) -> f32 {
+    ((rail_height - 20.0).min(220.0) / slot_count.max(1) as f32).clamp(6.0, 10.0)
 }
 
 /// Detects whether an attachment filename represents a voice note or audio clip.

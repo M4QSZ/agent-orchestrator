@@ -5,7 +5,7 @@
 //! - `data/en_ngrams.txt.gz`: ~1,300 trigramas y bigramas ingleses naturales (~12 KB).
 //! - Descompresión perezosa única (`OnceLock`), búsqueda por prefijo `O(log N)` (`<0.02 ms`).
 
-use std::collections::{HashMap, HashSet};
+use std::collections::HashMap;
 use std::io::Read;
 use std::sync::OnceLock;
 
@@ -23,8 +23,8 @@ pub struct EnVocabIndex {
     words: Vec<String>,
     /// `(lower_word, rank, char_len)` ordenado lexicográficamente por `(lower_word, rank)`.
     by_lower: Vec<(String, u32, u8)>,
-    /// Conjunto `O(1)` de palabras inglesas válidas para evitar falsos positivos en autocorrector.
-    known_lower: HashSet<String>,
+    /// Mapa `O(1)` `lower_word -> rank` para pertenencia y comparación de rango bilingüe.
+    rank_by_lower: HashMap<String, u32>,
 }
 
 pub struct EnNgramBank {
@@ -45,7 +45,7 @@ pub fn en_vocab() -> &'static EnVocabIndex {
         let text = gunzip_to_string(EN_VOCAB_GZ);
         let mut words = Vec::with_capacity(40_000);
         let mut by_lower = Vec::with_capacity(40_000);
-        let mut known_lower = HashSet::with_capacity(40_000);
+        let mut rank_by_lower = HashMap::with_capacity(40_000);
         for line in text.lines() {
             let w = line.trim();
             if w.is_empty() {
@@ -54,7 +54,7 @@ pub fn en_vocab() -> &'static EnVocabIndex {
             let rank = words.len() as u32;
             let low = w.to_ascii_lowercase();
             let chars = w.chars().count().min(u8::MAX as usize) as u8;
-            known_lower.insert(low.clone());
+            rank_by_lower.entry(low.clone()).or_insert(rank);
             by_lower.push((low, rank, chars));
             words.push(w.to_string());
         }
@@ -62,7 +62,7 @@ pub fn en_vocab() -> &'static EnVocabIndex {
         EnVocabIndex {
             words,
             by_lower,
-            known_lower,
+            rank_by_lower,
         }
     })
 }
@@ -126,10 +126,31 @@ pub fn ngram_count() -> (usize, usize) {
     (bi, tri)
 }
 
-/// Comprueba en `O(1)` si `lower` pertenece al diccionario inglés ampliado (~38k palabras).
+/// Comprueba en `O(1)` si `lower` pertenece al diccionario inglés ampliado (~39k palabras).
 #[inline]
 pub fn is_known_english_word(lower: &str) -> bool {
-    en_vocab().known_lower.contains(lower)
+    en_vocab().rank_by_lower.contains_key(lower)
+}
+
+/// Devuelve el rango de frecuencia `0..N` (`0` = más frecuente) en inglés, o `None`.
+#[inline]
+pub fn word_rank(lower: &str) -> Option<u32> {
+    en_vocab().rank_by_lower.get(lower).copied()
+}
+
+/// Comprueba en `O(log N)` sin asignaciones si existe al menos una palabra inglesa con `lower_prefix`.
+#[inline]
+pub fn has_prefix(lower_prefix: &str) -> bool {
+    if lower_prefix.is_empty() {
+        return false;
+    }
+    let idx = en_vocab();
+    let start = idx
+        .by_lower
+        .partition_point(|(f, _, _)| f.as_str() < lower_prefix);
+    idx.by_lower
+        .get(start)
+        .is_some_and(|(f, _, _)| f.starts_with(lower_prefix))
 }
 
 /// Devuelve las palabras más frecuentes del diccionario inglés para autocorrección por distancia 1.

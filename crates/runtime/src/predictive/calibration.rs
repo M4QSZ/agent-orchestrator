@@ -68,10 +68,10 @@ pub struct TierCalibrationEntry {
 }
 
 impl TierCalibrationEntry {
-    /// Media posterior Beta(2, 2) para evitar oscilaciones con pocas muestras.
+    /// Media posterior Beta(2, 9) calibrada a tasa real de aceptación inline (~18%).
     pub fn posterior_accept_prob(&self) -> f32 {
         let a = self.accepts as f32 + 2.0;
-        let b = self.rejects as f32 + 2.0;
+        let b = self.rejects as f32 + 9.0;
         a / (a + b)
     }
 
@@ -79,18 +79,26 @@ impl TierCalibrationEntry {
         self.accepts.saturating_add(self.rejects)
     }
 
-    /// Ajuste de puntuación en `[-55, +65]` escalado por confianza de muestras (`total / 8`).
+    /// Decaimiento exponencial suave para que rechazos históricos antiguos no congelen el tier.
+    pub fn decay_window_if_saturated(&mut self) {
+        if self.total_events() >= 200 {
+            self.accepts /= 2;
+            self.rejects /= 2;
+        }
+    }
+
+    /// Ajuste de puntuación en `[-55, +65]` centrado en la línea base real (~18.2%) y escalado por confianza.
     pub fn score_adjustment(&self) -> i32 {
         let total = self.total_events();
         if total == 0 {
             return 0;
         }
         let confidence = (total as f32 / 8.0).min(1.0);
-        let delta = self.posterior_accept_prob() - 0.5;
+        let delta = self.posterior_accept_prob() - (2.0 / 11.0);
         let raw = if delta >= 0.0 {
-            delta * 130.0 * confidence
+            delta * 200.0 * confidence
         } else {
-            delta * 170.0 * confidence
+            delta * 580.0 * confidence
         };
         raw.round().clamp(-55.0, 65.0) as i32
     }
@@ -136,8 +144,28 @@ impl PredictiveStyleProfile {
     }
 
     /// Ajusta capitalización inicial en sugerencias genéricas/contextuales si el usuario escribe
-    /// habitualmente en minúsculas y está iniciando una cláusula nueva (sin tocar acrónimos/código).
+    /// habitualmente en minúsculas y preserva MAYÚSCULAS si el borrador entero está en ALLCAPS.
     pub fn adapt_suffix_casing(&self, draft: &str, suffix: &str, tier: SuggestionTier) -> String {
+        if !matches!(
+            tier,
+            SuggestionTier::SlashArg | SuggestionTier::Entity | SuggestionTier::FileCue
+        ) {
+            let mut alpha = 0usize;
+            let mut upper = 0usize;
+            for c in draft.chars() {
+                if c.is_alphabetic() {
+                    alpha += 1;
+                    if c.is_uppercase() {
+                        upper += 1;
+                    }
+                }
+            }
+            let suffix_looks_like_code =
+                suffix.contains('_') || suffix.contains("::") || suffix.contains('/');
+            if alpha >= 4 && upper == alpha && !suffix_looks_like_code {
+                return suffix.to_uppercase();
+            }
+        }
         if !self.prefers_lowercase()
             || !matches!(tier, SuggestionTier::Curated | SuggestionTier::Contextual)
         {
@@ -213,7 +241,7 @@ pub fn passes_interaction_cost_gate(
     if matches!(tier, SuggestionTier::Curated)
         && let Some(entry) = tier_entry
         && entry.total_events() >= 6
-        && entry.posterior_accept_prob() < 0.22
+        && entry.posterior_accept_prob() < 0.12
         && adjusted_score < 340
     {
         return false;

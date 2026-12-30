@@ -5,7 +5,7 @@
 
 use std::path::{Path, PathBuf};
 use std::sync::Mutex;
-use std::sync::atomic::{AtomicIsize, AtomicU32, Ordering};
+use std::sync::atomic::{AtomicI64, AtomicIsize, AtomicU32, Ordering};
 use std::time::SystemTime;
 
 use serde::{Deserialize, Serialize};
@@ -35,6 +35,65 @@ static COCKPIT_HWND: AtomicIsize = AtomicIsize::new(0);
 static COCKPIT_PID: AtomicU32 = AtomicU32::new(0);
 static THEME_ACCENT_HEX: AtomicU32 = AtomicU32::new(super::cursor_render::DEFAULT_CURSOR_ACCENT_HEX);
 static THEME_GLOW_HEX: AtomicU32 = AtomicU32::new(super::cursor_render::DEFAULT_CURSOR_GLOW_HEX);
+static SYNTHETIC_INPUT_UNTIL_MS: AtomicI64 = AtomicI64::new(0);
+static FOREGROUND_INPUT_DEPTH: AtomicU32 = AtomicU32::new(0);
+static USER_YIELD_UNTIL_MS: AtomicI64 = AtomicI64::new(0);
+
+/// RAII guard marking an active foreground physical `SendInput` burst so low-level hooks
+/// ignore background/UIA3 work and never lock out the user's cursor during normal browsing.
+pub struct ForegroundInputGuard;
+
+impl Drop for ForegroundInputGuard {
+    fn drop(&mut self) {
+        FOREGROUND_INPUT_DEPTH.fetch_sub(1, Ordering::AcqRel);
+    }
+}
+
+pub fn begin_foreground_input_guard() -> ForegroundInputGuard {
+    FOREGROUND_INPUT_DEPTH.fetch_add(1, Ordering::AcqRel);
+    ForegroundInputGuard
+}
+
+pub fn is_foreground_input_in_flight() -> bool {
+    FOREGROUND_INPUT_DEPTH.load(Ordering::Acquire) > 0
+}
+
+pub fn mark_synthetic_input_window(duration_ms: i64) {
+    let until = now_ms().saturating_add(duration_ms.max(0));
+    SYNTHETIC_INPUT_UNTIL_MS.fetch_max(until, Ordering::AcqRel);
+}
+
+pub fn is_synthetic_input_active() -> bool {
+    now_ms() <= SYNTHETIC_INPUT_UNTIL_MS.load(Ordering::Acquire)
+}
+
+pub fn note_user_pointer_activity(yield_ms: i64) {
+    let until = now_ms().saturating_add(yield_ms.clamp(200, 5_000));
+    USER_YIELD_UNTIL_MS.fetch_max(until, Ordering::AcqRel);
+}
+
+pub fn is_user_yielding() -> bool {
+    now_ms() < USER_YIELD_UNTIL_MS.load(Ordering::Acquire)
+}
+
+pub fn clear_user_yield() {
+    USER_YIELD_UNTIL_MS.store(0, Ordering::Release);
+}
+
+/// Yields briefly (in 30ms slices) while the user is actively moving their physical cursor or typing
+/// right before a foreground `SendInput` burst—never locking `paused_by_user` and exiting immediately on `Esc`.
+pub fn wait_if_user_yielding(max_wait_ms: u64) -> Result<(), String> {
+    let deadline = std::time::Instant::now()
+        + std::time::Duration::from_millis(max_wait_ms.min(3_000));
+    while is_user_yielding() {
+        check_not_aborted()?;
+        if std::time::Instant::now() >= deadline {
+            break;
+        }
+        std::thread::sleep(std::time::Duration::from_millis(30));
+    }
+    check_not_aborted()
+}
 /// Serializes read-modify-write cycles on `pc_control_state.json` so low-level hooks (`Esc` / mouse takeover)
 /// can never be overwritten by a concurrent `begin_pc_action` or `set_cursor_target` save.
 static STATE_IO_LOCK: Mutex<()> = Mutex::new(());

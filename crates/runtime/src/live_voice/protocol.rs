@@ -143,7 +143,8 @@ pub fn build_text_input_message(text: &str) -> Value {
     })
 }
 
-/// Construye `toolResponse.functionResponses` con `scheduling` para tools `NON_BLOCKING`.
+/// Construye `toolResponse.functionResponses`; incluye `scheduling` solo cuando no está vacío
+/// (para tools `NON_BLOCKING`). Omitirlo en tools síncronas de escritorio fuerza encadenado ordenado.
 pub fn build_tool_response_message(
     call_id: &str,
     name: &str,
@@ -158,7 +159,9 @@ pub fn build_tool_response_message(
             m
         }
     };
-    response_obj.insert("scheduling".into(), Value::String(scheduling.to_string()));
+    if !scheduling.trim().is_empty() {
+        response_obj.insert("scheduling".into(), Value::String(scheduling.to_string()));
+    }
     json!({
         "toolResponse": {
             "functionResponses": [{

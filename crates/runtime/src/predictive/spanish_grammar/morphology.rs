@@ -138,6 +138,29 @@ pub fn analyze_word_morph(raw: &str) -> WordMorph {
         };
     }
 
+    // 5e. Formas verbales finitas claras (condicional `-aría`, futuro `-ará`, pretérito `-ó`, imperfecto `-aba`)
+    //     para que `la probaría` / `esta fallará` no sean confundidas con sustantivos femeninos `-ía`/`-a`.
+    if let Some(vs) = super::tense::analyze_spanish_verb_tense_precomputed(&low, &folded) {
+        let pos = match vs.tense {
+            super::tense::EsTense::SubjPresent | super::tense::EsTense::SubjImperfect => {
+                WordPos::VerbSubj
+            }
+            super::tense::EsTense::Preterite | super::tense::EsTense::Imperfect => {
+                WordPos::VerbPast
+            }
+            super::tense::EsTense::Future | super::tense::EsTense::Conditional => {
+                WordPos::VerbOther
+            }
+            super::tense::EsTense::Present => WordPos::VerbIndicative,
+        };
+        return WordMorph {
+            pos,
+            gender: None,
+            number: None,
+            tonic_a_fem: false,
+        };
+    }
+
     // 6. Heurísticas de sufijos morfológicos de género y número.
     let len = folded.len();
     if len >= 4 {

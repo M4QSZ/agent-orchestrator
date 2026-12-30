@@ -45,13 +45,21 @@ const fn sig(tense: EsTense, person: Option<EsPerson>) -> EsVerbSignature {
 pub(crate) fn analyze_spanish_verb_tense(raw: &str) -> Option<EsVerbSignature> {
     let low = raw.to_lowercase();
     let fold = fold_spanish(&low);
+    analyze_spanish_verb_tense_precomputed(&low, &fold)
+}
+
+/// Variante sin allocs cuando el llamador ya dispone de `low` y `fold`.
+pub(crate) fn analyze_spanish_verb_tense_precomputed(
+    low: &str,
+    fold: &str,
+) -> Option<EsVerbSignature> {
     if fold.len() < 2 {
         return None;
     }
-    if let Some(s) = lookup_irregular_verb(&low) {
+    if let Some(s) = lookup_irregular_verb(low) {
         return Some(s);
     }
-    if is_non_verb_suffix_trap(&fold) {
+    if is_non_verb_suffix_trap(fold) {
         return None;
     }
 
@@ -106,7 +114,7 @@ pub(crate) fn analyze_spanish_verb_tense(raw: &str) -> Option<EsVerbSignature> {
         && (fold.ends_with("ara") || fold.ends_with("iera") || fold.ends_with("ase") || fold.ends_with("iese"))
         && !low.ends_with("ará")
         && !matches!(
-            fold.as_str(),
+            fold,
             "camara" | "cuchara" | "mascara" | "lampara" | "barbara" | "clara" | "rara" | "cara"
                 | "para" | "cualquiera" | "manera" | "primera" | "tercera" | "carrera" | "barrera"
                 | "bandera" | "escalera" | "frontera" | "carpeta" | "frase" | "clase" | "base" | "fase"
@@ -136,7 +144,7 @@ pub(crate) fn analyze_spanish_verb_tense(raw: &str) -> Option<EsVerbSignature> {
     if fold.len() >= 6 && fold.ends_with("abas") {
         return Some(sig(EsTense::Imperfect, Some(EsPerson::Sg2)));
     }
-    if fold.len() >= 5 && fold.ends_with("aba") && !matches!(fold.as_str(), "acaba" | "graba") {
+    if fold.len() >= 5 && fold.ends_with("aba") && !matches!(fold, "acaba" | "graba") {
         return Some(sig(EsTense::Imperfect, None));
     }
 

@@ -34,6 +34,7 @@ pub fn english_grammar_score(prev2: Option<&str>, prev1: &str, candidate: &str) 
             )
         })
         && !is_spanish_infinitive(&cand)
+        && !crate::predictive::is_spanish_only_prose_word(&cand)
         && !matches!(
             cand.as_str(),
             "el" | "la" | "los" | "las" | "mi" | "tu" | "su" | "ver" | "git" | "main" | "partir"
@@ -49,10 +50,15 @@ pub fn english_grammar_score(prev2: Option<&str>, prev1: &str, candidate: &str) 
         if p1 == "an" {
             return if vowel_sound { 45 } else { -140 };
         }
-        if is_en_a_context && vowel_sound && is_known_english_noun_or_adj(&cand) {
+        let is_open_en_word = is_known_english_noun_or_adj(&cand)
+            || (cand.len() >= 3
+                && crate::predictive::en_lexicon::is_known_english_word(&cand)
+                && !is_english_base_verb(&cand)
+                && !crate::predictive::morphology::is_en_gerund(&cand));
+        if is_en_a_context && vowel_sound && is_open_en_word {
             return -140;
         }
-        if is_en_a_context && !vowel_sound && is_known_english_noun_or_adj(&cand) {
+        if is_en_a_context && !vowel_sound && is_open_en_word {
             return 35;
         }
     }
@@ -158,20 +164,26 @@ pub fn english_grammar_score(prev2: Option<&str>, prev1: &str, candidate: &str) 
         return 0;
     }
 
-    // 5b2. Auxiliares progresivos / pasivos EN (`is`, `are`, `am`, `was`, `were`, `been`).
+    // 5b2. Auxiliares progresivos / pasivos EN (`is`, `are`, `am`, `was`, `were`, `been` + contracciones).
     if matches!(
         p1.as_str(),
-        "is" | "are" | "am" | "was" | "were" | "been"
+        "is" | "are" | "am" | "was" | "were" | "been" | "it's" | "we're" | "they're" | "you're"
+            | "i'm" | "that's" | "he's" | "she's" | "isn't" | "aren't" | "wasn't" | "weren't"
     ) {
         if crate::predictive::morphology::is_en_gerund(&cand) {
             return 50;
         }
-        // Verbos base cuya forma coincide con el participio (`run`, `read`, `put`, `set`, `cut`, `hit`, `become`)
-        // se tratan como verbo base agramatical tras `is`/`are`/`was`/`were` (en `has`/`have` sí son participios válidos).
+        // Pasivas válidas (`is set`, `is read`, `is put`, `is cut`, `was run`); mantenemos `is run`
+        // penalizado para priorizar `is running`.
+        let allow_same_form_passive = match cand.as_str() {
+            "set" | "read" | "put" | "cut" | "hit" => true,
+            "run" => matches!(p1.as_str(), "was" | "were" | "been"),
+            _ => false,
+        };
         if crate::predictive::morphology::is_en_participle(&cand)
-            && !matches!(cand.as_str(), "run" | "read" | "put" | "set" | "cut" | "hit" | "become")
+            && (allow_same_form_passive || !matches!(cand.as_str(), "run" | "become"))
         {
-            return 30;
+            return if allow_same_form_passive { 15 } else { 30 };
         }
         if crate::predictive::morphology::is_en_valid_after_be(&cand) {
             return 0;
@@ -208,7 +220,7 @@ pub fn english_grammar_score(prev2: Option<&str>, prev1: &str, candidate: &str) 
         }
     }
 
-    // 6. Concordancia sujeto-verbo básica + 3ª persona singular `-s` EN.
+    // 6. Concordancia sujeto-verbo básica + 3ª persona singular `-s` + inversión modal/do EN.
     let p2_low = prev2.map(|s| s.to_ascii_lowercase()).unwrap_or_default();
     let prev2_is_modal_or_do = matches!(
         p2_low.as_str(),
@@ -218,12 +230,19 @@ pub fn english_grammar_score(prev2: Option<&str>, prev1: &str, candidate: &str) 
             | "would"
             | "will"
             | "must"
+            | "do"
             | "does"
             | "did"
+            | "don't"
+            | "dont"
             | "doesn't"
             | "doesnt"
             | "didn't"
             | "didnt"
+    );
+    let is_modal_cand = matches!(
+        cand.as_str(),
+        "will" | "would" | "can" | "could" | "should" | "must" | "shall" | "might"
     );
     if matches!(p1.as_str(), "it" | "this" | "that" | "he" | "she") {
         if matches!(cand.as_str(), "are" | "were" | "have" | "do") {
@@ -231,7 +250,8 @@ pub fn english_grammar_score(prev2: Option<&str>, prev1: &str, candidate: &str) 
         }
         if prev2_is_modal_or_do {
             // Inversión modal/auxiliar (`can it compile` ok; `can it compiles` / `does it failing` bloqueados).
-            if is_english_third_person_verb(&cand)
+            if is_modal_cand
+                || is_english_third_person_verb(&cand)
                 || crate::predictive::morphology::is_en_third_person_s(&cand)
                 || crate::predictive::morphology::is_en_gerund(&cand)
             {
@@ -253,6 +273,20 @@ pub fn english_grammar_score(prev2: Option<&str>, prev1: &str, candidate: &str) 
             {
                 return -90;
             }
+        }
+    }
+    if matches!(p1.as_str(), "you" | "we" | "they" | "i") && prev2_is_modal_or_do {
+        if is_modal_cand
+            || is_english_third_person_verb(&cand)
+            || crate::predictive::morphology::is_en_third_person_s(&cand)
+            || crate::predictive::morphology::is_en_gerund(&cand)
+        {
+            return -120;
+        }
+        if is_english_base_verb(&cand)
+            || crate::predictive::morphology::is_en_unambiguous_base_verb(&cand)
+        {
+            return 40;
         }
     }
     if matches!(p1.as_str(), "they" | "we" | "you" | "these" | "those")

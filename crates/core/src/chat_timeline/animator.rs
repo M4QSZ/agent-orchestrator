@@ -1,4 +1,4 @@
-//! Frame-rate-independent spring animator for Adaptive ("Después") timelines.
+//! Frame-rate-independent spring animator for Codex-slim Adaptive ("Después") timelines.
 
 use std::f32::consts::TAU;
 
@@ -6,7 +6,7 @@ use super::audio::{blend_audio_sources, synthesize_voice_bands};
 use super::legacy::eval_legacy;
 use super::model::{
     BAND_COUNT, RenderedBar, SlotKind, TimelineConfig, TimelineFrame, TimelineFrameInput,
-    TimelineSlotInput, TimelineStyle, VoiceActivity,
+    TimelineSlotInput, TimelineStyle, VoiceActivity, slot_pitch_for,
 };
 use super::spring::{Spring1D, exp_follow, lerp, smoothstep};
 
@@ -49,15 +49,17 @@ impl TimelineAnimator {
         dt_secs: f32,
     ) -> TimelineFrame {
         let count = slots.len();
-        let max_tick_width = (config.rail_width - 12.0).max(16.0);
-        let full_slot_h = ((config.rail_height - 20.0).min(240.0) / count.max(1) as f32).min(14.0);
         if config.style == TimelineStyle::Legacy {
-            return eval_legacy(slots, config, input, full_slot_h, max_tick_width);
+            let legacy_pitch = ((config.rail_height - 20.0).min(240.0) / count.max(1) as f32).min(14.0);
+            let legacy_max_w = (config.rail_width - 12.0).max(16.0);
+            return eval_legacy(slots, config, input, legacy_pitch, legacy_max_w);
         }
         if self.bars_state.len() != count {
             self.bars_state.resize(count, SmoothedBar::default());
         }
 
+        let max_tick_width = (config.rail_width - 10.0).max(20.0);
+        let slot_pitch = slot_pitch_for(count, config.rail_height);
         let target_expand = if input.hovered || input.hover_slot.is_some() { 1.0 } else { 0.0 };
         let voice_active = input.voice.is_active();
         let any_audio = voice_active || input.system_active;
@@ -71,15 +73,10 @@ impl TimelineAnimator {
             dt_secs,
         );
 
-        let expand_raw = self.expand.pos.clamp(0.0, 1.0);
-        let expand_eased = smoothstep(expand_raw);
+        let expand_eased = smoothstep(self.expand.pos.clamp(0.0, 1.0));
         let wake = smoothstep(self.audio_wake.pos.clamp(0.0, 1.0));
-        let open_factor = expand_eased.max(wake * 0.78);
-        let compact_scale = config.compact_scale.clamp(0.65, 1.25);
+        let compact_scale = config.compact_scale.clamp(0.70, 1.25);
 
-        // Unmistakably compact at rest (~50% vertical stack, micro hair-ticks) -> full ribbon on hover.
-        let compact_pitch = (full_slot_h * (0.46 + 0.08 * compact_scale)).max(5.4);
-        let slot_pitch = lerp(compact_pitch, full_slot_h, open_factor);
         let voice_bands = voice_bands_for(
             input.voice,
             input.voice_bands_override,
@@ -91,7 +88,7 @@ impl TimelineAnimator {
             1.0
         } else {
             let phase = (input.elapsed_secs / 1.8).fract();
-            0.60 + 0.40 * (0.5 - 0.5 * (phase * TAU).cos())
+            0.62 + 0.38 * (0.5 - 0.5 * (phase * TAU).cos())
         };
         let playing_slot = match input.voice {
             VoiceActivity::VoiceNotePlaying { slot_idx, .. } if voice_active => Some(slot_idx),
@@ -107,12 +104,16 @@ impl TimelineAnimator {
             let is_running = slot.kind == SlotKind::Running;
             let is_voice_playing = playing_slot == Some(idx);
 
-            // Proximity ramps cleanly with `expand_eased` so hover entry never pops on frame 1.
-            let prox = if expand_eased > 0.001 && self.hover_cursor_init {
+            // Codex-calibrated localized hover fan (26, 20, 14.5, 9.8, 6.4 -> 6px beyond 4 slots)
+            // with a razor-focused contrast peak ONLY on the directly hovered bar.
+            let (fan, focus) = if expand_eased > 0.001 && self.hover_cursor_init {
                 let d = (idx as f32 - self.hover_cursor.pos).abs();
-                (-0.5 * (d / 1.75_f32).powi(2)).exp() * expand_eased
+                let u = (1.0 - d / 4.2).clamp(0.0, 1.0);
+                let fan_w = u.powf(1.32) * expand_eased;
+                let focal = (1.0 - d / 0.85).clamp(0.0, 1.0).powi(2) * expand_eased;
+                (fan_w, focal)
             } else {
-                0.0
+                (0.0, 0.0)
             };
 
             let (raw_band, voice_tint_band) = if instant {
@@ -122,42 +123,39 @@ impl TimelineAnimator {
             };
 
             let st = &mut self.bars_state[idx];
-            let band_rate = if raw_band > st.band { 18.0 } else { 8.5 };
+            let band_rate = if raw_band > st.band { 19.0 } else { 9.0 };
             let (band, band_moving) = exp_follow(st.band, raw_band, band_rate, dt_secs, instant);
             st.band = if band < 0.003 { 0.0 } else { band };
             if band_moving || st.band > 0.003 || any_audio {
                 animating = true;
             }
 
-            let voice_idle_breath = if slot.has_voice_note && !instant {
-                animating = true;
-                0.5 + 0.5 * (input.elapsed_secs * 0.95 + idx as f32 * 0.85).sin()
-            } else {
-                0.0
-            };
+            let base_w = rest_base_width(slot) * compact_scale;
+            let audio_lift = st.band * (1.0 - fan * 0.45) * 18.0 * (0.35 + 0.65 * wake);
+            let target_w = (base_w + fan * 20.0 + audio_lift).clamp(4.0, max_tick_width);
 
-            let base_w = lerp(compact_base_width(slot) * compact_scale, expanded_base_width(slot), open_factor);
-            let audio_lift = st.band * (1.0 - prox * 0.36) * 16.0 * (0.35 + 0.65 * wake);
-            let whisper = if slot.has_voice_note { 0.65 * voice_idle_breath * (1.0 - open_factor * 0.5) } else { 0.0 };
-            let target_w = (base_w + prox * 12.5 + audio_lift + whisper).clamp(2.0, max_tick_width + 2.0);
-
-            let compact_h = if is_act || is_running { 1.75 } else if slot.has_voice_note { 1.65 } else { 1.35 };
-            let base_h = lerp(compact_h, if is_act || is_running { 2.5 } else { 2.0 }, open_factor);
-            let target_h = base_h + ((target_w - base_w) / 9.0).clamp(0.0, 1.0) * 1.25;
-            let wave_energy = prox.max(st.band);
+            // Constant razor-slim hairline height (1.5px base, 1.75px active, <= 2.0px peak).
+            let base_h = if is_act || is_running { 1.75 } else { 1.50 };
+            let target_h = (lerp(base_h, 2.0, focus) + st.band * 0.25).min(2.0);
+            let wave_energy = fan.max(st.band);
 
             let idle_op = idle_opacity(slot, is_act, is_running);
-            let mut target_op = (lerp(idle_op, 0.88, open_factor).max(idle_op) + wave_energy * 0.22).clamp(0.22, 1.0);
+            let neighbor_op = (idle_op + fan * 0.14 + st.band * 0.46).clamp(0.16, 0.96);
+            let mut target_op = lerp(neighbor_op, 0.96, focus).clamp(0.16, 1.0);
             if is_running {
                 animating = true;
-                target_op = (target_op * running_pulse).clamp(0.22, 1.0);
+                target_op = (target_op * running_pulse).clamp(0.24, 1.0);
             }
-            let target_voice_mix = compute_voice_mix(
-                is_voice_playing, voice_active, slot.has_voice_note, st.band, voice_tint_band, voice_idle_breath, prox,
-            );
-            let target_primary_mix = (wave_energy * 0.88 * (1.0 - target_voice_mix * 0.45)).clamp(0.0, 1.0);
 
-            // Per-bar exponential smoothing guarantees C1 silky transitions on every mode/hover/click change.
+            let target_voice_mix = compute_voice_mix(
+                is_voice_playing, voice_active, slot.has_voice_note, st.band, voice_tint_band, focus,
+            );
+            let audio_primary = if voice_active { 0.0 } else { st.band * 0.72 };
+            let target_primary_mix = (focus * 0.92)
+                .max(audio_primary)
+                .mul_add(1.0 - target_voice_mix * 0.45, 0.0)
+                .clamp(0.0, 1.0);
+
             if !st.init || instant {
                 st.width = target_w;
                 st.height = target_h;
@@ -166,12 +164,12 @@ impl TimelineAnimator {
                 st.primary_mix = target_primary_mix;
                 st.init = true;
             } else {
-                let geom_rate = if target_w > st.width { 16.0 } else { 11.5 };
+                let geom_rate = if target_w > st.width { 24.0 } else { 17.0 };
                 let (w, wm) = exp_follow(st.width, target_w, geom_rate, dt_secs, false);
-                let (h, hm) = exp_follow(st.height, target_h, 14.0, dt_secs, false);
-                let (op, om) = exp_follow(st.opacity, target_op, 12.0, dt_secs, false);
-                let (vm, vmm) = exp_follow(st.voice_mix, target_voice_mix, 12.0, dt_secs, false);
-                let (pm, pmm) = exp_follow(st.primary_mix, target_primary_mix, 13.0, dt_secs, false);
+                let (h, hm) = exp_follow(st.height, target_h, 20.0, dt_secs, false);
+                let (op, om) = exp_follow(st.opacity, target_op, 18.0, dt_secs, false);
+                let (vm, vmm) = exp_follow(st.voice_mix, target_voice_mix, 16.0, dt_secs, false);
+                let (pm, pmm) = exp_follow(st.primary_mix, target_primary_mix, 18.0, dt_secs, false);
                 st.width = w;
                 st.height = h;
                 st.opacity = op;
@@ -206,7 +204,7 @@ impl TimelineAnimator {
             audio_wake: wake,
             slot_pitch,
             total_height: slot_pitch * count as f32,
-            max_tick_width: max_tick_width + 2.0,
+            max_tick_width,
             avg_width: width_sum / count.max(1) as f32,
             max_width: max_w,
             animating: !instant && animating,
@@ -231,9 +229,9 @@ impl TimelineAnimator {
             }
             return false;
         }
-        // Unhurried, critically-damped springs (~340ms open, ~420ms fold-down) for velvety glide.
-        let (ek, ed) = if target_expand > self.expand.pos { (155.0, 23.5) } else { (95.0, 19.5) };
-        let (ak, ad) = if target_wake > self.audio_wake.pos { (160.0, 25.0) } else { (65.0, 16.5) };
+        // Crisp critically-damped springs (~210ms open, ~270ms settle): taut, liquid, zero wobble.
+        let (ek, ed) = if target_expand > self.expand.pos { (220.0, 29.6) } else { (145.0, 24.0) };
+        let (ak, ad) = if target_wake > self.audio_wake.pos { (180.0, 26.8) } else { (80.0, 17.9) };
         let mut active = self.expand.step(target_expand, dt, ek, ed);
         active |= self.audio_wake.step(target_wake, dt, ak, ad);
         if let Some(c) = target_cursor {
@@ -241,7 +239,7 @@ impl TimelineAnimator {
                 self.hover_cursor.snap(c);
                 self.hover_cursor_init = true;
             } else {
-                active |= self.hover_cursor.step(c, dt, 210.0, 29.0);
+                active |= self.hover_cursor.step(c, dt, 280.0, 33.4);
             }
         }
         active
@@ -267,9 +265,13 @@ fn voice_bands_for(
 }
 
 fn idle_opacity(slot: &TimelineSlotInput, is_act: bool, is_running: bool) -> f32 {
-    if is_act || is_running { 0.84 } else if slot.has_voice_note { 0.72 }
-    else if slot.kind != SlotKind::Normal || slot.is_landmark { 0.50 }
-    else if slot.is_hidden { 0.24 } else { 0.34 }
+    if is_act || is_running { 0.88 }
+    else if slot.kind == SlotKind::Error { 0.82 }
+    else if slot.has_voice_note { 0.56 }
+    else if slot.kind == SlotKind::Modified { 0.42 }
+    else if slot.is_landmark { 0.34 }
+    else if slot.is_hidden { 0.16 }
+    else { 0.24 }
 }
 
 fn compute_voice_mix(
@@ -278,23 +280,17 @@ fn compute_voice_mix(
     has_voice_note: bool,
     band: f32,
     voice_tint_band: f32,
-    voice_idle_breath: f32,
-    prox: f32,
+    focus: f32,
 ) -> f32 {
-    if is_voice_playing { (0.75 + 0.25 * band).clamp(0.0, 1.0) }
+    if is_voice_playing { (0.78 + 0.22 * band).clamp(0.0, 1.0) }
     else if voice_active { (voice_tint_band * 0.92).clamp(0.0, 1.0) }
-    else if has_voice_note { (0.45 + 0.25 * voice_idle_breath + prox * 0.25).clamp(0.0, 0.95) }
+    else if has_voice_note { (0.48 + focus * 0.35).clamp(0.0, 0.92) }
     else { 0.0 }
 }
 
-fn compact_base_width(slot: &TimelineSlotInput) -> f32 {
-    if slot.is_marked { 7.5 } else if slot.is_active { 5.8 } else if slot.kind == SlotKind::Running { 5.0 }
-    else if slot.has_voice_note { 4.4 } else if slot.kind == SlotKind::Modified { 3.5 }
-    else if slot.kind == SlotKind::Error || slot.is_landmark { 3.0 } else { 2.2 }
-}
-
-fn expanded_base_width(slot: &TimelineSlotInput) -> f32 {
-    if slot.is_marked { 20.0 } else if slot.is_active { 14.5 } else if slot.kind == SlotKind::Running { 13.0 }
-    else if slot.has_voice_note { 11.2 } else if slot.kind == SlotKind::Modified { 10.2 }
-    else if slot.kind == SlotKind::Error || slot.is_landmark { 9.2 } else { 7.2 }
+fn rest_base_width(slot: &TimelineSlotInput) -> f32 {
+    if slot.is_marked { 10.0 }
+    else if slot.is_active || slot.kind == SlotKind::Running { 8.0 }
+    else if slot.has_voice_note { 6.5 }
+    else { 6.0 }
 }

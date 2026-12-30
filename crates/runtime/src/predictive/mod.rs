@@ -46,8 +46,9 @@ pub use lm::{BilingualLm, Lang, LmPrediction, SessionCache};
 pub use morphology::{inflect_partial_verb, lemmatize_verb, verb_forms_for_lemma};
 pub use spanish_grammar::{
     MAX_GHOST_CLAUSE_CHARS, analyze_word_morph, bilingual_grammar_score, english_grammar_score,
-    english_sentence_tense_coherence, extract_reusable_clauses, is_likely_typo, ngram_key_spanish,
-    sentence_tense_coherence, spanish_grammar_score, truncate_ghost_to_clause,
+    english_sentence_tense_coherence, extract_reusable_clauses, is_dangling_ghost_word,
+    is_likely_typo, ngram_key_spanish, sentence_tense_coherence, spanish_grammar_score,
+    trim_dangling_ghost_end, truncate_ghost_to_clause,
 };
 pub use templates::{
     MAX_TEMPLATE_ENTRIES, extract_template_pattern, extract_template_pattern_with_known,

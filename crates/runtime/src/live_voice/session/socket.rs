@@ -1,4 +1,7 @@
 use super::*;
+use super::super::dive_router::{
+    flush_pending_dive_route, spawn_dive_in_route, try_fire_reflex_or_route,
+};
 
 use std::sync::atomic::{AtomicBool, Ordering};
 
@@ -45,7 +48,9 @@ pub(super) async fn run_single_ws(
     let mut active_tools = 0usize;
     let mut current_turn_input = String::new();
     let mut turn_reflex_fired = false;
+    let mut turn_agent_routed = false;
     let mut pending_reflex_deadline: Option<tokio::time::Instant> = None;
+    let mut pending_route_deadline: Option<tokio::time::Instant> = None;
     let mut vision_tick = tokio::time::interval(Duration::from_millis(2200));
     vision_tick.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
     let vision_capture_in_flight = Arc::new(AtomicBool::new(false));
@@ -89,6 +94,14 @@ pub(super) async fn run_single_ws(
                             g.pc_control_enabled = on;
                         }
                         crate::pc_overlay::set_voice_cursor_pulse(on && *mic_active);
+                        if on != dive_in_at_setup {
+                            audio.set_speaker_muted(on && cfg.dive_in_silent);
+                            if on && cfg.dive_in_silent {
+                                audio.clear_playback();
+                            }
+                            let _ = ws_tx.close().await;
+                            return ConnOutcome::Reconnect("modo Dive In cambiado".into());
+                        }
                     }
                     Ok(LiveVoiceCommand::SetFastReflexes(on)) => {
                         cfg.voice_fast_reflexes = on;
@@ -118,6 +131,23 @@ pub(super) async fn run_single_ws(
                         cfg.dry_run = on;
                         crate::pc_overlay::set_dry_run(on);
                     }
+                    Ok(LiveVoiceCommand::SetDiveInSilent(on)) => {
+                        cfg.dive_in_silent = on;
+                        if dive_in_at_setup {
+                            audio.set_speaker_muted(on);
+                            if on {
+                                audio.clear_playback();
+                            }
+                        }
+                    }
+                    Ok(LiveVoiceCommand::SetDiveInDelegateToAgent(on)) => {
+                        let changed = cfg.dive_in_delegate_to_agent != on;
+                        cfg.dive_in_delegate_to_agent = on;
+                        if changed && dive_in_at_setup {
+                            let _ = ws_tx.close().await;
+                            return ConnOutcome::Reconnect("modo Dive In actualizado".into());
+                        }
+                    }
                     Ok(LiveVoiceCommand::SetBlackoutApps(apps)) => {
                         cfg.privacy_blackout_apps = apps.clone();
                         screen_stream::set_custom_blackout_apps(apps);
@@ -129,17 +159,38 @@ pub(super) async fn run_single_ws(
                     }
                     Ok(LiveVoiceCommand::SendText(txt)) => {
                         let clean = txt.trim();
-                        if !clean.is_empty() && setup_complete {
-                            let msg = build_text_input_message(clean);
-                            if let Err(e) = ws_tx.send(Message::Text(msg.to_string().into())).await {
-                                return ConnOutcome::Reconnect(format!("envío texto: {e}"));
+                        if !clean.is_empty() {
+                            let pc_ok = shared_ctx.lock().is_ok_and(|g| g.pc_control_enabled);
+                            if dive_in_at_setup && pc_ok && cfg.dive_in_delegate_to_agent {
+                                let _ = ev_tx.send(LiveVoiceEvent::InputTranscript(clean.to_string()));
+                                if !try_fire_reflex_or_route(
+                                    clean, cfg, shared_ctx, &reflex_cache, ev_tx,
+                                ) {
+                                    let _ = ev_tx.send(LiveVoiceEvent::Notice(
+                                        "Dive In: comando ignorado.".into(),
+                                    ));
+                                }
+                            } else if setup_complete {
+                                let msg = build_text_input_message(clean);
+                                if let Err(e) = ws_tx.send(Message::Text(msg.to_string().into())).await {
+                                    return ConnOutcome::Reconnect(format!("envío texto: {e}"));
+                                }
+                                let _ = ev_tx.send(LiveVoiceEvent::InputTranscript(clean.to_string()));
                             }
-                            let _ = ev_tx.send(LiveVoiceEvent::InputTranscript(clean.to_string()));
                         }
                     }
                     Ok(LiveVoiceCommand::UpdateContext(next_ctx)) => {
+                        let next_dive = next_ctx.pc_control_enabled;
                         if let Ok(mut g) = shared_ctx.lock() {
                             *g = *next_ctx;
+                        }
+                        if next_dive != dive_in_at_setup {
+                            audio.set_speaker_muted(next_dive && cfg.dive_in_silent);
+                            if next_dive && cfg.dive_in_silent {
+                                audio.clear_playback();
+                            }
+                            let _ = ws_tx.close().await;
+                            return ConnOutcome::Reconnect("contexto Dive In actualizado".into());
                         }
                     }
                 }
@@ -151,7 +202,7 @@ pub(super) async fn run_single_ws(
                     return ConnOutcome::Reconnect(format!("envío audio: {e}"));
                 }
             }
-            _ = vision_tick.tick(), if setup_complete && cfg.screen_vision_enabled && dive_in_at_setup => {
+            _ = vision_tick.tick(), if setup_complete && cfg.screen_vision_enabled && dive_in_at_setup && !cfg.dive_in_delegate_to_agent => {
                 let pc_ok = shared_ctx.lock().is_ok_and(|g| g.pc_control_enabled);
                 if pc_ok && !vision_capture_in_flight.swap(true, Ordering::AcqRel) {
                     let vtx = video_tx.clone();
@@ -182,6 +233,7 @@ pub(super) async fn run_single_ws(
                         crate::live_voice::voice_reflex::parse_voice_reflex(&current_turn_input)
                 {
                     turn_reflex_fired = true;
+                    pending_route_deadline = None;
                     reflex_cache.record(&reflex);
                     let ev_tx_clone = ev_tx.clone();
                     tokio::task::spawn_blocking(move || {
@@ -194,6 +246,33 @@ pub(super) async fn run_single_ws(
                             });
                         }
                     });
+                }
+            }
+            _ = async {
+                if let Some(dl) = pending_route_deadline {
+                    tokio::time::sleep_until(dl).await;
+                } else {
+                    std::future::pending::<()>().await;
+                }
+            }, if pending_route_deadline.is_some() => {
+                pending_route_deadline = None;
+                let pc_ok = shared_ctx.lock().is_ok_and(|g| g.pc_control_enabled);
+                if dive_in_at_setup
+                    && pc_ok
+                    && cfg.dive_in_delegate_to_agent
+                    && !turn_reflex_fired
+                    && !turn_agent_routed
+                    && super::super::dive_router::should_route_to_agent(&current_turn_input)
+                {
+                    turn_agent_routed = true;
+                    let utterance = std::mem::take(&mut current_turn_input);
+                    spawn_dive_in_route(
+                        utterance,
+                        Arc::clone(shared_ctx),
+                        cfg.guide_only,
+                        cfg.dry_run,
+                        ev_tx.clone(),
+                    );
                 }
             }
             jpeg = video_rx.recv_async(), if setup_complete => {
@@ -209,7 +288,15 @@ pub(super) async fn run_single_ws(
                     active_tools = active_tools.saturating_sub(1);
                     let cancelled = cancelled_ids.lock().map(|mut s| s.remove(&call_id)).unwrap_or(false);
                     if !cancelled {
-                        let resp = build_tool_response_message(&call_id, &name, payload, "WHEN_IDLE");
+                        let scheduling = if matches!(
+                            name.as_str(),
+                            "read_active_chat" | "dispatch_to_cockpit" | "get_cockpit_status"
+                        ) {
+                            "WHEN_IDLE"
+                        } else {
+                            ""
+                        };
+                        let resp = build_tool_response_message(&call_id, &name, payload, scheduling);
                         if let Err(e) = ws_tx.send(Message::Text(resp.to_string().into())).await {
                             return ConnOutcome::Reconnect(format!("toolResponse: {e}"));
                         }
@@ -244,60 +331,112 @@ pub(super) async fn run_single_ws(
                             let _ = ev_tx.send(LiveVoiceEvent::StateChanged(LiveVoiceState::Listening));
                         }
                         ServerDirective::AudioPcm24k(bytes) => {
-                            audio.push_pcm24k(&bytes);
-                            let _ = ev_tx.send(LiveVoiceEvent::StateChanged(LiveVoiceState::Speaking));
+                            if !(dive_in_at_setup && cfg.dive_in_silent) {
+                                audio.push_pcm24k(&bytes);
+                                let _ = ev_tx.send(LiveVoiceEvent::StateChanged(LiveVoiceState::Speaking));
+                            }
                         }
                         ServerDirective::InputTranscript(txt) => {
-                            if !current_turn_input.is_empty() && !txt.starts_with(char::is_whitespace) {
+                            if current_turn_input.is_empty() {
+                                turn_agent_routed = false;
+                            } else if !txt.starts_with(char::is_whitespace) {
                                 current_turn_input.push(' ');
                             }
                             current_turn_input.push_str(&txt);
                             let pc_ok = shared_ctx.lock().is_ok_and(|g| g.pc_control_enabled);
-                            if cfg.voice_fast_reflexes && pc_ok {
-                                if crate::live_voice::voice_reflex::is_emergency_stop_utterance(&current_turn_input)
+                            if pc_ok {
+                                if cfg.voice_fast_reflexes
+                                    && crate::live_voice::voice_reflex::is_emergency_stop_utterance(&current_turn_input)
                                     && crate::pc_overlay::load_state().active
                                 {
                                     crate::pc_overlay::abort_pc_control("Voz en Vivo: detener");
                                     turn_reflex_fired = true;
                                     pending_reflex_deadline = None;
+                                    pending_route_deadline = None;
                                     let _ = ev_tx.send(LiveVoiceEvent::Notice(
                                         "Emergency voice stop triggered.".into(),
                                     ));
-                                } else if !turn_reflex_fired && !cfg.guide_only && !cfg.dry_run {
-                                    // Debounce 350ms so partial speech chunks never hijack a longer phrase.
-                                    pending_reflex_deadline = Some(
-                                        tokio::time::Instant::now() + Duration::from_millis(350),
-                                    );
+                                } else if !turn_reflex_fired {
+                                    if cfg.voice_fast_reflexes && !cfg.guide_only && !cfg.dry_run {
+                                        pending_reflex_deadline = Some(
+                                            tokio::time::Instant::now() + Duration::from_millis(350),
+                                        );
+                                    }
+                                    if dive_in_at_setup && cfg.dive_in_delegate_to_agent && !turn_agent_routed {
+                                        pending_route_deadline = Some(
+                                            tokio::time::Instant::now() + Duration::from_millis(1150),
+                                        );
+                                    }
                                 }
                             }
                             let _ = ev_tx.send(LiveVoiceEvent::InputTranscript(txt));
                         }
                         ServerDirective::OutputTranscript(txt) => {
+                            if dive_in_at_setup && cfg.dive_in_delegate_to_agent {
+                                flush_pending_dive_route(
+                                    &current_turn_input,
+                                    &mut turn_agent_routed,
+                                    turn_reflex_fired,
+                                    cfg,
+                                    shared_ctx,
+                                    ev_tx,
+                                );
+                            }
                             current_turn_input.clear();
                             turn_reflex_fired = false;
+                            turn_agent_routed = false;
                             pending_reflex_deadline = None;
-                            let _ = ev_tx.send(LiveVoiceEvent::OutputTranscript(txt));
+                            pending_route_deadline = None;
+                            if !(dive_in_at_setup && cfg.dive_in_silent) {
+                                let _ = ev_tx.send(LiveVoiceEvent::OutputTranscript(txt));
+                            }
                         }
                         ServerDirective::Interrupted => {
                             audio.clear_playback();
                             current_turn_input.clear();
                             turn_reflex_fired = false;
+                            turn_agent_routed = false;
                             pending_reflex_deadline = None;
+                            pending_route_deadline = None;
                             let _ = ev_tx.send(LiveVoiceEvent::StateChanged(LiveVoiceState::Listening));
                         }
                         ServerDirective::TurnComplete => {
+                            if dive_in_at_setup && cfg.dive_in_delegate_to_agent {
+                                flush_pending_dive_route(
+                                    &current_turn_input,
+                                    &mut turn_agent_routed,
+                                    turn_reflex_fired,
+                                    cfg,
+                                    shared_ctx,
+                                    ev_tx,
+                                );
+                            }
                             current_turn_input.clear();
                             turn_reflex_fired = false;
+                            turn_agent_routed = false;
                             pending_reflex_deadline = None;
+                            pending_route_deadline = None;
                             if active_tools == 0 {
                                 let _ = ev_tx.send(LiveVoiceEvent::StateChanged(LiveVoiceState::Listening));
                             }
                         }
                         ServerDirective::InteractionStatus(status) => {
                             if status.eq_ignore_ascii_case("IDLE") {
+                                if dive_in_at_setup && cfg.dive_in_delegate_to_agent {
+                                    flush_pending_dive_route(
+                                        &current_turn_input,
+                                        &mut turn_agent_routed,
+                                        turn_reflex_fired,
+                                        cfg,
+                                        shared_ctx,
+                                        ev_tx,
+                                    );
+                                }
                                 current_turn_input.clear();
                                 turn_reflex_fired = false;
+                                turn_agent_routed = false;
                                 pending_reflex_deadline = None;
+                                pending_route_deadline = None;
                                 if active_tools == 0 && !audio.is_playing() {
                                     let _ = ev_tx.send(LiveVoiceEvent::StateChanged(LiveVoiceState::Listening));
                                 }

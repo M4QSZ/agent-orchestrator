@@ -48,7 +48,10 @@ pub fn complete_word_in_context(
         return None;
     }
     let last_chars = clean_last.chars().count();
-    if last_chars < 2 || !clean_last.chars().all(char::is_alphabetic) {
+    if last_chars < 2
+        || !clean_last.chars().any(char::is_alphabetic)
+        || !clean_last.chars().all(|c| c.is_alphabetic() || c == '\'')
+    {
         return None;
     }
     let folded_last = fold_spanish(clean_last);
@@ -202,7 +205,7 @@ pub fn complete_word_in_context(
             }
         };
         for (word, rank, w_chars) in
-            crate::predictive::es_lexicon::prefix_matches(&folded_last, 256)
+            crate::predictive::es_lexicon::prefix_matches(&folded_last, 48)
         {
             let is_dev = if word.is_ascii() {
                 es_idx.set.contains(word)
@@ -234,7 +237,7 @@ pub fn complete_word_in_context(
         let g = if prev1.is_empty() {
             0
         } else {
-            crate::predictive::spanish_grammar_score(prev2, prev1, word)
+            crate::predictive::english_grammar_score(prev2, prev1, word)
         };
         if g <= -90 {
             return;
@@ -253,7 +256,7 @@ pub fn complete_word_in_context(
         }
     };
     for (word, rank, w_chars) in
-        crate::predictive::en_lexicon::prefix_matches(&folded_last, 256)
+        crate::predictive::en_lexicon::prefix_matches(&folded_last, 48)
     {
         eval_en(word, rank, w_chars, en_dev.contains(word));
     }

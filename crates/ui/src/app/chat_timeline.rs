@@ -3,7 +3,7 @@
 use crate::readability::ui_px;
 use orchestrator_core::chat_timeline::{
     MAX_BUCKETS, SlotKind, TimelineSlotInput, VoiceActivity, is_audio_attachment_name,
-    slot_for_exchange,
+    slot_for_exchange, slot_pitch_for,
 };
 use orchestrator_runtime::live_voice::LiveVoiceState;
 
@@ -246,7 +246,7 @@ impl AgentCockpitApp {
         // The sidebar spans the entire window. The header and composer are
         // overlays, so keep both safe insets equal even as the draft grows.
         let rail_height = (viewport_height - 112.).max(160.);
-        let fixed_slot_h = ((rail_height - 20.).min(240.) / slot_count as f32).min(14.);
+        let fixed_slot_h = slot_pitch_for(slot_count, rail_height);
         let full_stack_height = fixed_slot_h * slots.len() as f32;
 
         let slot_inputs: Vec<TimelineSlotInput> = slots

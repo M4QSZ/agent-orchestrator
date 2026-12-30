@@ -7,7 +7,7 @@ use super::cache::SessionCache;
 use super::kneser_ney::{prob_next, top_candidates};
 use super::langid::{Lang, normalize_key};
 use super::store::NgramStore;
-use crate::predictive::base_ngrams::predict_base_ngram_candidates;
+use crate::predictive::base_ngrams::predict_base_ngram_candidates_for_lang;
 
 #[derive(Debug, Clone, Copy)]
 pub struct MixWeights {
@@ -214,7 +214,7 @@ pub fn mixed_next_candidates(
         && let Some(raw_draft) = raw_draft_for_base
     {
         for (rank_idx, base_sfx) in
-            predict_base_ngram_candidates(raw_draft, lang == Lang::Es, 4)
+            predict_base_ngram_candidates_for_lang(raw_draft, lang == Lang::Es, 4)
                 .into_iter()
                 .enumerate()
         {
@@ -247,7 +247,7 @@ pub fn mixed_next_candidates(
     }
 
     let mut out: Vec<MixedCandidate> = merged.into_values().collect();
-    out.sort_by(|a, b| b.prob.total_cmp(&a.prob));
+    out.sort_by(|a, b| b.prob.total_cmp(&a.prob).then_with(|| a.key.cmp(&b.key)));
     out.truncate(limit);
     out
 }

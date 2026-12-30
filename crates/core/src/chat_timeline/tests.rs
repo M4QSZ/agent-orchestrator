@@ -22,7 +22,7 @@ fn sample_slots() -> Vec<TimelineSlotInput> {
 }
 
 #[test]
-fn adaptive_rest_is_unmistakably_smaller_and_calmer_than_legacy() {
+fn adaptive_rest_matches_codex_slim_hairline_geometry() {
     let slots = sample_slots();
     let input = TimelineFrameInput::default();
     let legacy = TimelineAnimator::new().step(
@@ -37,14 +37,17 @@ fn adaptive_rest_is_unmistakably_smaller_and_calmer_than_legacy() {
         input,
         1.0 / 60.0,
     );
-    assert!(adaptive.avg_width < legacy.avg_width * 0.42);
-    assert!(adaptive.total_height < legacy.total_height * 0.62);
-    assert!(adaptive.bars[0].width <= 2.4 && legacy.bars[0].width >= 7.5);
-    assert!(adaptive.bars[0].opacity < legacy.bars[0].opacity * 0.5);
+    // Uniform 6px hairline ticks, steady 10px pitch, slim 1.5px stroke, calm opacity.
+    assert!(adaptive.avg_width < legacy.avg_width * 0.78);
+    assert!((adaptive.slot_pitch - 10.0).abs() < 0.01);
+    assert!(adaptive.total_height < legacy.total_height * 0.75);
+    assert!((adaptive.bars[0].width - 6.0).abs() < 0.05);
+    assert!(adaptive.bars[0].height <= 1.55 && legacy.bars[0].height >= 2.0);
+    assert!(adaptive.bars[0].opacity < legacy.bars[0].opacity * 0.4);
 }
 
 #[test]
-fn hover_glides_velvet_smoothly_without_frame1_jump_and_collapses_cleanly() {
+fn hover_fans_rightward_like_codex_without_fat_height_or_pitch_jump() {
     let slots = sample_slots();
     let cfg = TimelineConfig::default();
     let mut anim = TimelineAnimator::new();
@@ -63,7 +66,7 @@ fn hover_glides_velvet_smoothly_without_frame1_jump_and_collapses_cleanly() {
         1.0 / 60.0,
     );
     // Zero harsh frame-1 pop: width grows gradually on the first 16ms tick.
-    assert!((frame1.bars[6].width - rest.bars[6].width).abs() < 1.2);
+    assert!((frame1.bars[6].width - rest.bars[6].width).abs() < 1.8);
 
     let mut frame = frame1;
     for step in 2..=45 {
@@ -81,8 +84,18 @@ fn hover_glides_velvet_smoothly_without_frame1_jump_and_collapses_cleanly() {
         );
     }
     assert!(frame.expand > 0.94);
-    assert!(frame.bars[6].width > rest.bars[6].width * 5.0);
-    assert!(frame.total_height > rest.total_height * 1.6);
+    // Constant pitch: hit targets never drift vertically during hover.
+    assert!((frame.slot_pitch - rest.slot_pitch).abs() < 0.01);
+    // Codex fan widths (6 -> 10 -> 14.5 -> 20 -> 26) and razor-thin height (<= 2.0px).
+    assert!(frame.bars[6].width >= 24.5 && frame.bars[6].width <= 26.1);
+    assert!(frame.bars[5].width >= 18.5 && frame.bars[5].width <= 21.5);
+    assert!(frame.bars[4].width >= 13.0 && frame.bars[4].width <= 16.0);
+    assert!(frame.bars[0].width <= 6.2, "far bars must stay calm: {}", frame.bars[0].width);
+    assert!(frame.bars.iter().all(|b| b.height <= 2.01), "bars must never bloat past 2px");
+    // Only the focused peak pops high-contrast; normal/modified neighbors stay subtle while errors stay legible.
+    assert!(frame.bars[6].opacity > 0.90);
+    assert!(frame.bars[7].opacity < 0.55 && frame.bars[4].opacity < 0.40);
+    assert!(frame.bars[5].opacity > 0.80);
 
     for step in 46..=115 {
         frame = anim.step(
@@ -98,7 +111,16 @@ fn hover_glides_velvet_smoothly_without_frame1_jump_and_collapses_cleanly() {
         );
     }
     assert!(frame.expand < 0.03);
-    assert!((frame.bars[0].width - rest.bars[0].width).abs() < 0.4);
+    assert!((frame.bars[6].width - rest.bars[6].width).abs() < 0.3);
+}
+
+#[test]
+fn idle_timeline_without_running_turns_settles_to_zero_cpu() {
+    let mut slots = sample_slots();
+    slots[13].kind = SlotKind::Normal; // keep voice notes present, no active running turn
+    let mut anim = TimelineAnimator::new();
+    let frame = anim.step(&slots, TimelineConfig::default(), TimelineFrameInput::default(), 1.0 / 60.0);
+    assert!(!frame.animating, "static idle timeline should not keep 60fps loop alive");
 }
 
 #[test]

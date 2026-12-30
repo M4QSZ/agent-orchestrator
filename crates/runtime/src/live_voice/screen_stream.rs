@@ -161,12 +161,12 @@ fn sanitize_and_fit_jpeg(cap: &ScreenCapture, sensitive_rects: &[[i32; 4]]) -> R
         );
     }
 
-    for quality in [60u8, 48u8, 38u8] {
+    for quality in [62u8, 50u8, 40u8, 32u8] {
         let mut out = Vec::new();
         let enc = image::codecs::jpeg::JpegEncoder::new_with_quality(&mut out, quality);
         enc.write_image(img.as_raw(), w, h, image::ExtendedColorType::Rgb8)
             .map_err(|e| format!("JPEG re-encode failed: {e}"))?;
-        if out.len() <= MAX_LIVE_JPEG_BYTES || quality == 38 {
+        if out.len() <= MAX_LIVE_JPEG_BYTES || quality == 32 {
             return Ok(out);
         }
     }
@@ -181,10 +181,10 @@ pub fn capture_adaptive_live_frame(force: bool) -> Result<Option<Vec<u8>>, Strin
     }
     let sensitive = collect_sensitive_window_rects();
     if force {
-        let cap = pc_control::capture_screen_opt_quiet(768, 56, None)?;
+        let cap = pc_control::capture_screen_opt_quiet(1024, 58, None)?;
         return Ok(Some(sanitize_and_fit_jpeg(&cap, &sensitive)?));
     }
-    match pc_control::capture_screen_diff_quiet(768, 56, None)? {
+    match pc_control::capture_screen_diff_quiet(1024, 58, None)? {
         ScreenDiffCapture::Unchanged { .. } => Ok(None),
         ScreenDiffCapture::Changed { changed_pct, .. } if changed_pct < MIN_DIFF_PCT_TO_SEND => {
             Ok(None)

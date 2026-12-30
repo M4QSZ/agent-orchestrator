@@ -1,7 +1,7 @@
 // Pointer/keyboard scrubbing and smooth hover preview card for Antes & Después rails.
 
 const SVG_H = 260;
-const FULL_PITCH = 14;
+const PITCH = { before: 14, after: 10 };
 
 export function createRailController({ $, state, sendInput }) {
   function showCard(side, slotIdx) {
@@ -9,11 +9,12 @@ export function createRailController({ $, state, sendInput }) {
     const t = state.turns[slotIdx];
     if (!t) return;
     const count = state.turns.length;
-    const fullH = count * FULL_PITCH;
+    const pitch = PITCH[side] || 10;
+    const fullH = count * pitch;
     const rail = $(`rail-${side}`);
     const svgRect = $(`svg-${side}`).getBoundingClientRect();
     const frameRect = rail.parentElement.getBoundingClientRect();
-    const barY = (svgRect.top - frameRect.top) + (SVG_H - fullH) * 0.5 + (slotIdx + 0.5) * FULL_PITCH;
+    const barY = (svgRect.top - frameRect.top) + (SVG_H - fullH) * 0.5 + (slotIdx + 0.5) * pitch;
     const top = Math.max(12, Math.min(frameRect.height - 122, barY - 46));
     card.style.setProperty("--card-y", `${Math.round(top)}px`);
 
@@ -58,14 +59,15 @@ export function createRailController({ $, state, sendInput }) {
   window.addEventListener("blur", clearHoverNow);
   document.addEventListener("pointerleave", clearHoverNow);
 
-  // Stable fixed-grid mapping prevents cursor wobble while the stack smoothly expands vertically.
+  // Stable fixed-grid mapping matches each rail's exact vertical pitch 1:1.
   function cursorFromPointer(side, clientY) {
     const count = state.turns.length;
     if (count === 0) return 0;
+    const pitch = PITCH[side] || 10;
     const r = $(`svg-${side}`).getBoundingClientRect();
-    const fullH = count * FULL_PITCH;
+    const fullH = count * pitch;
     const localY = ((clientY - r.top) / r.height) * SVG_H - (SVG_H - fullH) * 0.5;
-    return Math.max(0, Math.min(count - 1, localY / FULL_PITCH - 0.5));
+    return Math.max(0, Math.min(count - 1, localY / pitch - 0.5));
   }
 
   function wireRail(side) {

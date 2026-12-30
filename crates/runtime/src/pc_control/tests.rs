@@ -7,6 +7,10 @@ fn maps_scaled_screenshot_coordinates_and_hotkeys() {
     let (sx, sy) = map_image_to_screen(640.0, 360.0, 1280, 720, 0, 0, 1920, 1080);
     assert_eq!((sx, sy), (960, 540));
 
+    assert_eq!(map_normalized_1000_to_screen(500.0, 250.0, 0, 0, 1920, 1080), (960, 270));
+    assert_eq!(map_normalized_1000_to_screen(0.0, 1000.0, -1920, 0, 3840, 1080), (-1920, 1080));
+    assert_eq!(map_normalized_1000_to_screen(1500.0, -50.0, 0, 0, 1000, 500), (1000, 0));
+
     let vks = parse_hotkey_vks("ctrl+shift+s").unwrap();
     assert_eq!(vks, vec![0x11, 0x10, b'S' as u16]);
 }

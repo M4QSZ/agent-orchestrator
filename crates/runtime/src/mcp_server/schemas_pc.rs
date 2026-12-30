@@ -83,6 +83,7 @@ pub(super) fn pc_control_schemas() -> Vec<Value> {
                         "end_x": { "type": "number" },
                         "end_y": { "type": "number" },
                         "scroll_delta": { "type": "integer", "description": "Positive scrolls up, negative scrolls down (in notches, e.g. -3)" },
+                        "coord_space": { "type": "string", "enum": ["pixels", "normalized_1000"], "description": "Optional: 'normalized_1000' maps 0..1000 coords across virtual screen bounds." },
                         "screenshot_width": { "type": "integer", "description": "image_width returned by pc_screenshot (for automatic scaling)" },
                         "screenshot_height": { "type": "integer", "description": "image_height returned by pc_screenshot (for automatic scaling)" }
                     },

@@ -180,6 +180,38 @@ fn formats_overlay_subtitle_clearly() {
 }
 
 #[test]
+fn foreground_guard_and_soft_yield_do_not_lock_paused_state() {
+    clear_pc_control_abort();
+    assert!(!is_foreground_input_in_flight());
+    {
+        let _guard = begin_foreground_input_guard();
+        assert!(is_foreground_input_in_flight());
+        mark_synthetic_input_window(80);
+        assert!(is_synthetic_input_active());
+    }
+    assert!(!is_foreground_input_in_flight());
+
+    clear_user_yield();
+    assert!(!is_user_yielding());
+    assert!(wait_if_user_yielding(50).is_ok());
+
+    note_user_pointer_activity(250);
+    assert!(is_user_yielding());
+    let t0 = std::time::Instant::now();
+    assert!(wait_if_user_yielding(60).is_ok());
+    assert!(t0.elapsed() >= std::time::Duration::from_millis(50));
+    assert!(!load_state().paused_by_user);
+
+    // Emergency Esc abort must interrupt wait_if_user_yielding immediately.
+    note_user_pointer_activity(1_000);
+    abort_pc_control("test esc");
+    assert!(wait_if_user_yielding(500).is_err());
+    clear_pc_control_abort();
+    clear_user_yield();
+    assert!(!is_user_yielding());
+}
+
+#[test]
 fn round_rect_sdf_distinguishes_inside_edge_and_outside_corners() {
     let inside = sd_round_rect(50.0, 25.0, 0.0, 0.0, 100.0, 50.0, 25.0);
     let top_edge = sd_round_rect(50.0, 0.0, 0.0, 0.0, 100.0, 50.0, 25.0);

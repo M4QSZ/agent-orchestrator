@@ -92,7 +92,9 @@ impl AutocompleteUsage {
                 continue;
             }
             let suffix: String = entry.text.chars().skip(query_chars).collect();
-            if suffix.is_empty() {
+            if suffix.is_empty()
+                || similarity::suffix_has_noise_or_typo(&suffix, entry.count)
+            {
                 continue;
             }
             let same_proj_bonus = if !active_project_dir.is_empty()
@@ -169,10 +171,16 @@ impl AutocompleteUsage {
                 ) {
                     return None;
                 }
+                let same_project = active_project_dir.is_empty()
+                    || (!entry.project_dir.is_empty() && entry.project_dir == active_project_dir);
                 let is_recent_same_proj = entry.count == 1
+                    && same_project
                     && entry.dismiss_count == 0
                     && now_secs.saturating_sub(entry.last_used_secs) <= 86_400;
                 if entry.count < 2 && !is_recent_same_proj {
+                    return None;
+                }
+                if similarity::suffix_has_noise_or_typo(&entry.text, entry.count) {
                     return None;
                 }
                 let same_proj_bonus = if !active_project_dir.is_empty()

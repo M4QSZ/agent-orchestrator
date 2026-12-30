@@ -1090,3 +1090,62 @@ fn spanish_draft_never_leaks_english_and_predicts_live_conversation_files_and_sy
     // 3. Real-time conversation symbol from fenced code block predicted after symbol cue!
     assert_eq!(run_es("revisa la función ").as_deref(), Some("compute_ghost_rank"));
 }
+
+#[test]
+fn pipeline_tense_coherence_unaccented_esta_allcaps_and_dangling_trim() {
+    let now = 1_800_000_000u64;
+    let empty_usage = orchestrator_runtime::autocomplete_usage::AutocompleteUsage::default();
+    let empty_prior = HashSet::new();
+    let run = |line: &str, prefer_es: bool, usage: &orchestrator_runtime::autocomplete_usage::AutocompleteUsage| {
+        let ctx = ContextualAutocompleteInput {
+            trimmed: line.trim_start(),
+            prefer_spanish: prefer_es,
+            has_ai_turn: false,
+            last_ai_markdown: "",
+            has_error: false,
+            next_plan_step: None,
+            modified_files: &[],
+            analyzed_files: &[],
+            project_label: Some("app"),
+            prior_user_folded: &empty_prior,
+        };
+        predict_ghost_suggestion_pipeline(&GhostPredictionInput {
+            current_line: line,
+            trimmed: line.trim_start(),
+            usage,
+            active_project_dir: "/proj/app",
+            now_secs: now,
+            thread_user_phrases: &[],
+            workspace_files: &[],
+            contextual: &ctx,
+            turn_index: None,
+            entity_index: None,
+        })
+    };
+
+    // 1. Morphology must honor English past-tense coherence (`yesterday it wor` -> `ked...`, never `ks`).
+    let past_en = run("yesterday it wor", false, &empty_usage).expect("past-tense EN completion");
+    assert!(
+        past_en.starts_with("ked"),
+        "expected past-tense `ked...`, got {past_en:?}"
+    );
+
+    // 2. Unaccented Spanish `no esta func` completes to gerund `ionando`, not `ionalidad`.
+    assert_eq!(run("no esta func", true, &empty_usage).as_deref(), Some("ionando"));
+
+    // 3. ALLCAPS draft preserves uppercase in ghost suffix (`REVIEW THE CH` -> `ANGES...`).
+    let caps = run("REVIEW THE CH", false, &empty_usage).expect("ALLCAPS completion");
+    assert!(
+        caps.chars().filter(|c| c.is_alphabetic()).all(char::is_uppercase),
+        "expected ALLCAPS suffix, got {caps:?}"
+    );
+
+    // 4. Short personal LM chains never end with dangling prepositions/conjunctions.
+    let mut lm_usage = orchestrator_runtime::autocomplete_usage::AutocompleteUsage::default();
+    for _ in 0..4 {
+        lm_usage.record_phrase_at("mejora el diseño de", "/proj/app", now - 10);
+    }
+    if let Some(sfx) = run("mejora ", true, &lm_usage) {
+        assert!(!sfx.ends_with(" de"), "dangling preposition leaked: {sfx:?}");
+    }
+}

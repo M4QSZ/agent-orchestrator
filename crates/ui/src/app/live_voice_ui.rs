@@ -258,7 +258,7 @@ impl AgentCockpitApp {
             Ok(handle) => {
                 let rx = handle.events.clone();
                 self.live_voice.mic_active = auto_open_mic || cfg.mode == LiveVoiceMode::Continuous;
-                self.live_voice.speaker_muted = false;
+                self.live_voice.speaker_muted = dive_in && cfg.dive_in_silent;
                 self.live_voice.collapsed = false;
                 self.live_voice.started_at = Some(std::time::Instant::now());
                 self.live_voice.state = LiveVoiceState::Connecting;
@@ -402,7 +402,14 @@ impl AgentCockpitApp {
                     append_live_transcript(&self.live_voice.output_transcript, &txt, 2400);
             }
             LiveVoiceEvent::ToolDispatched { tool, summary } => {
-                if tool == "dispatch_to_cockpit" {
+                if tool == "dive_in_agent" {
+                    self.tick_local_dispatch(cx);
+                    self.sync_live_voice_context(cx);
+                    self.live_voice.notice = Some(crate::i18n::format_text!(
+                        "Dive In → Agent: {summary}",
+                        "Dive In → Agente: {summary}"
+                    ));
+                } else if tool == "dispatch_to_cockpit" {
                     self.tick_local_dispatch(cx);
                     self.sync_live_voice_context(cx);
                     self.live_voice.notice = Some(crate::i18n::format_text!(
@@ -450,8 +457,16 @@ impl AgentCockpitApp {
     pub(in crate::app) fn toggle_live_voice_speaker(&mut self, cx: &mut Context<Self>) {
         let next = !self.live_voice.speaker_muted;
         self.live_voice.speaker_muted = next;
+        if self.live_voice.dive_in_active {
+            self.live_voice.config.dive_in_silent = next;
+            let _ = live_voice::save_config(&self.live_voice.config);
+        }
         if let Some(ref h) = self.live_voice.handle {
-            h.send(LiveVoiceCommand::SetSpeakerMuted(next));
+            if self.live_voice.dive_in_active {
+                h.send(LiveVoiceCommand::SetDiveInSilent(next));
+            } else {
+                h.send(LiveVoiceCommand::SetSpeakerMuted(next));
+            }
         }
         cx.notify();
     }

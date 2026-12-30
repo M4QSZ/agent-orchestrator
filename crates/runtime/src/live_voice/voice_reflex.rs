@@ -87,6 +87,12 @@ fn strip_folded_prefix(cleaned: &str, low: &str, prefix: &str) -> Option<String>
     Some(rest.trim().to_string())
 }
 
+fn looks_compound_instruction(folded: &str) -> bool {
+    [" and ", " y ", " then ", " luego ", " despues ", " para "]
+        .iter()
+        .any(|sep| folded.contains(sep))
+}
+
 /// Attempts to map a short spoken command into an instant zero-LLM-latency [`VoiceReflex`].
 /// Returns `None` for complex multi-step or conversational utterances so the reasoning model handles them.
 pub fn parse_voice_reflex(raw: &str) -> Option<VoiceReflex> {
@@ -173,6 +179,7 @@ pub fn parse_voice_reflex(raw: &str) -> Option<VoiceReflex> {
             let words = target_raw.split_whitespace().count();
             if words >= 1
                 && words <= 4
+                && !looks_compound_instruction(rest)
                 && !rest.starts_with("a ")
                 && !rest.starts_with("the ")
                 && !rest.starts_with("un ")
@@ -187,9 +194,11 @@ pub fn parse_voice_reflex(raw: &str) -> Option<VoiceReflex> {
 
     // 4. Direct window focus ("switch to <app>" / "focus <app>" / "cambia a <app>").
     for prefix in ["switch to ", "focus ", "go to ", "cambia a ", "cambiar a ", "ve a "] {
-        if let Some(query) = strip_folded_prefix(&cleaned, &low, prefix) {
+        if let Some(rest) = low.strip_prefix(prefix)
+            && let Some(query) = strip_folded_prefix(&cleaned, &low, prefix)
+        {
             let words = query.split_whitespace().count();
-            if words >= 1 && words <= 4 {
+            if words >= 1 && words <= 4 && !looks_compound_instruction(rest) {
                 return Some(VoiceReflex::FocusWindow {
                     query: normalize_app_target(&query),
                 });
@@ -208,9 +217,11 @@ pub fn parse_voice_reflex(raw: &str) -> Option<VoiceReflex> {
         "pulsa en ",
         "pulsa ",
     ] {
-        if let Some(target) = strip_folded_prefix(&cleaned, &low, prefix) {
+        if let Some(rest) = low.strip_prefix(prefix)
+            && let Some(target) = strip_folded_prefix(&cleaned, &low, prefix)
+        {
             let words = target.split_whitespace().count();
-            if words >= 1 && words <= 5 {
+            if words >= 1 && words <= 5 && !looks_compound_instruction(rest) {
                 return Some(VoiceReflex::ClickTarget { target });
             }
         }
@@ -239,9 +250,9 @@ pub fn execute_voice_reflex(reflex: &VoiceReflex) -> Result<String, String> {
             Ok("Dive In Mode stopped immediately.".into())
         }
         VoiceReflex::Scroll { delta } => {
-            let (_, _, sw, sh) = pc_control::screen_bounds();
-            let cx = sw / 2;
-            let cy = sh / 2;
+            let (sx, sy, sw, sh) = pc_control::screen_bounds();
+            let cx = sx + sw / 2;
+            let cy = sy + sh / 2;
             pc_control::mouse_action(MouseAction::Scroll, cx, cy, None, None, *delta)?;
             Ok(if *delta < 0 {
                 "Scrolled down.".into()

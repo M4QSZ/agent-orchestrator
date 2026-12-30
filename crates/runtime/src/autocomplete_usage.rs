@@ -372,6 +372,17 @@ impl AutocompleteUsage {
             if is_synthetic_ngram_fragment(k) || crate::predictive::is_likely_typo(v, 1) {
                 return false;
             }
+            let has_bad_diacritic = v.chars().any(|c| {
+                !c.is_ascii()
+                    && !matches!(
+                        c,
+                        'á' | 'é' | 'í' | 'ó' | 'ú' | 'ü' | 'ñ' | 'Á' | 'É' | 'Í' | 'Ó' | 'Ú'
+                            | 'Ü' | 'Ñ'
+                    )
+            });
+            if has_bad_diacritic {
+                return false;
+            }
             let is_all_upper = v.chars().any(char::is_alphabetic)
                 && v.chars().filter(|c| c.is_alphabetic()).all(char::is_uppercase);
             if is_all_upper && !is_known_short_acronym(k) {

@@ -620,7 +620,8 @@ impl AgentCockpitApp {
                                 .into_any_element(),
                                 fg,
                                 muted,
-                            )),
+                            ))
+                            .child(self.render_dive_in_extra_rows(fg, muted, is_dark, cx)),
                     )
                     .into_any_element(),
                 DiveInModalTab::BrowserDom => v_flex()

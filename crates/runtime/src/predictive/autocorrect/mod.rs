@@ -6,6 +6,7 @@
 //! - Protección estricta contra código, rutas, menciones `@`, comandos `/`, URLs,
 //!   identificadores `camelCase` / `ALLCAPS`, comillas invertidas y palabras rechazadas.
 
+mod distance;
 mod lexicon;
 mod symspell;
 #[cfg(test)]
@@ -15,6 +16,7 @@ use std::collections::HashSet;
 
 use crate::autocomplete_usage::fold_spanish;
 use crate::predictive::spanish_grammar::is_likely_typo;
+use distance::weighted_edit_cost;
 
 /// Resultado de una autocorrección lista para aplicarse al confirmar una palabra con espacio o puntuación.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -35,89 +37,6 @@ pub struct SuggestionChip {
     pub replace_end: usize,
     pub is_correction: bool,
     pub append_space: bool,
-}
-
-/// Posición aproximada en teclado QWERTY (ES/US) para ponderar sustituciones adyacentes.
-fn qwerty_pos(c: char) -> Option<(f32, f32)> {
-    let row0 = "qwertyuiop";
-    let row1 = "asdfghjklñ";
-    let row2 = "zxcvbnm";
-    let lc = c.to_ascii_lowercase();
-    if let Some(col) = row0.chars().position(|x| x == lc) {
-        return Some((0.0, col as f32));
-    }
-    if let Some(col) = row1.chars().position(|x| x == lc) {
-        return Some((1.0, col as f32 + 0.3));
-    }
-    if let Some(col) = row2.chars().position(|x| x == lc) {
-        return Some((2.0, col as f32 + 0.8));
-    }
-    None
-}
-
-fn qwerty_dist(a: char, b: char) -> f32 {
-    if a == b {
-        return 0.0;
-    }
-    match (qwerty_pos(a), qwerty_pos(b)) {
-        (Some((r1, c1)), Some((r2, c2))) => ((r1 - r2).powi(2) + (c1 - c2).powi(2)).sqrt(),
-        _ => 3.5,
-    }
-}
-
-/// Distancia Damerau-Levenshtein <= 1 con coste continuo ponderado por QWERTY (`None` si distancia > 1).
-fn weighted_edit_cost(a: &str, b: &str) -> Option<f32> {
-    if a == b {
-        return Some(0.0);
-    }
-    let ac: Vec<char> = a.chars().collect();
-    let bc: Vec<char> = b.chars().collect();
-    let (la, lb) = (ac.len(), bc.len());
-    if la.abs_diff(lb) > 1 {
-        return None;
-    }
-    if la == lb {
-        let mut i = 0;
-        let mut cost: Option<f32> = None;
-        while i < la {
-            if ac[i] != bc[i] {
-                if cost.is_some() {
-                    return None;
-                }
-                if i + 1 < la && ac[i] == bc[i + 1] && ac[i + 1] == bc[i] {
-                    // Transposición adyacente (`qeu` -> `que`, `teh` -> `the`): typo muy claro.
-                    cost = Some(0.55);
-                    i += 2;
-                    continue;
-                }
-                let kd = qwerty_dist(ac[i], bc[i]);
-                // Sustitución en tecla adyacente (`buts` -> `bugs`, `sifue` -> `sigue`) cuesta mucho menos.
-                cost = Some(if kd <= 1.45 { 0.72 } else if kd <= 2.2 { 1.15 } else { 1.55 });
-            }
-            i += 1;
-        }
-        cost
-    } else {
-        let (short, long) = if la < lb { (&ac, &bc) } else { (&bc, &ac) };
-        let (mut si, mut li) = (0usize, 0usize);
-        let mut skipped_idx: Option<usize> = None;
-        while si < short.len() && li < long.len() {
-            if short[si] == long[li] {
-                si += 1;
-                li += 1;
-            } else if skipped_idx.is_none() {
-                skipped_idx = Some(li);
-                li += 1;
-            } else {
-                return None;
-            }
-        }
-        let idx = skipped_idx.unwrap_or(long.len().saturating_sub(1));
-        // Letra duplicada accidental (`errror` -> `error`) o letra faltante interior (`necesto` -> `necesito`).
-        let is_double = (idx > 0 && long[idx] == long[idx - 1])
-            || (idx + 1 < long.len() && long[idx] == long[idx + 1]);
-        Some(if is_double { 0.60 } else { 0.95 })
-    }
 }
 
 /// Evita tocar código, rutas, menciones, comandos, siglas, `camelCase` o texto dentro de backticks.
@@ -167,11 +86,19 @@ fn preserve_case(original: &str, replacement: &str) -> String {
     replacement.to_string()
 }
 
-fn is_valid_known_word(folded: &str, extra_vocab: &[&str]) -> bool {
-    if lexicon::folded_known_set().contains(folded)
+fn is_valid_known_word(folded: &str, prefer_spanish: bool, extra_vocab: &[&str]) -> bool {
+    // Aislamiento estricto por idioma: consultar SOLO el léxico del idioma activo + préstamos dev
+    // compartidos + vocabulario personal (`custom_vocab` / `extra_vocab`), nunca el idioma opuesto.
+    let in_active_lang = if prefer_spanish {
+        lexicon::folded_known_es().contains(folded)
+            || crate::predictive::es_lexicon::is_known_spanish_word(folded)
+    } else {
+        lexicon::folded_known_en().contains(folded)
+            || crate::predictive::en_lexicon::is_known_english_word(folded)
+    };
+    if in_active_lang
+        || crate::predictive::is_shared_dev_loanword(folded)
         || crate::predictive::custom_vocab::is_known_custom_word(folded)
-        || crate::predictive::es_lexicon::is_known_spanish_word(folded)
-        || crate::predictive::en_lexicon::is_known_english_word(folded)
     {
         return true;
     }
@@ -279,8 +206,15 @@ fn rank_corrections(
     if ignored.contains(&folded) {
         return Vec::new();
     }
+    // Restauración directa de tildes inequívocas en español (`tambien -> también`, `codigo -> código`).
+    if prefer_spanish
+        && token.is_ascii()
+        && let Some(accented) = lexicon::es_accent_restore(&folded)
+    {
+        return vec![(accented.to_string(), 0.25)];
+    }
     let exact_override = exact_typo_lookup(&folded, prefer_spanish);
-    if exact_override.is_none() && is_valid_known_word(&folded, extra_vocab) {
+    if exact_override.is_none() && is_valid_known_word(&folded, prefer_spanish, extra_vocab) {
         return Vec::new();
     }
     let mut ranked: Vec<(String, f32)> = Vec::new();
@@ -296,11 +230,15 @@ fn rank_corrections(
         lexicon::COMMON_EN
     };
     let consider = |ranked: &mut Vec<(String, f32)>, cand: &str, lang_bias: f32| {
-        let cf = fold_spanish(cand);
-        if cf == folded || is_inflection_pair(&folded, &cf) {
+        let cand_chars = cand.chars().count();
+        if cand_chars.abs_diff(char_len) > 1 {
             return;
         }
-        if char_len <= 3 && (cf.chars().count() != char_len) {
+        if char_len <= 3 && cand_chars != char_len {
+            return;
+        }
+        let cf = fold_spanish(cand);
+        if cf == folded || is_inflection_pair(&folded, &cf) {
             return;
         }
         if let Some(mut cost) = weighted_edit_cost(&folded, &cf) {

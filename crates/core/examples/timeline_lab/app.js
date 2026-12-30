@@ -118,15 +118,21 @@ function initSvgBars(side, count) {
   }
 }
 
-function barColor(bar, pal) {
+function barColor(bar, pal, side) {
   let base = pal.fg;
-  let alphaScale = pal.dark ? 0.36 : 0.34;
-  if (bar.kind === "error") { base = pal.err; alphaScale = 0.85; }
-  else if (bar.kind === "running" || bar.is_active) { base = pal.primary; alphaScale = 0.96; }
-  else if (bar.kind === "modified") { alphaScale = pal.dark ? 0.62 : 0.56; }
-  else if (bar.is_landmark) { alphaScale = pal.dark ? 0.48 : 0.44; }
+  if (bar.kind === "error") base = pal.err;
+  else if (bar.kind === "running" || bar.is_active) base = pal.primary;
   let col = mixRgb(base, pal.primary, bar.primary_mix);
   col = mixRgb(col, pal.voice, bar.voice_mix);
+  if (side === "after") {
+    const a = Math.max(0.14, Math.min(1.0, bar.opacity));
+    return `rgba(${col[0]},${col[1]},${col[2]},${a.toFixed(3)})`;
+  }
+  let alphaScale = pal.dark ? 0.36 : 0.34;
+  if (bar.kind === "error") alphaScale = 0.85;
+  else if (bar.kind === "running" || bar.is_active) alphaScale = 0.96;
+  else if (bar.kind === "modified") alphaScale = pal.dark ? 0.62 : 0.56;
+  else if (bar.is_landmark) alphaScale = pal.dark ? 0.48 : 0.44;
   const bright = bar.primary_mix > 0.25 || bar.voice_mix > 0.25;
   const a = Math.max(0.18, Math.min(1.0, bar.opacity * (bright ? 1.0 : Math.max(alphaScale, bar.opacity))));
   return `rgba(${col[0]},${col[1]},${col[2]},${a.toFixed(3)})`;
@@ -138,12 +144,13 @@ function paintSvg(side, frame) {
   const stackTop = (SVG_H - frame.total_height) * 0.5;
   frame.bars.forEach((bar, i) => {
     const r = state.rects[side][i];
-    r.setAttribute("x", ((RAIL_W - bar.width) * 0.5).toFixed(2));
+    const x = side === "after" ? 4.0 : (RAIL_W - bar.width) * 0.5;
+    r.setAttribute("x", x.toFixed(2));
     r.setAttribute("y", (stackTop + bar.y_offset - bar.height * 0.5).toFixed(2));
     r.setAttribute("width", bar.width.toFixed(2));
     r.setAttribute("height", bar.height.toFixed(2));
     r.setAttribute("rx", (bar.height * 0.5).toFixed(2));
-    r.setAttribute("fill", barColor(bar, pal));
+    r.setAttribute("fill", barColor(bar, pal, side));
   });
 }
 

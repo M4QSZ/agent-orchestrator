@@ -7,7 +7,9 @@ use std::sync::{Mutex, Once, OnceLock};
 use super::confirm_gate::{
     approve_pending_confirmation, deny_pending_confirmation, has_pending_confirmation,
 };
-use super::state::{abort_pc_control, now_ms, pause_pc_control_by_user};
+use super::state::{
+    abort_pc_control, is_synthetic_input_active, note_user_pointer_activity, now_ms,
+};
 use super::win_ffi::{
     CallNextHookEx, SetWindowsHookExW, UnhookWindowsHookEx, KBDLLHOOKSTRUCT, LLKHF_INJECTED,
     LLMHF_INJECTED, MSLLHOOKSTRUCT, VK_ESCAPE, VK_RETURN, WH_KEYBOARD_LL, WH_MOUSE_LL, WM_KEYDOWN,
@@ -57,7 +59,7 @@ unsafe extern "system" fn kb_ll_hook_proc(n_code: i32, w_param: usize, l_param: 
             && l_param != 0
         {
             let kb = &*(l_param as *const KBDLLHOOKSTRUCT);
-            let is_injected = (kb.flags & LLKHF_INJECTED) != 0;
+            let is_injected = (kb.flags & LLKHF_INJECTED) != 0 || is_synthetic_input_active();
             if !is_injected {
                 if has_pending_confirmation() {
                     if kb.vk_code == VK_RETURN {
@@ -73,8 +75,9 @@ unsafe extern "system" fn kb_ll_hook_proc(n_code: i32, w_param: usize, l_param: 
                     abort_pc_control("Usuario presionó Escape");
                     return 1;
                 }
+                // Let the user keep typing freely; soft-yield foreground SendInput briefly without pausing UIA/Dive In.
                 if !is_modifier_vk(kb.vk_code) {
-                    pause_pc_control_by_user("Usuario escribió en el teclado");
+                    note_user_pointer_activity(500);
                 }
             }
         }
@@ -90,7 +93,7 @@ unsafe extern "system" fn mouse_ll_hook_proc(n_code: i32, w_param: usize, l_para
             && l_param != 0
         {
             let ms = &*(l_param as *const MSLLHOOKSTRUCT);
-            let is_injected = (ms.flags & LLMHF_INJECTED) != 0;
+            let is_injected = (ms.flags & LLMHF_INJECTED) != 0 || is_synthetic_input_active();
             if !is_injected {
                 let now = now_ms();
                 let prev_x = LAST_PHYS_X.swap(ms.pt.x, Ordering::AcqRel);
@@ -99,8 +102,9 @@ unsafe extern "system" fn mouse_ll_hook_proc(n_code: i32, w_param: usize, l_para
                 if prev_x != i32::MIN && now.saturating_sub(prev_t) <= 250 {
                     let dx = (ms.pt.x - prev_x).abs();
                     let dy = (ms.pt.y - prev_y).abs();
-                    if dx + dy >= 28 {
-                        pause_pc_control_by_user("Usuario movió el ratón");
+                    // Soft-yield foreground SendInput briefly instead of hard-locking Dive In when the user moves their mouse.
+                    if dx + dy >= 48 {
+                        note_user_pointer_activity(500);
                     }
                 }
             }

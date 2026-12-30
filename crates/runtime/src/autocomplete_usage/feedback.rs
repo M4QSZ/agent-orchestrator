@@ -34,7 +34,9 @@ impl AutocompleteUsage {
                 .tier_calibration
                 .entry(t.as_key().to_string())
                 .or_default();
-            entry.rejects = entry.rejects.saturating_add(2).min(5_000);
+            entry.decay_window_if_saturated();
+            // `Esc` explícito pesa 4x frente a un rechazo implícito (`+1`, ratio 0.25x).
+            entry.rejects = entry.rejects.saturating_add(4).min(5_000);
             entry.last_updated_secs = now_secs;
         }
     }
@@ -104,6 +106,7 @@ impl AutocompleteUsage {
                 .tier_calibration
                 .entry(t.as_key().to_string())
                 .or_default();
+            entry.decay_window_if_saturated();
             entry.accepts = entry.accepts.saturating_add(1).min(5_000);
             entry.last_updated_secs = now_unix_secs();
         }
@@ -146,6 +149,7 @@ impl AutocompleteUsage {
                 .tier_calibration
                 .entry(t.as_key().to_string())
                 .or_default();
+            entry.decay_window_if_saturated();
             entry.rejects = entry.rejects.saturating_add(1).min(5_000);
             entry.last_updated_secs = now_unix_secs();
         }

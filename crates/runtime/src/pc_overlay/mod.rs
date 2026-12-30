@@ -40,15 +40,17 @@ pub use confirm_gate::{
     set_dry_run, wait_for_physical_confirmation,
 };
 pub use state::{
-    CURSOR_WINDOW_CLASS, GLOW_WINDOW_CLASS, PILL_WINDOW_CLASS, PcControlState,
-    TARGET_WINDOW_CLASS, TRAY_WINDOW_CLASS, WM_PC_CONTROL_PULSE, WM_PC_CONTROL_STOP,
-    abort_pc_control, begin_pc_action, check_not_aborted, clear_annotation,
-    clear_pc_control_abort, cockpit_window_identity, compute_glow_edge_alpha,
-    current_theme_colors, format_overlay_subtitle, handle_tray_pulse, handle_tray_stop,
-    is_internal_overlay_class, load_state, notify_stop_pc_control, pause_pc_control_by_user,
-    register_cockpit_window, resume_pc_control, sd_round_rect, set_annotation,
-    set_cursor_preferences, set_cursor_target, set_guide_only, set_speed_preset,
-    set_theme_colors, set_voice_cursor_pulse, trigger_cursor_demo,
+    CURSOR_WINDOW_CLASS, ForegroundInputGuard, GLOW_WINDOW_CLASS, PILL_WINDOW_CLASS,
+    PcControlState, TARGET_WINDOW_CLASS, TRAY_WINDOW_CLASS, WM_PC_CONTROL_PULSE,
+    WM_PC_CONTROL_STOP, abort_pc_control, begin_foreground_input_guard, begin_pc_action,
+    check_not_aborted, clear_annotation, clear_pc_control_abort, clear_user_yield,
+    cockpit_window_identity, compute_glow_edge_alpha, current_theme_colors,
+    format_overlay_subtitle, handle_tray_pulse, handle_tray_stop, is_foreground_input_in_flight,
+    is_internal_overlay_class, is_synthetic_input_active, is_user_yielding, load_state,
+    mark_synthetic_input_window, note_user_pointer_activity, notify_stop_pc_control,
+    pause_pc_control_by_user, register_cockpit_window, resume_pc_control, sd_round_rect,
+    set_annotation, set_cursor_preferences, set_cursor_target, set_guide_only, set_speed_preset,
+    set_theme_colors, set_voice_cursor_pulse, trigger_cursor_demo, wait_if_user_yielding,
 };
 
 /// Synchronizes the native desktop cursor/HUD overlay on the UI main thread (macOS & Linux).

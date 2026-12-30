@@ -4,7 +4,9 @@ use std::cell::RefCell;
 use std::rc::Rc;
 use std::time::Instant;
 
-use gpui::{AppContext as _, Context, Element, IntoElement, ParentElement, Render, Styled, Window, div};
+use gpui::{
+    AppContext as _, Context, Element, IntoElement, ParentElement, Render, Styled, Window, div, px,
+};
 use gpui_kit::component::v_flex;
 use orchestrator_core::chat_timeline::{
     BAND_COUNT, RenderedBar, SlotKind, TimelineAnimator, TimelineConfig, TimelineFrameInput,
@@ -80,22 +82,22 @@ fn blend_rgba(a: gpui::Rgba, b: gpui::Rgba, t: f32) -> gpui::Rgba {
 }
 
 fn bar_color(bar: &RenderedBar, spec: &AdaptiveBarsSpec) -> gpui::Rgba {
-    let (base, alpha_scale): (gpui::Rgba, f32) = if bar.kind == SlotKind::Error {
-        (spec.err, 0.85)
+    let neutral = bar.kind != SlotKind::Error && bar.kind != SlotKind::Running && !bar.is_active;
+    let base = if bar.kind == SlotKind::Error {
+        spec.err
     } else if bar.kind == SlotKind::Running || bar.is_active {
-        (spec.primary, 0.96)
-    } else if bar.kind == SlotKind::Modified {
-        (spec.fg, if spec.is_dark { 0.62 } else { 0.56 })
-    } else if bar.is_landmark {
-        (spec.fg, if spec.is_dark { 0.48 } else { 0.44 })
+        spec.primary
     } else {
-        (spec.fg, if spec.is_dark { 0.36 } else { 0.34 })
+        spec.fg
     };
     let mut col = blend_rgba(base, spec.primary, bar.primary_mix);
     col = blend_rgba(col, spec.voice_col, bar.voice_mix);
-    let bright = bar.primary_mix > 0.25 || bar.voice_mix > 0.25;
-    let alpha = (bar.opacity * if bright { 1.0 } else { alpha_scale.max(bar.opacity) })
-        .clamp(0.18, 1.0);
+    let tone = if neutral && !spec.is_dark && bar.primary_mix < 0.2 && bar.voice_mix < 0.2 {
+        0.88
+    } else {
+        1.0
+    };
+    let alpha = (bar.opacity * tone).clamp(0.14, 1.0);
     gpui::Rgba::new(col.red, col.green, col.blue, alpha)
 }
 
@@ -168,11 +170,12 @@ impl Render for TimelineAdaptiveBarsView {
         let slot_pitch = frame.slot_pitch;
         let full_stack_height = spec.full_stack_height.max(frame.total_height);
 
-        // Fixed outer height keeps hit-targets rock-steady while the inner micro-stack breathes.
+        // Left-aligned Codex-style hairlines: steady hit-targets, razor-thin stroke, rightward fan.
         v_flex()
             .w_full()
             .h(ui_px(full_stack_height))
-            .items_center()
+            .pl(ui_px(3.))
+            .items_start()
             .justify_center()
             .children(frame.bars.iter().map(|bar| {
                 let col = bar_color(bar, &spec);
@@ -182,8 +185,8 @@ impl Render for TimelineAdaptiveBarsView {
                     .overflow_hidden()
                     .flex()
                     .items_center()
-                    .justify_center()
-                    .child(div().w(ui_px(bar.width)).h(ui_px(bar.height)).rounded_full().bg(col))
+                    .justify_start()
+                    .child(div().w(ui_px(bar.width)).h(px(bar.height)).rounded_full().bg(col))
             }))
     }
 }

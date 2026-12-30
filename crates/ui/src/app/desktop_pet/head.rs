@@ -168,8 +168,9 @@ pub(crate) fn tracking_with_pose(
                         let delay = state
                             .playback
                             .frame_delay()
+                            .map(|d| d.saturating_add(Duration::from_millis(1)))
                             .unwrap_or(Duration::from_millis(120))
-                            .max(Duration::from_millis(32));
+                            .max(Duration::from_millis(24));
                         let now = Instant::now();
                         let due = now + delay;
                         let keep_existing = state
@@ -254,9 +255,10 @@ mod tests {
             let id = format!("simple:{shape}:0:5984ff");
             for pose in LOOK {
                 let pic = clip(&id, pose, false, false).unwrap();
-                assert_eq!(pic.frame_count(), 6);
+                assert_eq!(pic.frame_count(), 16);
                 assert_ne!(pic.as_bytes(0), pic.as_bytes(1), "{id}/{pose}");
                 assert_ne!(pic.as_bytes(0), pic.as_bytes(3), "{id}/{pose}");
+                assert_ne!(pic.as_bytes(10), pic.as_bytes(0), "{id}/{pose}");
             }
             assert_ne!(
                 clip(&id, LOOK[3], false, false).unwrap().as_bytes(0),

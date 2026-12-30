@@ -4,44 +4,18 @@
 use crate::readability::ui_px;
 use super::*;
 
-// Blends the theme canvas with the active pet's accent hue so the assistant chat
-// top scroll fade matches the pet's backdrop instead of the unrelated theme color.
-pub(super) fn blend_pet_scrim_color(
-    bg: gpui::Hsla,
-    pet_rgb: u32,
-    mono: bool,
-    is_dark: bool,
-) -> gpui::Hsla {
-    if mono {
-        return gpui::Hsla { alpha: 1.0, ..bg };
-    }
-    let h = bg.hue.into_positive_degrees() / 360.0;
-    let s = bg.saturation.clamp(0.0, 1.0);
-    let l = bg.lightness.clamp(0.0, 1.0);
-    let (br, bg_g, bb) = if s <= 1e-6 {
-        (l, l, l)
+// Only paint a top scroll fade on assistant chats over a solid, uniform canvas so
+// scrolled messages dissolve seamlessly into the exact background without any seam.
+pub(super) fn assistant_feed_top_scrim_alpha(
+    is_assistant: bool,
+    scrolled_px: f32,
+    translucent_or_wallpaper: bool,
+) -> f32 {
+    if is_assistant && scrolled_px > 4.0 && !translucent_or_wallpaper {
+        0.92
     } else {
-        let q = if l < 0.5 { l * (1.0 + s) } else { l + s - l * s };
-        let p = 2.0 * l - q;
-        let ch = |mut t: f32| -> f32 {
-            if t < 0.0 { t += 1.0; }
-            if t > 1.0 { t -= 1.0; }
-            if t < 1.0 / 6.0 { p + (q - p) * 6.0 * t }
-            else if t < 0.5 { q }
-            else if t < 2.0 / 3.0 { p + (q - p) * (2.0 / 3.0 - t) * 6.0 }
-            else { p }
-        };
-        (ch(h + 1.0 / 3.0), ch(h), ch(h - 1.0 / 3.0))
-    };
-    let aura = rgb(pet_rgb);
-    let mix = if is_dark { 0.18 } else { 0.13 };
-    let blended = gpui::Rgba::new(
-        (br * (1.0 - mix) + aura.red * mix).clamp(0.0, 1.0),
-        (bg_g * (1.0 - mix) + aura.green * mix).clamp(0.0, 1.0),
-        (bb * (1.0 - mix) + aura.blue * mix).clamp(0.0, 1.0),
-        1.0,
-    );
-    gpui::rgb_to_hsla(blended)
+        0.0
+    }
 }
 
 // Taper the scrim in the gutters so scrolling leaves no line beside the glass.
@@ -301,6 +275,7 @@ impl AgentCockpitApp {
         &self,
         thread: &ChatThread,
         compact: bool,
+        top_pad: f32,
         animate_in: bool,
         anim_seq: u64,
         cx: &mut Context<Self>,
@@ -347,8 +322,8 @@ impl AgentCockpitApp {
             _ => None,
         };
 
-        let side = if compact { 48. } else { 64. };
-        let halo_outer = side + 18.;
+        let side = if compact { 44. } else { 54. };
+        let halo_outer = side + 16.;
         let halo_inner = side + 8.;
         let pet_tip = if is_out {
             crate::i18n::t(
@@ -367,16 +342,60 @@ impl AgentCockpitApp {
             .map(|p| p.short_label(english))
             .collect();
 
+        let header_wash = gpui::linear_gradient(
+            180.,
+            gpui::linear_color_stop(primary.opacity(if is_dark { 0.09 } else { 0.07 }), 0.0),
+            gpui::linear_color_stop(primary.opacity(if is_dark { 0.015 } else { 0.01 }), 1.0),
+        );
+        let hairline_col = if is_dark {
+            gpui::hsla(0., 0., 1., 0.07)
+        } else {
+            gpui::hsla(0., 0., 0., 0.07)
+        };
+        let spotlight = gpui::canvas(
+            |_, _, _| (),
+            move |bounds, _, window, _| {
+                let w = f32::from(bounds.size.width);
+                let h = f32::from(bounds.size.height);
+                if w <= 1.0 || h <= 1.0 {
+                    return;
+                }
+                const STEPS: usize = 10;
+                let total_alpha = if is_dark { 0.14 } else { 0.11 };
+                let step_alpha = total_alpha / STEPS as f32;
+                let cx = f32::from(bounds.origin.x) + w * 0.5;
+                let cy = f32::from(bounds.origin.y) + h * 0.44;
+                let rx = (w * 0.26).clamp(150.0, 320.0);
+                let ry = (h * 0.82).clamp(58.0, 110.0);
+                for i in 0..STEPS {
+                    let frac = 1.0 - (i as f32 / STEPS as f32);
+                    let cur_rx = rx * frac;
+                    let cur_ry = ry * frac;
+                    let rect = gpui::Bounds::new(
+                        gpui::point(px(cx - cur_rx), px(cy - cur_ry)),
+                        gpui::size(px(cur_rx * 2.0), px(cur_ry * 2.0)),
+                    );
+                    let weight = 0.45 + 0.55 * (1.0 - frac);
+                    window.paint_quad(
+                        gpui::PaintQuad::new(rect)
+                            .background(primary.opacity((step_alpha * weight).min(0.06)))
+                            .corner_radii(px(cur_rx.max(cur_ry))),
+                    );
+                }
+            },
+        )
+        .absolute()
+        .inset_0();
+
         let banner = v_flex()
+            .relative()
             .w_full()
             .max_w(ui_px(780.))
             .min_w_0()
             .items_center()
             .justify_center()
             .gap_1p5()
-            .pb_2()
-            .border_b_1()
-            .border_color(primary.opacity(if is_dark { 0.18 } else { 0.14 }))
+            .pb_2p5()
             .child(
                 div()
                     .flex_shrink_0()
@@ -452,11 +471,26 @@ impl AgentCockpitApp {
             );
 
         let wrapped = v_flex()
+            .relative()
             .w_full()
+            .overflow_hidden()
             .items_center()
+            .pt(ui_px(top_pad))
             .px_4()
-            .pb_1()
-            .child(banner);
+            .bg(header_wash)
+            .border_b_1()
+            .border_color(hairline_col)
+            .child(spotlight)
+            .child(banner)
+            .child(
+                // Subtle centered pet-accent highlight along the header hairline.
+                div()
+                    .absolute()
+                    .bottom_0()
+                    .w(ui_px(if compact { 180. } else { 320. }))
+                    .h(px(1.))
+                    .bg(primary.opacity(if is_dark { 0.28 } else { 0.22 })),
+            );
 
         if animate_in {
             crate::theme::motion::tab_switch(wrapped, ("assistant-header-perch", anim_seq))
@@ -599,16 +633,22 @@ impl AgentCockpitApp {
                             .when_some(
                                 active.filter(|th| personal && !th.turns.is_empty()),
                                 |col, thread| {
+                                    let top_pad = if split_peer.is_some() {
+                                        6.
+                                    } else if chat_area_width < 520. {
+                                        44.
+                                    } else {
+                                        16.
+                                    };
                                     col.child(
                                         div()
                                             .relative()
                                             .w_full()
                                             .flex_shrink_0()
-                                            // Keep the perched pet banner cleanly below the floating title bar.
-                                            .pt(ui_px(if split_peer.is_some() { 4. } else { 56. }))
                                             .child(self.render_assistant_open_header(
                                                 thread,
                                                 chat_area_width < 520.,
+                                                top_pad,
                                                 animate_dock_settle,
                                                 anim_seq,
                                                 cx,
@@ -626,25 +666,16 @@ impl AgentCockpitApp {
                                 ))
                             })
                             .child(if let Some(thread) = active.filter(|thread| !thread.turns.is_empty()) {
-                                let pet_top_scrim = if personal
-                                    && self.chat_list_state.scroll_px_offset_for_scrollbar().y.abs() > px(4.)
-                                {
-                                    let is_dark = cx.theme().is_dark();
-                                    let scrim_col = blend_pet_scrim_color(
-                                        bg_opaque,
-                                        self.active_bot().accent_rgb_u32(),
-                                        pal.monochrome,
-                                        is_dark,
-                                    );
-                                    let scrim_alpha = if chat_translucent || self.has_wallpaper() {
-                                        0.72
-                                    } else {
-                                        0.94
-                                    };
-                                    Some(chat_scrim(scrim_col, scrim_alpha, 36., true))
-                                } else {
-                                    None
-                                };
+                                let scrolled_px = f32::from(
+                                    self.chat_list_state.scroll_px_offset_for_scrollbar().y.abs(),
+                                );
+                                let scrim_alpha = assistant_feed_top_scrim_alpha(
+                                    personal,
+                                    scrolled_px,
+                                    chat_translucent || self.has_wallpaper(),
+                                );
+                                let pet_top_scrim = (scrim_alpha > 0.001)
+                                    .then(|| chat_scrim(bg_opaque, scrim_alpha, 24., true));
                                 let feed = self.render_messages_feed(
                                     thread,
                                     left_gutter,
@@ -1378,17 +1409,13 @@ impl AgentCockpitApp {
 
 #[cfg(test)]
 mod scrim_tests {
-    use super::blend_pet_scrim_color;
-    use gpui::rgb;
+    use super::assistant_feed_top_scrim_alpha;
 
     #[test]
-    fn pet_scrim_shifts_toward_pet_accent_and_stays_opaque() {
-        let teal_bg = gpui::rgb_to_hsla(rgb(0x162426));
-        let coral_pet = 0xff8267;
-        let tinted = blend_pet_scrim_color(teal_bg, coral_pet, false, true);
-        let mono = blend_pet_scrim_color(teal_bg, coral_pet, true, true);
-        assert!((tinted.alpha - 1.0).abs() < 1e-4);
-        assert!((mono.alpha - 1.0).abs() < 1e-4);
-        assert_ne!(tinted.hue, mono.hue);
+    fn assistant_feed_top_scrim_only_fades_over_solid_scrolled_canvas() {
+        assert_eq!(assistant_feed_top_scrim_alpha(false, 80.0, false), 0.0);
+        assert_eq!(assistant_feed_top_scrim_alpha(true, 0.0, false), 0.0);
+        assert_eq!(assistant_feed_top_scrim_alpha(true, 80.0, true), 0.0);
+        assert!(assistant_feed_top_scrim_alpha(true, 80.0, false) > 0.8);
     }
 }

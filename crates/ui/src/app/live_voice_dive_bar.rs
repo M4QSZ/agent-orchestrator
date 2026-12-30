@@ -106,11 +106,19 @@ impl AgentCockpitApp {
         }
         let lang = self.ui_language;
         let label = if self.live_voice.config.dry_run {
-            crate::i18n::tr(lang, "Dive In · Dry-Run", "Dive In · Dry-Run")
+            crate::i18n::tr(lang, "Dry-Run", "Dry-Run")
         } else if self.live_voice.config.guide_only {
-            crate::i18n::tr(lang, "Dive In · Guide", "Dive In · Guía")
+            crate::i18n::tr(lang, "Guide", "Guía")
+        } else if self.live_voice.config.dive_in_delegate_to_agent {
+            if self.live_voice.config.dive_in_silent {
+                crate::i18n::tr(lang, "Silent · Agent", "Silencioso · Agente")
+            } else {
+                crate::i18n::tr(lang, "Agent Brain", "Agente")
+            }
+        } else if self.live_voice.config.dive_in_silent {
+            crate::i18n::tr(lang, "Silent · Direct", "Silencioso · Directo")
         } else {
-            "Dive In"
+            crate::i18n::tr(lang, "Direct CUA", "Directo")
         };
         let primary = cx.theme().primary;
         Some(

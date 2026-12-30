@@ -213,18 +213,14 @@ impl AgentCockpitApp {
         }
     }
 
-    pub(in crate::app) fn render_dive_in_extra_rows(
+    pub(in crate::app) fn render_voice_engine_row(
         &self,
         fg: gpui::Hsla,
         muted: gpui::Hsla,
-        is_dark: bool,
         cx: &mut Context<Self>,
     ) -> impl IntoElement {
         let lang = self.ui_language;
-        let dry_run_on = self.live_voice.config.dry_run;
         let cur_backend = self.live_voice.config.backend;
-        let pending_gate = orchestrator_runtime::pc_overlay::pending_confirmation();
-
         let backend_btns = [
             ("lv-backend-gemini", LiveVoiceBackend::GeminiLive, "Gemini"),
             ("lv-backend-openai", LiveVoiceBackend::OpenAiRealtime, "OpenAI"),
@@ -245,9 +241,103 @@ impl AgentCockpitApp {
                 }))
         });
 
+        settings_row(
+            crate::i18n::tr(lang, "Voice Engine", "Motor de voz"),
+            Some(
+                crate::i18n::tr(
+                    lang,
+                    "Gemini Live, OpenAI Realtime, or 100% Local Offline ($0).",
+                    "Gemini Live, OpenAI Realtime o 100% Local Offline ($0).",
+                )
+                .into(),
+            ),
+            h_flex().gap_1().children(backend_btns).into_any_element(),
+            fg,
+            muted,
+        )
+    }
+
+    /// Controles exclusivos de Dive In (Ejecución silenciosa Skydive, Cerebro Agente real,
+    /// Dry-Run, privacidad blackout y puerta de confirmación), mostrados en el modal Dive In.
+    pub(in crate::app) fn render_dive_in_extra_rows(
+        &self,
+        fg: gpui::Hsla,
+        muted: gpui::Hsla,
+        is_dark: bool,
+        cx: &mut Context<Self>,
+    ) -> impl IntoElement {
+        let lang = self.ui_language;
+        let silent_on = self.live_voice.config.dive_in_silent;
+        let delegate_on = self.live_voice.config.dive_in_delegate_to_agent;
+        let dry_run_on = self.live_voice.config.dry_run;
+        let pending_gate = orchestrator_runtime::pc_overlay::pending_confirmation();
+
         v_flex()
             .w_full()
             .gap_2()
+            .child(settings_row(
+                crate::i18n::tr(lang, "Silent Action Mode (Skydive)", "Ejecución silenciosa (Skydive)"),
+                Some(
+                    crate::i18n::tr(
+                        lang,
+                        "Execute actions visually without the AI talking back over speakers.",
+                        "Actúa en pantalla en silencio sin que la IA responda hablando encima.",
+                    )
+                    .into(),
+                ),
+                settings_switch(
+                    "cc-dive-silent",
+                    silent_on,
+                    crate::i18n::tr(lang, "Silent Action Mode", "Ejecución silenciosa"),
+                    is_dark,
+                )
+                .on_click(cx.listener(|this, _, _, cx| {
+                    let next = !this.live_voice.config.dive_in_silent;
+                    this.live_voice.config.dive_in_silent = next;
+                    let _ = live_voice::save_config(&this.live_voice.config);
+                    if this.live_voice.dive_in_active {
+                        this.live_voice.speaker_muted = next;
+                        if let Some(ref h) = this.live_voice.handle {
+                            h.send(LiveVoiceCommand::SetDiveInSilent(next));
+                        }
+                    }
+                    cx.notify();
+                }))
+                .into_any_element(),
+                fg,
+                muted,
+            ))
+            .child(settings_row(
+                crate::i18n::tr(lang, "Brain: Active Chat Agent", "Cerebro: Agente del chat activo"),
+                Some(
+                    crate::i18n::tr(
+                        lang,
+                        "Route voice orders to your real AI (Claude/Codex/Gemini) with UIA context instead of Gemini Live.",
+                        "Enruta órdenes de voz a tu IA real (Claude/Codex/Gemini) con contexto UIA en lugar de Gemini Live.",
+                    )
+                    .into(),
+                ),
+                settings_switch(
+                    "cc-dive-delegate",
+                    delegate_on,
+                    crate::i18n::tr(lang, "Brain: Active Chat Agent", "Cerebro: Agente del chat activo"),
+                    is_dark,
+                )
+                .on_click(cx.listener(|this, _, _, cx| {
+                    let next = !this.live_voice.config.dive_in_delegate_to_agent;
+                    this.live_voice.config.dive_in_delegate_to_agent = next;
+                    let _ = live_voice::save_config(&this.live_voice.config);
+                    if this.live_voice.dive_in_active
+                        && let Some(ref h) = this.live_voice.handle
+                    {
+                        h.send(LiveVoiceCommand::SetDiveInDelegateToAgent(next));
+                    }
+                    cx.notify();
+                }))
+                .into_any_element(),
+                fg,
+                muted,
+            ))
             .child(settings_row(
                 crate::i18n::tr(lang, "Dry-Run Preview", "Simulación Dry-Run"),
                 Some(
@@ -278,20 +368,6 @@ impl AgentCockpitApp {
                 fg,
                 muted,
             ))
-            .child(settings_row(
-                crate::i18n::tr(lang, "Voice Engine", "Motor de voz"),
-                Some(
-                    crate::i18n::tr(
-                        lang,
-                        "Gemini Live, OpenAI Realtime, or 100% Local Offline (Ollama+Whisper).",
-                        "Gemini Live, OpenAI Realtime o 100% Local Offline (Ollama+Whisper).",
-                    )
-                    .into(),
-                ),
-                h_flex().gap_1().children(backend_btns).into_any_element(),
-                fg,
-                muted,
-            ))
             .child(
                 v_flex()
                     .w_full()
@@ -306,7 +382,25 @@ impl AgentCockpitApp {
                                 "Apps ocultas en privacidad (separadas por coma, en negro en visión)",
                             )),
                     )
-                    .child(Input::new(&self.live_voice.blackout_apps_input).small()),
+                    .child(
+                        h_flex()
+                            .w_full()
+                            .gap_1p5()
+                            .child(div().flex_1().min_w_0().child(Input::new(&self.live_voice.blackout_apps_input).small()))
+                            .child(
+                                settings_soft_button(
+                                    "cc-apply-blackout",
+                                    crate::i18n::tr(lang, "Apply", "Aplicar"),
+                                    is_dark,
+                                    fg,
+                                )
+                                .on_click(cx.listener(|this, _, window, cx| {
+                                    this.apply_live_voice_settings_inputs(window, cx);
+                                    let _ = live_voice::save_config(&this.live_voice.config);
+                                    cx.notify();
+                                })),
+                            ),
+                    ),
             )
             .when_some(pending_gate, |col, gate| {
                 col.child(

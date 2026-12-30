@@ -1,3 +1,4 @@
+// cockpit-size: Self-contained Android mobile predictor keeping static bilingual verb/phrase tables cohesive in one object.
 package com.cockpit.mobile
 
 internal enum class SuggestionKind { SLASH, FILE, COMPLETION, FOLLOW_UP }
@@ -263,18 +264,20 @@ internal object ComposerPredictor {
         "prediccion", "texto", "tambien", "sube", "subelo", "arreglalo", "avisas",
         "listo", "ahora", "antes", "despues", "porque", "hacer", "rendimiento",
         "ya", "tu", "yo", "lo", "la", "te", "le", "nos", "ha", "han", "hemos", "sigue",
+        "hola", "gracias", "perfecto", "claro", "genial", "oye", "soy", "era", "son", "porfa",
     )
 
     private val enCues = setOf(
         "fix", "review", "explain", "add", "update", "remove", "delete", "check",
-        "run", "build", "test", "tests", "refactor", "optimize", "debug", "search",
-        "find", "show", "create", "make", "please", "can", "could", "would", "should",
-        "what", "why", "how", "where", "when", "which", "the", "this", "that", "these",
-        "those", "with", "without", "for", "from", "into", "about", "help", "write",
-        "summarize", "continue", "apply", "revert", "commit", "push", "branch", "file",
-        "files", "issue", "changes", "code", "step", "yes", "don't", "doesn't",
-        "it", "she", "is", "are", "am", "was", "were", "been", "have", "had", "still", "already", "just", "never", "tell", "let",
-        "can't", "won't", "it's", "i'm", "let's", "we're", "you", "your", "our",
+        "refactor", "optimize", "search", "find", "show", "create", "make", "please",
+        "can", "could", "would", "should", "what", "why", "how", "where", "when", "which",
+        "the", "this", "that", "these", "those", "with", "without", "for", "from", "into",
+        "about", "help", "write", "summarize", "continue", "file", "files", "changes",
+        "step", "yes", "hi", "hello", "thanks", "sorry", "don't", "doesn't", "didn't",
+        "isn't", "aren't", "wasn't", "weren't", "it", "she", "is", "are", "am", "was",
+        "were", "been", "have", "had", "still", "already", "just", "never", "tell", "let",
+        "can't", "won't", "it's", "i'm", "let's", "we're", "you're", "that's", "there's",
+        "you", "your", "our",
     )
 
     private data class SlashEntry(
@@ -538,17 +541,15 @@ internal object ComposerPredictor {
                 }
             }
 
-            // 2. Mid-sentence bilingual clause continuations (trailing space)
+            // 2. Mid-sentence clause continuations (strict language isolation, no cross-language fallback)
             if (endsWithSpace) {
                 val clauseFolded = foldDiacritics(trimmedLine.trimEnd())
-                val midBanks = if (english) listOf(midClauseEn, midClauseEs) else listOf(midClauseEs, midClauseEn)
-                for (bank in midBanks) {
-                    for ((trig, cont) in bank) {
-                        if (clauseFolded == trig || clauseFolded.endsWith(" $trig")) {
-                            if (seen.add(foldDiacritics(cont))) {
-                                out.add(ComposerSuggestion(cont.take(42), "$draft$cont", SuggestionKind.COMPLETION))
-                                if (out.size >= 4) return out
-                            }
+                val midBank = if (english) midClauseEn else midClauseEs
+                for ((trig, cont) in midBank) {
+                    if (clauseFolded == trig || clauseFolded.endsWith(" $trig")) {
+                        if (seen.add(foldDiacritics(cont))) {
+                            out.add(ComposerSuggestion(cont.take(42), "$draft$cont", SuggestionKind.COMPLETION))
+                            if (out.size >= 4) return out
                         }
                     }
                 }
@@ -564,15 +565,13 @@ internal object ComposerPredictor {
                 }
             }
 
-            // 4. Curated bilingual EN + ES phrases (detected language first)
-            val banks = if (english) listOf(phrasesEn, phrasesEs) else listOf(phrasesEs, phrasesEn)
-            for (bank in banks) {
-                for (phrase in bank) {
-                    val foldedPhrase = foldDiacritics(phrase)
-                    if (phrase.length > trimmedLine.length + 1 && foldedPhrase.startsWith(foldedDraft) && seen.add(foldedPhrase)) {
-                        out.add(ComposerSuggestion(phrase.take(46), prefixBeforeLine + phrase, SuggestionKind.COMPLETION))
-                        if (out.size >= 4) return out
-                    }
+            // 4. Curated phrases strictly matching detected language
+            val phraseBank = if (english) phrasesEn else phrasesEs
+            for (phrase in phraseBank) {
+                val foldedPhrase = foldDiacritics(phrase)
+                if (phrase.length > trimmedLine.length + 1 && foldedPhrase.startsWith(foldedDraft) && seen.add(foldedPhrase)) {
+                    out.add(ComposerSuggestion(phrase.take(46), prefixBeforeLine + phrase, SuggestionKind.COMPLETION))
+                    if (out.size >= 4) return out
                 }
             }
 

@@ -135,12 +135,27 @@ pub fn top_candidates(
     if let Some(pref) = prefix_folded
         && pref.chars().count() >= 2
     {
-        for (idx, word) in store.vocab.iter().enumerate() {
-            if word.len() > pref.len()
-                && word.starts_with(pref)
-                && store.unigrams[idx] >= 2
-            {
-                pool.push(idx as u32);
+        if let Some(p2) = super::store::prefix2_key(pref)
+            && let Some(bucket) = store.prefix2.get(&p2)
+        {
+            for &id in bucket {
+                let idx = id as usize;
+                let word = &store.vocab[idx];
+                if word.len() > pref.len()
+                    && word.starts_with(pref)
+                    && store.unigrams[idx] >= 2
+                {
+                    pool.push(id);
+                }
+            }
+        } else if store.prefix2.is_empty() {
+            for (idx, word) in store.vocab.iter().enumerate() {
+                if word.len() > pref.len()
+                    && word.starts_with(pref)
+                    && store.unigrams[idx] >= 2
+                {
+                    pool.push(idx as u32);
+                }
             }
         }
     }
@@ -156,7 +171,10 @@ pub fn top_candidates(
         })
         .map(|id| (id, prob_next(store, ctx, id, lang)))
         .collect();
-    scored.sort_by(|a, b| b.1.total_cmp(&a.1));
+    scored.sort_by(|a, b| {
+        b.1.total_cmp(&a.1)
+            .then_with(|| store.word_key(a.0).cmp(store.word_key(b.0)))
+    });
     scored.truncate(limit);
     scored
 }

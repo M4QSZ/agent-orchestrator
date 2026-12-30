@@ -24,8 +24,10 @@ pub struct EsVocabIndex {
     words: Vec<String>,
     /// `(folded_word, rank, char_len)` ordenado lexicográficamente por `(folded_word, rank)`.
     by_folded: Vec<(String, u32, u8)>,
-    /// Conjunto `O(1)` de formas plegadas válidas para evitar falsos positivos en autocorrector.
-    known_folded: HashSet<String>,
+    /// Mapa `O(1)` `folded_word -> mejor rank` para pertenencia y comparación de rango bilingüe.
+    rank_by_folded: HashMap<String, u32>,
+    /// Conjunto `O(1)` de formas exactas en minúscula (con tildes tal como figuran en el léxico).
+    known_exact: HashSet<String>,
 }
 
 pub struct EsNgramBank {
@@ -44,9 +46,10 @@ pub fn es_vocab() -> &'static EsVocabIndex {
     static VOCAB: OnceLock<EsVocabIndex> = OnceLock::new();
     VOCAB.get_or_init(|| {
         let text = gunzip_to_string(ES_VOCAB_GZ);
-        let mut words = Vec::with_capacity(40_000);
-        let mut by_folded = Vec::with_capacity(40_000);
-        let mut known_folded = HashSet::with_capacity(40_000);
+        let mut words = Vec::with_capacity(54_000);
+        let mut by_folded = Vec::with_capacity(54_000);
+        let mut rank_by_folded = HashMap::with_capacity(54_000);
+        let mut known_exact = HashSet::with_capacity(54_000);
         for line in text.lines() {
             let w = line.trim();
             if w.is_empty() {
@@ -55,7 +58,8 @@ pub fn es_vocab() -> &'static EsVocabIndex {
             let rank = words.len() as u32;
             let folded = fold_spanish(w);
             let chars = w.chars().count().min(u8::MAX as usize) as u8;
-            known_folded.insert(folded.clone());
+            rank_by_folded.entry(folded.clone()).or_insert(rank);
+            known_exact.insert(w.to_lowercase());
             by_folded.push((folded, rank, chars));
             words.push(w.to_string());
         }
@@ -63,7 +67,8 @@ pub fn es_vocab() -> &'static EsVocabIndex {
         EsVocabIndex {
             words,
             by_folded,
-            known_folded,
+            rank_by_folded,
+            known_exact,
         }
     })
 }
@@ -127,10 +132,45 @@ pub fn ngram_count() -> (usize, usize) {
     (bi, tri)
 }
 
-/// Comprueba en `O(1)` si `folded` pertenece al diccionario español ampliado (~38k palabras).
+/// Comprueba en `O(1)` si `folded` pertenece al diccionario español ampliado (~52k palabras).
 #[inline]
 pub fn is_known_spanish_word(folded: &str) -> bool {
-    es_vocab().known_folded.contains(folded)
+    es_vocab().rank_by_folded.contains_key(folded)
+}
+
+/// Comprueba en `O(1)` si la forma exacta `lower` (respetando tildes) existe en `es_vocab`.
+#[inline]
+pub fn has_exact_spanish_word(lower: &str) -> bool {
+    es_vocab().known_exact.contains(lower)
+}
+
+/// Devuelve el rango de frecuencia `0..N` (`0` = más frecuente) en español, o `None`.
+#[inline]
+pub fn word_rank(folded: &str) -> Option<u32> {
+    es_vocab().rank_by_folded.get(folded).copied()
+}
+
+/// Devuelve la forma canónica más frecuente (con tildes) para una clave plegada.
+#[inline]
+pub fn canonical_word(folded: &str) -> Option<&'static str> {
+    let idx = es_vocab();
+    let &rank = idx.rank_by_folded.get(folded)?;
+    idx.words.get(rank as usize).map(String::as_str)
+}
+
+/// Comprueba en `O(log N)` sin asignaciones si existe al menos una palabra española con `folded_prefix`.
+#[inline]
+pub fn has_prefix(folded_prefix: &str) -> bool {
+    if folded_prefix.is_empty() {
+        return false;
+    }
+    let idx = es_vocab();
+    let start = idx
+        .by_folded
+        .partition_point(|(f, _, _)| f.as_str() < folded_prefix);
+    idx.by_folded
+        .get(start)
+        .is_some_and(|(f, _, _)| f.starts_with(folded_prefix))
 }
 
 /// Devuelve las palabras más frecuentes del diccionario español para autocorrección por distancia 1.

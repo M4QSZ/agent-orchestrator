@@ -251,17 +251,6 @@ pub fn act_on_ui_control_with_confirm(
         return execute_on_resolved_node(&win_title, &node, &act_norm, text, overlay_st.confirm_destructive, confirm);
     }
 
-    // 1) Intenta primero UIA3 / macOS AX en background (solo para `click`/`type` por nombre no-destructivo).
-    if ref_id.is_none()
-        && matches!(act_norm.as_str(), "click" | "type")
-        && !(overlay_st.confirm_destructive && !confirm && is_destructive_target(target, &act_norm))
-        && !is_sensitive_control(control_type.unwrap_or(""), target, "")
-        && let Some(res) =
-            super::try_uia_background_act(window_query, target, control_type, &act_norm, text)
-    {
-        return res;
-    }
-
     let snap = inspect_ui_tree(window_query, 100)?;
     let Some(node) = find_best_ui_node(&snap.nodes, target, control_type).cloned() else {
         return Err(format!(
@@ -334,6 +323,12 @@ fn execute_on_resolved_node(
 
     crate::pc_overlay::begin_pc_action(&label)?;
     crate::pc_overlay::set_cursor_target(node.cx, node.cy, target_rect, act_norm, is_click);
+
+    // Zero-cursor-theft fast path: invoke UIA3 / AX patterns directly on the resolved node
+    // (works for BOTH `#id` refs and names!) while Cockpit's own glowing cursor animates above.
+    if let Some(bg_res) = super::try_uia_background_act_on_node(window_title, node, act_norm, text) {
+        return bg_res;
+    }
 
     match act_norm {
         "hover" | "move" => {

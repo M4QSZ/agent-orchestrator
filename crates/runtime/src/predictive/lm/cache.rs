@@ -205,7 +205,7 @@ impl SessionCache {
             })
             .filter(|(_, _, p)| *p > 1e-4)
             .collect();
-        out.sort_by(|a, b| b.2.total_cmp(&a.2));
+        out.sort_by(|a, b| b.2.total_cmp(&a.2).then_with(|| a.0.cmp(&b.0)));
         out.truncate(limit);
         out
     }

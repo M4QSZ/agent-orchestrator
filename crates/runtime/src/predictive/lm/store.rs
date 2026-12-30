@@ -23,6 +23,8 @@ pub struct NgramStore {
     pub vocab: Vec<String>,
     pub display: Vec<String>,
     pub word_to_id: HashMap<String, u32>,
+    /// Buckets por los 2 primeros bytes de `key` para búsqueda de prefijo `O(bucket)` sin escaneo `O(V)`.
+    pub prefix2: HashMap<u16, Vec<u32>>,
     pub unigrams: Vec<u32>,
     pub cont_left: Vec<u32>,
     pub total_tokens: u64,
@@ -33,6 +35,57 @@ pub struct NgramStore {
     pub backfilled: bool,
     /// Índice en memoria de skip-grams / triggers temáticos (ventana 2..8).
     pub triggers: TriggerIndex,
+}
+
+#[inline]
+pub fn prefix2_key(s: &str) -> Option<u16> {
+    let b = s.as_bytes();
+    (b.len() >= 2).then(|| ((b[0] as u16) << 8) | (b[1] as u16))
+}
+
+#[inline]
+fn is_valid_spanish_accent(c: char) -> bool {
+    matches!(
+        c,
+        'á' | 'é' | 'í' | 'ó' | 'ú' | 'ü' | 'ñ' | 'Á' | 'É' | 'Í' | 'Ó' | 'Ú' | 'Ü' | 'Ñ'
+    )
+}
+
+#[inline]
+fn has_illegal_accent(s: &str) -> bool {
+    s.chars().any(|c| !c.is_ascii() && !is_valid_spanish_accent(c))
+}
+
+#[inline]
+fn is_all_caps_non_acronym(s: &str) -> bool {
+    let mut alpha = 0usize;
+    let mut upper = 0usize;
+    for c in s.chars() {
+        if c.is_alphabetic() {
+            alpha += 1;
+            if c.is_uppercase() {
+                upper += 1;
+            }
+        }
+    }
+    alpha >= 2
+        && upper == alpha
+        && !super::langid::is_known_tech_acronym(&s.to_ascii_lowercase())
+}
+
+/// Limpia tildes ilegales (`pàra`), diacríticos sueltos (`cockpit´`) y ALLCAPS no-acrónimos (`FIX`).
+pub(crate) fn sanitize_display_form(key: &str, display_form: &str) -> String {
+    let cleaned = display_form
+        .trim_matches(|c: char| matches!(c, '´' | '`' | '¨' | '^' | '~'));
+    if cleaned.is_empty() || has_illegal_accent(cleaned) {
+        return crate::predictive::es_lexicon::canonical_word(key)
+            .unwrap_or(key)
+            .to_string();
+    }
+    if is_all_caps_non_acronym(cleaned) {
+        return cleaned.to_lowercase();
+    }
+    cleaned.to_string()
 }
 
 #[inline]
@@ -52,22 +105,49 @@ pub fn hash_triple(w1: u32, w2: u32, w3: u32) -> u64 {
 
 impl NgramStore {
     pub fn intern(&mut self, key: &str, display_form: &str) -> u32 {
+        let safe_disp = sanitize_display_form(key, display_form);
         if let Some(&id) = self.word_to_id.get(key) {
             let cur = &self.display[id as usize];
-            let disp_has_accent = display_form.chars().any(|c| !c.is_ascii());
-            let cur_has_accent = cur.chars().any(|c| !c.is_ascii());
-            if disp_has_accent && !cur_has_accent {
-                self.display[id as usize] = display_form.to_string();
+            let disp_has_es_accent = safe_disp.chars().any(is_valid_spanish_accent);
+            let cur_has_es_accent = cur.chars().any(is_valid_spanish_accent);
+            let cur_corrupt = has_illegal_accent(cur) || is_all_caps_non_acronym(cur);
+            if cur_corrupt {
+                self.display[id as usize] = safe_disp;
+            } else if disp_has_es_accent
+                && !cur_has_es_accent
+                && (crate::predictive::es_lexicon::has_exact_spanish_word(
+                    &safe_disp.to_lowercase(),
+                ) || self.unigrams[id as usize] >= 2)
+            {
+                self.display[id as usize] = safe_disp;
             }
             return id;
         }
         let id = self.vocab.len() as u32;
+        if let Some(p2) = prefix2_key(key) {
+            self.prefix2.entry(p2).or_default().push(id);
+        }
         self.vocab.push(key.to_string());
-        self.display.push(display_form.to_string());
+        self.display.push(safe_disp);
         self.unigrams.push(0);
         self.cont_left.push(0);
         self.word_to_id.insert(key.to_string(), id);
         id
+    }
+
+    /// Sanea formas `display` heredadas en disco (`pàra`, `cockpit´`, `FIX`) y reconstruye `prefix2`.
+    pub fn sanitize_and_reindex(&mut self) {
+        self.prefix2.clear();
+        for id in 0..self.vocab.len() {
+            let key = &self.vocab[id];
+            if let Some(p2) = prefix2_key(key) {
+                self.prefix2.entry(p2).or_default().push(id as u32);
+            }
+            let sanitized = sanitize_display_form(key, &self.display[id]);
+            if sanitized != self.display[id] {
+                self.display[id] = sanitized;
+            }
+        }
     }
 
     pub fn lookup(&self, key: &str) -> Option<u32> {

@@ -23,6 +23,11 @@ pub(super) fn is_non_verb_suffix_trap(fold: &str) -> bool {
             | "aleman" | "capitan" | "volcan" | "iman" | "plan" | "pan" | "gran" | "tan"
             | "mas" | "detras" | "ademas" | "jamas" | "quizas" | "atras" | "compas"
             | "cafe" | "comite" | "bebe" | "pie" | "fe" | "te" | "se" | "de"
+            | "cafeteria" | "panaderia" | "papeleria" | "ferreteria" | "pasteleria" | "pizzeria"
+            | "joyeria" | "peluqueria" | "cerveceria" | "heladeria" | "mensajeria" | "paqueteria"
+            | "loteria" | "tuberia" | "tonteria" | "comisaria" | "notaria" | "maquinaria"
+            | "artilleria" | "caballeria" | "infanteria" | "brujeria" | "groseria" | "porqueria"
+            | "caceria"
     )
 }
 

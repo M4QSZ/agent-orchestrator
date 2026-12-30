@@ -1,6 +1,7 @@
 //! Compact, portable plush-vector pet designs. Both apps and the desktop player
 //! pass `pet_id` across process boundaries, so every companion travels as crisp
 //! procedural vector artwork with zero bitmap/pixel-art sprites.
+// cockpit-size: Plush-vector companion parsing, shading, facial features, and clip rendering share tightly coupled tiny-skia helpers.
 use image::{Rgba, RgbaImage, imageops};
 use tiny_skia::{
     Color, FillRule, GradientStop, LinearGradient, Paint, Path, PathBuilder, Pixmap, Point, Rect,
@@ -561,9 +562,21 @@ impl Simple {
             brow(&mut canvas, cx + spacing - 5., cy - 18.5, cx + spacing + 6., cy - 16.5, 2.4, ink);
         }
 
+        let idle_pose =
+            matches!(beat.action, "idle" | "portrait") || beat.action.starts_with("look-");
+        let canvas_base = (grounded && idle_pose).then(|| {
+            canvas
+                .data()
+                .chunks_exact(128 * 4)
+                .rposition(|row| row.chunks_exact(4).any(|p| p[3] > 0))
+                .map(|y| 127 - y as u32)
+                .unwrap_or(0)
+        });
         let image = pixels(beat.animate(self, canvas));
-        // Use a common baseline across a gesture so a hop remains visible.
-        let base = if grounded
+        // Use a common baseline across a gesture so a hop or smooth idle breath remains visible.
+        let base = if let Some(b) = canvas_base {
+            b
+        } else if grounded
             && matches!(
                 beat.action,
                 "done"
@@ -602,25 +615,40 @@ mod tests;
 pub(super) fn state_spec(pose: &str) -> (usize, u32) {
     match pose {
         "paused" => (1, 1300),
-        "idle" | "portrait" => (6, 165),
-        p if p.starts_with("look-") => (6, 165),
-        "walk" | "climb" => (4, 105),
-        "drag" => (4, 115),
-        "eat" => (4, 185),
-        "pet" => (4, 180),
-        "thinking" => (8, 150),
-        "permission" => (6, 170),
-        "error" => (8, 85),
-        "done" => (10, 90),
-        "sleep" => (4, 650),
-        "dizzy" => (6, 110),
-        "greet" => (6, 135),
-        "hop-sync" => (6, 120),
-        "curious" => (6, 160),
-        "coding" => (6, 220),
-        "creative" => (6, 180),
-        "basic" => (6, 210),
-        _ => (4, 185),
+        "idle" | "portrait" => (16, 75),
+        p if p.starts_with("look-") => (16, 75),
+        "walk" | "climb" => (12, 38),
+        "drag" => (12, 40),
+        "eat" => (14, 52),
+        "pet" => (14, 50),
+        "thinking" => (18, 60),
+        "permission" => (16, 55),
+        "error" => (16, 42),
+        "done" => (20, 44),
+        "sleep" => (16, 140),
+        "dizzy" => (16, 42),
+        "greet" => (16, 48),
+        "hop-sync" => (16, 45),
+        "curious" => (16, 55),
+        "coding" => (18, 65),
+        "creative" => (18, 55),
+        "basic" => (18, 65),
+        _ => (12, 50),
+    }
+}
+
+pub(super) fn frame_delay_ms(pose: &str, i: usize, count: usize) -> u32 {
+    let idle = matches!(pose, "idle" | "portrait") || pose.starts_with("look-");
+    match (pose, i) {
+        ("paused", _) => 1300,
+        ("done", idx) if idx + 1 == count => 1400,
+        // Natural double-blink cadence: calm open hold -> quick blink -> brief open -> second blink -> 12 smooth breathing frames.
+        (_, 0) if idle => 1150,
+        (_, 1) if idle => 80,
+        (_, 2) if idle => 105,
+        (_, 3) if idle => 80,
+        _ if idle => 75,
+        _ => state_spec(pose).1,
     }
 }
 
@@ -632,35 +660,20 @@ pub(super) fn animation(
 ) -> std::sync::Arc<gpui::RenderImage> {
     use std::sync::{Arc, LazyLock, Mutex};
     type Cache = super::cache::Clips<(Simple, &'static str, bool, bool)>;
-    static CLIPS: LazyLock<Mutex<Cache>> = LazyLock::new(|| Mutex::new(Cache::new(16 << 20)));
+    static CLIPS: LazyLock<Mutex<Cache>> = LazyLock::new(|| Mutex::new(Cache::new(32 << 20)));
     let mut clips = CLIPS.lock().unwrap();
     let key = (pet, action, mono, grounded);
     if let Some(pic) = clips.get(&key) {
         return pic;
     }
     let pose = super::canonical_action(action);
-    let (count, delay) = state_spec(pose);
+    let (count, _) = state_spec(pose);
     let frames = (0..count)
         .map(|i| {
             let beat = Beat::new(pose, i, count);
             let (look, blink) = beat.gaze();
-            let idle = matches!(pose, "idle" | "portrait") || pose.starts_with("look-");
-            let lift = if idle { [0, 1, 2, 1, 1, 0][i % 6] } else { 0 };
-            let ms = match (pose, i) {
-                ("paused", _) => 1300,
-                ("sleep", _) => 650,
-                ("walk" | "climb", _) => 105,
-                ("done", 9) => 1800,
-                // Natural double-blink cadence: long open hold -> quick blink -> brief open -> second blink -> gentle breathe.
-                (_, 0) if idle => 1750,
-                (_, 1) if idle => 95,
-                (_, 2) if idle => 140,
-                (_, 3) if idle => 95,
-                (_, 4) if idle => 420,
-                (_, 5) if idle => 360,
-                _ => delay,
-            };
-            let mut rgba = super::orient(pet.pose(look, blink, lift, grounded, beat), action);
+            let ms = frame_delay_ms(pose, i, count);
+            let mut rgba = super::orient(pet.pose(look, blink, 0, grounded, beat), action);
             for p in rgba.pixels_mut() {
                 if mono {
                     let gray =

@@ -6,9 +6,37 @@ use super::continuation_tables::{
 };
 use super::*;
 
+fn continuation_passes_grammar(
+    prior_spans: &[WordSpan<'_>],
+    first_word: &str,
+    effective_es: bool,
+) -> bool {
+    if prior_spans.is_empty() || first_word.is_empty() {
+        return true;
+    }
+    let prev1 = prior_spans[prior_spans.len() - 1].raw;
+    let prev2 = prior_spans.len().checked_sub(2).map(|i| prior_spans[i].raw);
+    if crate::predictive::bilingual_grammar_score(prev2, prev1, first_word) <= -80 {
+        return false;
+    }
+    if prior_spans.len() >= 2 {
+        let prior_refs: Vec<&str> = prior_spans.iter().map(|s| s.raw).collect();
+        let tense_sc = if effective_es {
+            crate::predictive::sentence_tense_coherence(&prior_refs, first_word)
+        } else {
+            crate::predictive::english_sentence_tense_coherence(&prior_refs, first_word)
+        };
+        if tense_sc <= -80 {
+            return false;
+        }
+    }
+    true
+}
+
 fn match_mid_clause_table(
     clause: &str,
     ends_with_space: bool,
+    effective_es: bool,
     table: &[(&str, &str)],
 ) -> Option<(usize, String)> {
     let spans = extract_word_spans(clause);
@@ -27,6 +55,10 @@ fn match_mid_clause_table(
                 .join(" ");
             for &(trigger, cont) in table {
                 if trigger == tail_key {
+                    let first_cont = cont.split_whitespace().next().unwrap_or("");
+                    if !continuation_passes_grammar(&spans, first_cont, effective_es) {
+                        continue;
+                    }
                     let priority = k * 100 + trigger.len();
                     if best.as_ref().is_none_or(|(p, _)| priority > *p) {
                         best = Some((priority, cont.to_string()));
@@ -65,6 +97,10 @@ fn match_mid_clause_table(
                     if cont_folded.starts_with(&last.folded)
                         && cont.chars().count() > last_chars + 1
                     {
+                        let first_cont = cont.split_whitespace().next().unwrap_or("");
+                        if !continuation_passes_grammar(prev_spans, first_cont, effective_es) {
+                            continue;
+                        }
                         let suffix: String = cont.chars().skip(last_chars).collect();
                         if !suffix.is_empty() {
                             let priority = k * 120 + last_chars * 10;
@@ -92,10 +128,15 @@ fn match_mid_clause_table(
                 if tail_chars < 4 {
                     continue;
                 }
+                let before_tail = &spans[..spans.len() - k];
                 for &(trigger, cont) in table {
                     let full = format!("{trigger} {cont}");
                     let full_folded = fold_spanish(&full);
                     if full_folded.starts_with(&tail_key) && full.chars().count() > tail_chars + 2 {
+                        let first_trig = trigger.split_whitespace().next().unwrap_or("");
+                        if !continuation_passes_grammar(before_tail, first_trig, effective_es) {
+                            continue;
+                        }
                         if let Some(trig_rest) = trigger.strip_prefix(&tail_key) {
                             let suffix = if trig_rest.is_empty() {
                                 format!(" {cont}")
@@ -196,7 +237,8 @@ pub fn suggest_bilingual_continuation(
         [MID_CLAUSE_DEV_EN, MID_CLAUSE_GENERAL_EN]
     };
     for table in tables {
-        if let Some((_, suffix)) = match_mid_clause_table(clause, ends_with_space, table)
+        if let Some((_, suffix)) =
+            match_mid_clause_table(clause, ends_with_space, effective_es, table)
             && !suffix.is_empty()
         {
             return Some(suffix);

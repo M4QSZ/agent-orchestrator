@@ -74,6 +74,23 @@ pub fn strip_fenced_code_blocks(text: &str) -> String {
     out
 }
 
+/// Acrónimos técnicos válidos en MAYÚSCULAS que no deben bajarse a minúsculas (`API`, `GPU`, `PR`).
+pub(crate) fn is_known_tech_acronym(lower: &str) -> bool {
+    matches!(
+        lower,
+        "ai" | "ia" | "ui" | "ux" | "pr" | "ci" | "cd" | "qa" | "os" | "db" | "ip" | "id" | "ok"
+            | "gpu" | "cpu" | "ram" | "api" | "sql" | "ssh" | "mcp" | "cli" | "ios" | "apk"
+            | "ipa" | "ota" | "fps" | "lcp" | "tts" | "eof" | "wal" | "lru" | "dns" | "vpn"
+            | "lan" | "url" | "uri" | "sdk" | "lsp" | "dom" | "css" | "svg" | "pdf" | "csv"
+            | "tsv" | "png" | "jpg" | "mp4" | "wav" | "aaa" | "ipc" | "jwt" | "ssr" | "pwa"
+            | "ast" | "tcp" | "udp" | "tls" | "ssl" | "llm" | "slm" | "rag" | "ocr" | "stt"
+            | "nlp" | "pbr" | "lod" | "hdr" | "rgb" | "dpi" | "hud" | "ksr" | "es" | "en"
+            | "http" | "https" | "html" | "json" | "toml" | "yaml" | "wasm" | "simd" | "llvm"
+            | "wgpu" | "wgsl" | "dx12" | "cuda" | "uuid" | "crud" | "cors" | "grpc" | "rest"
+            | "utf8"
+    )
+}
+
 /// Extrae tokens de palabra válidos para el LM preservando el texto de display.
 pub fn tokenize_sentence(sentence: &str, lang: Lang) -> Vec<(String, String)> {
     let mut out = Vec::new();
@@ -85,7 +102,7 @@ pub fn tokenize_sentence(sentence: &str, lang: Lang) -> Vec<(String, String)> {
             matches!(
                 c,
                 ',' | ';' | ':' | '"' | '(' | ')' | '[' | ']' | '{' | '}' | '<' | '>' | '`' | '*'
-                    | '¿' | '¡' | '?' | '!' | '.'
+                    | '¿' | '¡' | '?' | '!' | '.' | '´' | '¨' | '^' | '~'
             )
         });
         let char_len = clean.chars().count();
@@ -99,9 +116,11 @@ pub fn tokenize_sentence(sentence: &str, lang: Lang) -> Vec<(String, String)> {
         if key.is_empty() {
             continue;
         }
-        let is_all_upper = clean.chars().filter(|c| c.is_alphabetic()).all(char::is_uppercase);
-        let display = if is_all_upper && char_len > 4 {
-            key.clone()
+        let alpha_count = clean.chars().filter(|c| c.is_alphabetic()).count();
+        let is_all_upper =
+            alpha_count >= 2 && clean.chars().filter(|c| c.is_alphabetic()).all(char::is_uppercase);
+        let display = if is_all_upper && !is_known_tech_acronym(&clean.to_ascii_lowercase()) {
+            clean.to_lowercase()
         } else {
             clean.to_string()
         };

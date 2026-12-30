@@ -7,6 +7,13 @@ static DPI_INIT: Once = Once::new();
 
 #[repr(C)]
 #[derive(Default, Clone, Copy)]
+pub(super) struct Point {
+    pub x: i32,
+    pub y: i32,
+}
+
+#[repr(C)]
+#[derive(Default, Clone, Copy)]
 pub(super) struct Rect {
     pub left: i32,
     pub top: i32,
@@ -176,6 +183,8 @@ unsafe extern "system" {
         dw_flags: u32,
     ) -> *mut c_void;
     pub(super) fn SendInput(c_inputs: u32, p_inputs: *const Input, cb_size: i32) -> u32;
+    pub(super) fn GetCursorPos(lp_point: *mut Point) -> i32;
+    pub(super) fn SetCursorPos(x: i32, y: i32) -> i32;
 }
 
 #[link(name = "kernel32")]

@@ -1,5 +1,28 @@
 use super::*;
 
+pub(super) fn suffix_has_noise_or_typo(suffix: &str, phrase_count: u32) -> bool {
+    for raw in suffix.split_whitespace() {
+        if raw.starts_with('/')
+            && raw.len() >= 2
+            && !raw.contains('.')
+            && raw[1..]
+                .chars()
+                .all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_')
+        {
+            return true;
+        }
+        let clean = clean_word_token(raw);
+        if phrase_count < 3
+            && clean.chars().count() >= 5
+            && clean.chars().all(char::is_alphabetic)
+            && crate::predictive::is_likely_typo(clean, phrase_count)
+        {
+            return true;
+        }
+    }
+    false
+}
+
 fn extract_continuation_suffix(
     text: &str,
     span: &WordSpan<'_>,
@@ -7,26 +30,35 @@ fn extract_continuation_suffix(
     last_match: WordMatch,
     ends_with_space: bool,
 ) -> Option<String> {
-    if !ends_with_space && matches!(last_match, WordMatch::Prefix) {
+    let candidate = if !ends_with_space && matches!(last_match, WordMatch::Prefix) {
         let q_chars = last_q_folded.chars().count();
         let word_rest: String = span.raw.chars().skip(q_chars).collect();
         let tail = text.get(span.end_byte..).unwrap_or("");
         let combined = format!("{word_rest}{tail}");
-        return (combined.trim().chars().count() >= 2).then_some(combined);
-    }
-    let tail = text.get(span.end_byte..).unwrap_or("");
-    if tail.trim().chars().count() < 3 {
+        if combined.trim().chars().count() < 2 {
+            return None;
+        }
+        combined
+    } else {
+        let tail = text.get(span.end_byte..).unwrap_or("");
+        if tail.trim().chars().count() < 3 {
+            return None;
+        }
+        if ends_with_space {
+            tail.trim_start().to_string()
+        } else if tail.starts_with(char::is_whitespace)
+            || tail.starts_with([',', '.', ';', ':', '?', '!'])
+        {
+            tail.to_string()
+        } else {
+            format!(" {tail}")
+        }
+    };
+    let tail_check = text.get(span.end_byte..).unwrap_or("");
+    if suffix_has_noise_or_typo(tail_check, 1) {
         return None;
     }
-    if ends_with_space {
-        Some(tail.trim_start().to_string())
-    } else if tail.starts_with(char::is_whitespace)
-        || tail.starts_with([',', '.', ';', ':', '?', '!'])
-    {
-        Some(tail.to_string())
-    } else {
-        Some(format!(" {tail}"))
-    }
+    Some(candidate)
 }
 
 /// Busca una continuación natural en una lista de frases `(texto, puntaje_base)` tolerando:

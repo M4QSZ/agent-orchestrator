@@ -561,8 +561,8 @@ impl Render for AgentCockpitApp {
         let active_is_assistant_bot = self
             .active_thread_ref()
             .is_some_and(|t| t.is_assistant_bot);
-        // Assistant chats keep the pet perched header above the scroll area and paint
-        // their own pet-tinted scrim directly beneath the pet instead of cutting the top aura.
+        // Assistant chats keep a dedicated companion header above the scroll area,
+        // so the workspace-top titlebar scrim is not needed over the pet perch.
         let chat_scrolled_from_top = has_chat_bottom_fade
             && !active_is_assistant_bot
             && self.split_thread.is_none()
@@ -864,13 +864,15 @@ impl Render for AgentCockpitApp {
         } else {
             rgba(0x00000022)
         };
+        // Paint the full-window pet aura only on the empty welcome hero; active pet chats
+        // keep a crisp canvas and confine the pet glow cleanly to their companion header stage.
         let assistant_aura_empty = self
             .project_hub_dir
             .is_none()
             .then(|| self.active_thread_ref())
             .flatten()
-            .filter(|t| t.is_assistant_bot)
-            .map(|t| t.turns.is_empty());
+            .filter(|t| t.is_assistant_bot && t.turns.is_empty())
+            .map(|_| true);
         let body = div()
             .relative()
             .size_full()

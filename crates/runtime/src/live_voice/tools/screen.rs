@@ -12,7 +12,13 @@ pub(super) fn execute_pc_screenshot(
                 tool: "pc_screenshot".into(),
                 summary: format!("Captured desktop frame ({} KB)", bytes / 1024),
             });
-            json!({ "ok": true, "message": "Fresh privacy-masked desktop frame streamed to vision input." })
+            let (sx, sy, sw, sh) = pc_control::screen_bounds();
+            json!({
+                "ok": true,
+                "screen_bounds": { "x": sx, "y": sy, "width": sw, "height": sh },
+                "coord_space": "normalized_1000",
+                "message": "Fresh privacy-masked desktop frame streamed to vision input. Use coord_space='normalized_1000' (0..1000) for pc_mouse."
+            })
         }
         Ok(None) => json!({
             "ok": false,
@@ -121,9 +127,11 @@ pub(super) fn execute_pc_inspect(args: &Value, ev_tx: &flume::Sender<LiveVoiceEv
                     if used_ocr { " + OCR" } else { "" }
                 ),
             });
+            let (sx, sy, sw, sh) = pc_control::screen_bounds();
             json!({
                 "ok": true,
                 "window": snap.window_title,
+                "screen_bounds": { "x": sx, "y": sy, "width": sw, "height": sh },
                 "windows": windows,
                 "controls": controls,
                 "ocr_fallback": used_ocr,

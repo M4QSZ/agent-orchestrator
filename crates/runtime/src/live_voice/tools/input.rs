@@ -46,6 +46,23 @@ pub(super) fn execute_pc_keyboard(args: &Value, ev_tx: &flume::Sender<LiveVoiceE
     }
 }
 
+pub(crate) fn resolve_mouse_coords(args: &Value, bounds: (i32, i32, i32, i32)) -> (i32, i32) {
+    let raw_x = args.get("x").and_then(Value::as_f64).unwrap_or(0.0);
+    let raw_y = args.get("y").and_then(Value::as_f64).unwrap_or(0.0);
+    let space = args
+        .get("coord_space")
+        .and_then(Value::as_str)
+        .unwrap_or("normalized_1000")
+        .trim()
+        .to_ascii_lowercase();
+    if space == "pixels" || space == "px" || space == "screen" {
+        (raw_x.round() as i32, raw_y.round() as i32)
+    } else {
+        let (sx, sy, sw, sh) = bounds;
+        pc_control::map_normalized_1000_to_screen(raw_x, raw_y, sx, sy, sw, sh)
+    }
+}
+
 pub(super) fn execute_pc_mouse(args: &Value, ev_tx: &flume::Sender<LiveVoiceEvent>) -> Value {
     let act = match args.get("action").and_then(Value::as_str).unwrap_or("click") {
         "move" => MouseAction::Move,
@@ -54,8 +71,8 @@ pub(super) fn execute_pc_mouse(args: &Value, ev_tx: &flume::Sender<LiveVoiceEven
         "scroll" => MouseAction::Scroll,
         _ => MouseAction::Click,
     };
-    let x = args.get("x").and_then(Value::as_i64).unwrap_or(0) as i32;
-    let y = args.get("y").and_then(Value::as_i64).unwrap_or(0) as i32;
+    let bounds = pc_control::screen_bounds();
+    let (x, y) = resolve_mouse_coords(args, bounds);
     let delta = args.get("scroll_delta").and_then(Value::as_i64).unwrap_or(-4) as i32;
     match pc_control::mouse_action(act, x, y, None, None, delta) {
         Ok(()) => {
@@ -63,7 +80,7 @@ pub(super) fn execute_pc_mouse(args: &Value, ev_tx: &flume::Sender<LiveVoiceEven
                 tool: "pc_mouse".into(),
                 summary: format!("{act:?} ({x}, {y})"),
             });
-            json!({ "ok": true })
+            json!({ "ok": true, "screen_xy": [x, y] })
         }
         Err(e) => json!({ "ok": false, "error": e }),
     }

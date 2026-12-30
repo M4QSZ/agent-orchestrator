@@ -8,6 +8,7 @@
 
 pub mod audio;
 pub mod config;
+pub mod dive_router;
 pub mod local_offline;
 pub mod openai_realtime;
 pub mod protocol;
@@ -110,6 +111,13 @@ pub struct LiveVoiceConfig {
     /// Modo Dry-Run (previsualiza cursor/objetivos sin inyectar clics ni teclado).
     #[serde(default)]
     pub dry_run: bool,
+    /// Modo Dive In silencioso estilo Skydive: no responde hablando por altavoces, solo actúa en pantalla.
+    #[serde(default = "default_true")]
+    pub dive_in_silent: bool,
+    /// Enruta las órdenes complejas de Dive In al agente inteligente activo de Cockpit (Claude/Codex/Gemini)
+    /// en lugar de dejar que el modelo de voz improvise clics.
+    #[serde(default = "default_true")]
+    pub dive_in_delegate_to_agent: bool,
     /// Apps o títulos de ventana adicionales a enmascarar en negro antes de capturar pantalla.
     #[serde(default)]
     pub privacy_blackout_apps: Vec<String>,
@@ -163,6 +171,8 @@ impl Default for LiveVoiceConfig {
             screen_vision_enabled: true,
             guide_only: false,
             dry_run: false,
+            dive_in_silent: true,
+            dive_in_delegate_to_agent: true,
             privacy_blackout_apps: Vec::new(),
         }
     }
@@ -204,6 +214,8 @@ pub enum LiveVoiceCommand {
     SetScreenVision(bool),
     SetGuideOnly(bool),
     SetDryRun(bool),
+    SetDiveInSilent(bool),
+    SetDiveInDelegateToAgent(bool),
     SetBlackoutApps(Vec<String>),
     /// Reanuda explícitamente el control de escritorio tras pausa humana o freno `Esc`.
     ResumePcControl,

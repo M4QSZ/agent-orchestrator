@@ -21,5 +21,5 @@ pub use audio::{
 pub use model::{
     BAND_COUNT, MAX_BUCKETS, RenderedBar, SlotKind, TimelineConfig, TimelineFrame,
     TimelineFrameInput, TimelineSlotInput, TimelineStyle, VoiceActivity,
-    is_audio_attachment_name, slot_for_exchange,
+    is_audio_attachment_name, slot_for_exchange, slot_pitch_for,
 };

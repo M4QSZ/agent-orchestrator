@@ -91,3 +91,18 @@ pub fn map_image_to_screen(
     let sy = scr_y + ((y / ih) * scr_h.max(1) as f64).round() as i32;
     (sx, sy)
 }
+
+/// Convierte coordenadas normalizadas en grilla `0..=1000` (estándar CUA) a píxeles físicos
+/// del escritorio virtual `(scr_x, scr_y, scr_w, scr_h)`.
+pub fn map_normalized_1000_to_screen(
+    nx: f64,
+    ny: f64,
+    scr_x: i32,
+    scr_y: i32,
+    scr_w: i32,
+    scr_h: i32,
+) -> (i32, i32) {
+    let cx = nx.clamp(0.0, 1000.0);
+    let cy = ny.clamp(0.0, 1000.0);
+    map_image_to_screen(cx, cy, 1000, 1000, scr_x, scr_y, scr_w, scr_h)
+}

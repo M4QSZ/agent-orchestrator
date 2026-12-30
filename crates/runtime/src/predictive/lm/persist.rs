@@ -82,6 +82,7 @@ pub fn load_store_in(base_dir: &Path, lang: Lang) -> Option<NgramStore> {
         vocab: Vec::with_capacity(vocab_len),
         display: Vec::with_capacity(vocab_len),
         word_to_id: HashMap::with_capacity(vocab_len),
+        prefix2: HashMap::with_capacity(vocab_len / 4 + 16),
         unigrams: Vec::with_capacity(vocab_len),
         cont_left: Vec::with_capacity(vocab_len),
         total_tokens,
@@ -106,6 +107,7 @@ pub fn load_store_in(base_dir: &Path, lang: Lang) -> Option<NgramStore> {
     store.bigrams = take_map_u32(&mut cur)?;
     store.trigrams = take_map_u64(&mut cur)?;
     store.fourgrams = take_map_u64(&mut cur)?;
+    store.sanitize_and_reindex();
     Some(store)
 }
 

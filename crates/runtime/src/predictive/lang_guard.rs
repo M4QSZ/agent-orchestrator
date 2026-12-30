@@ -68,11 +68,16 @@ pub fn is_english_only_prose_word(word: &str) -> bool {
     if is_strong_en_prose(&low) {
         return true;
     }
-    if es_lexicon::is_known_spanish_word(&low) {
-        return false;
-    }
-    if en_lexicon::is_known_english_word(&low) {
-        return true;
+    match (en_lexicon::word_rank(&low), es_lexicon::word_rank(&low)) {
+        (Some(_), None) => return true,
+        (Some(r_en), Some(r_es)) => {
+            if r_en < 5_000 && r_es > r_en.saturating_mul(4) {
+                return true;
+            }
+            return false;
+        }
+        (None, Some(_)) => return false,
+        (None, None) => {}
     }
     (low.len() >= 5 && low.ends_with("ing"))
         || (low.len() >= 6 && (low.ends_with("tion") || low.ends_with("ness") || low.ends_with("ment")))
@@ -106,11 +111,16 @@ pub fn is_spanish_only_prose_word(word: &str) -> bool {
     if is_strong_es_prose(&low) {
         return true;
     }
-    if en_lexicon::is_known_english_word(&low) {
-        return false;
-    }
-    if es_lexicon::is_known_spanish_word(&low) {
-        return true;
+    match (es_lexicon::word_rank(&low), en_lexicon::word_rank(&low)) {
+        (Some(_), None) => return true,
+        (Some(r_es), Some(r_en)) => {
+            if r_es < 5_000 && r_en > r_es.saturating_mul(4) {
+                return true;
+            }
+            return false;
+        }
+        (None, Some(_)) => return false,
+        (None, None) => {}
     }
     (low.len() >= 6 && (low.ends_with("ando") || low.ends_with("iendo") || low.ends_with("cion")))
         || (low.len() >= 7 && low.ends_with("miento"))

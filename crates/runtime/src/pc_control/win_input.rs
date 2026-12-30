@@ -3,12 +3,32 @@
 use super::hotkeys::parse_hotkey_vks;
 use super::types::MouseAction;
 use super::win_ffi::{
-    INPUT_KEYBOARD, INPUT_MOUSE, Input, InputUnion, KEYEVENTF_KEYUP, KEYEVENTF_UNICODE, KeybdInput,
-    MOUSEEVENTF_ABSOLUTE, MOUSEEVENTF_LEFTDOWN, MOUSEEVENTF_LEFTUP, MOUSEEVENTF_MOVE,
-    MOUSEEVENTF_RIGHTDOWN, MOUSEEVENTF_RIGHTUP, MOUSEEVENTF_VIRTUALDESK, MOUSEEVENTF_WHEEL,
-    MouseInput, SendInput, ensure_dpi_aware, virtual_bounds,
+    GetCursorPos, INPUT_KEYBOARD, INPUT_MOUSE, Input, InputUnion, KEYEVENTF_KEYUP,
+    KEYEVENTF_UNICODE, KeybdInput, MOUSEEVENTF_ABSOLUTE, MOUSEEVENTF_LEFTDOWN, MOUSEEVENTF_LEFTUP,
+    MOUSEEVENTF_MOVE, MOUSEEVENTF_RIGHTDOWN, MOUSEEVENTF_RIGHTUP, MOUSEEVENTF_VIRTUALDESK,
+    MOUSEEVENTF_WHEEL, MouseInput, Point, SendInput, SetCursorPos, ensure_dpi_aware,
+    virtual_bounds,
 };
 use super::win_windows::slip_cockpit_behind_target_at;
+
+fn save_physical_cursor() -> Option<Point> {
+    let mut pt = Point::default();
+    if unsafe { GetCursorPos(&mut pt) } != 0 {
+        Some(pt)
+    } else {
+        None
+    }
+}
+
+fn restore_physical_cursor(orig: Option<Point>) {
+    if let Some(pt) = orig {
+        std::thread::sleep(std::time::Duration::from_millis(20));
+        crate::pc_overlay::mark_synthetic_input_window(120);
+        unsafe {
+            let _ = SetCursorPos(pt.x, pt.y);
+        }
+    }
+}
 
 fn normalize_abs(x: i32, y: i32) -> (i32, i32) {
     let (vx, vy, vw, vh) = virtual_bounds();
@@ -18,6 +38,7 @@ fn normalize_abs(x: i32, y: i32) -> (i32, i32) {
 }
 
 fn send_inputs(inputs: &[Input]) {
+    crate::pc_overlay::mark_synthetic_input_window(120);
     unsafe {
         SendInput(
             inputs.len() as u32,
@@ -43,7 +64,8 @@ fn mouse_event(flags: u32, dx: i32, dy: i32, mouse_data: u32) -> Input {
     }
 }
 
-/// Ejecuta acciones de ratón con protección de overlay y deslizamiento de Cockpit fuera del objetivo.
+/// Ejecuta acciones de ratón animando el cursor virtual propio de Cockpit y restaurando al instante
+/// el puntero físico del usuario (`GetCursorPos`/`SetCursorPos`) para no secuestrar su ratón.
 pub(super) fn mouse_action(
     action: MouseAction,
     x: i32,
@@ -64,7 +86,13 @@ pub(super) fn mouse_action(
     crate::pc_overlay::set_cursor_target(x, y, None, action_tag, is_click);
     ensure_dpi_aware();
     slip_cockpit_behind_target_at(x, y);
-    crate::pc_overlay::check_not_aborted()?;
+    crate::pc_overlay::wait_if_user_yielding(1_200)?;
+    let _fg_guard = crate::pc_overlay::begin_foreground_input_guard();
+    let orig_cursor = if action != MouseAction::Move {
+        save_physical_cursor()
+    } else {
+        None
+    };
     let (ax, ay) = normalize_abs(x, y);
     let mv = MOUSEEVENTF_MOVE | MOUSEEVENTF_ABSOLUTE | MOUSEEVENTF_VIRTUALDESK;
 
@@ -96,6 +124,7 @@ pub(super) fn mouse_action(
             std::thread::sleep(std::time::Duration::from_millis(40));
             if crate::pc_overlay::check_not_aborted().is_err() {
                 send_inputs(&[mouse_event(MOUSEEVENTF_LEFTUP, 0, 0, 0)]);
+                restore_physical_cursor(orig_cursor);
                 return crate::pc_overlay::check_not_aborted();
             }
             send_inputs(&[
@@ -111,6 +140,7 @@ pub(super) fn mouse_action(
             ]);
         }
     }
+    restore_physical_cursor(orig_cursor);
     Ok(())
 }
 

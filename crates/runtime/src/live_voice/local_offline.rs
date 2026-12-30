@@ -199,10 +199,12 @@ pub(super) async fn run_local_offline_session(
 ) {
     let (mic_tx, mic_rx) = flume::bounded(64);
     let initial_mic_on = initial_ctx.auto_open_mic || cfg.mode == LiveVoiceMode::Continuous;
+    let initial_dive = initial_ctx.pc_control_enabled;
     let audio = AudioEngine::start(mic_tx, initial_mic_on, cfg.speaker_echo_guard).ok();
     let shared_ctx = Arc::new(Mutex::new(initial_ctx));
     let cache = Arc::new(RecentReflexCache::new());
     let mut mic_active = initial_mic_on;
+    pc_overlay::set_voice_cursor_pulse(initial_dive && mic_active);
     let mut utterance = Utterance::default();
     let default_base = default_ollama_url();
     let base = nonempty(&cfg.ollama_url, &default_base);
@@ -220,9 +222,12 @@ pub(super) async fn run_local_offline_session(
         .stream()
         .then(|text| ollama_turn(&endpoint, model, text, &shared_ctx, &cache, &ev_tx));
     tokio::pin!(transcripts, turns);
-    let _ = ev_tx.send(LiveVoiceEvent::Notice(format!(
-        "Local Offline ready (Ollama: {model})"
-    )));
+    let ready_msg = if initial_dive && cfg.dive_in_delegate_to_agent {
+        "Dive In Local ready (Whisper → Active Agent)".to_string()
+    } else {
+        format!("Local Offline ready (Ollama: {model})")
+    };
+    let _ = ev_tx.send(LiveVoiceEvent::Notice(ready_msg));
     let _ = ev_tx.send(LiveVoiceEvent::StateChanged(LiveVoiceState::Listening));
 
     loop {
@@ -234,17 +239,22 @@ pub(super) async fn run_local_offline_session(
                 Ok(LiveVoiceCommand::SetMicActive(on)) => {
                     mic_active = on;
                     if let Some(a) = &audio { a.set_mic_enabled(on); }
+                    let pc_ok = shared_ctx.lock().is_ok_and(|g| g.pc_control_enabled);
+                    pc_overlay::set_voice_cursor_pulse(pc_ok && on);
                     flush = !on;
                 }
                 Ok(LiveVoiceCommand::SetMode(mode)) => {
                     cfg.mode = mode;
                     mic_active = mode == LiveVoiceMode::Continuous;
                     if let Some(a) = &audio { a.set_mic_enabled(mic_active); }
+                    let pc_ok = shared_ctx.lock().is_ok_and(|g| g.pc_control_enabled);
+                    pc_overlay::set_voice_cursor_pulse(pc_ok && mic_active);
                     flush = true;
                 }
                 Ok(LiveVoiceCommand::SetComputerControl(on)) => {
                     cfg.voice_computer_control = on;
                     if let Ok(mut ctx) = shared_ctx.lock() { ctx.pc_control_enabled = on; }
+                    pc_overlay::set_voice_cursor_pulse(on && mic_active);
                 }
                 Ok(LiveVoiceCommand::UpdateContext(next)) => {
                     if let Ok(mut ctx) = shared_ctx.lock() { *ctx = *next; }
@@ -263,6 +273,8 @@ pub(super) async fn run_local_offline_session(
                     cfg.dry_run = on;
                     pc_overlay::set_dry_run(on);
                 }
+                Ok(LiveVoiceCommand::SetDiveInSilent(on)) => cfg.dive_in_silent = on,
+                Ok(LiveVoiceCommand::SetDiveInDelegateToAgent(on)) => cfg.dive_in_delegate_to_agent = on,
                 Ok(LiveVoiceCommand::SetBlackoutApps(apps)) => super::screen_stream::set_custom_blackout_apps(apps),
                 Ok(LiveVoiceCommand::SetSpeakerMuted(m)) => if let Some(a) = &audio { a.set_speaker_muted(m); },
                 Ok(LiveVoiceCommand::SetEchoGuard(g)) => if let Some(a) = &audio { a.set_echo_guard(g); },
@@ -291,12 +303,31 @@ pub(super) async fn run_local_offline_session(
         if let Some(text) = input.as_deref().map(str::trim).filter(|s| !s.is_empty()) {
             let _ = ev_tx.send(LiveVoiceEvent::InputTranscript(text.into()));
             let enabled = shared_ctx.lock().is_ok_and(|g| g.pc_control_enabled);
-            if !start_reflex(text, &cfg, enabled, &cache, &ev_tx)
-                && turn_tx.try_send(text.to_owned()).is_err()
+            if start_reflex(text, &cfg, enabled, &cache, &ev_tx) {
+                continue;
+            }
+            if enabled
+                && cfg.dive_in_delegate_to_agent
+                && super::dive_router::should_route_to_agent(text)
             {
+                let ctx_c = shared_ctx.clone();
+                let ev_c = ev_tx.clone();
+                let (guide, dry, u) = (cfg.guide_only, cfg.dry_run, text.to_owned());
+                tokio::task::spawn_blocking(move || {
+                    if let Err(err) =
+                        super::dive_router::dispatch_dive_in_command(&u, &ctx_c, guide, dry, &ev_c)
+                    {
+                        let _ = ev_c.send(LiveVoiceEvent::Notice(err));
+                    }
+                });
+            } else if turn_tx.try_send(text.to_owned()).is_err() {
                 let _ = ev_tx.send(LiveVoiceEvent::Error("Ollama queue full".into()));
             }
         }
+    }
+    pc_overlay::set_voice_cursor_pulse(false);
+    if initial_dive {
+        pc_overlay::notify_stop_pc_control(false);
     }
     let _ = ev_tx.send(LiveVoiceEvent::StateChanged(LiveVoiceState::Disconnected));
 }

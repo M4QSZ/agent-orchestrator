@@ -16,7 +16,10 @@ mod tense_verbs;
 mod tests;
 mod typos;
 
-pub use clauses::{extract_reusable_clauses, truncate_ghost_to_clause};
+pub use clauses::{
+    extract_reusable_clauses, is_dangling_ghost_word, trim_dangling_ghost_end,
+    truncate_ghost_to_clause,
+};
 pub use english::english_grammar_score;
 pub use english_tense::english_sentence_tense_coherence;
 pub use tense::sentence_tense_coherence;
@@ -101,6 +104,28 @@ pub(crate) fn strip_opening_punct(tok: &str) -> &str {
     })
 }
 
+/// Determina si `esta` (sin tilde) actúa como verbo `está` según la palabra previa `prev2`
+/// (negación, adverbio, clítico o sujeto masculino singular; nunca preposición ni `None`).
+pub(crate) fn is_esta_verb_context(prev2: Option<&str>) -> bool {
+    let Some(p2_raw) = prev2 else {
+        return false;
+    };
+    let p2_clean = strip_opening_punct(p2_raw.trim());
+    let p2_low = p2_clean.to_lowercase();
+    let p2_fold = fold_spanish(&p2_low);
+    if matches!(
+        p2_fold.as_str(),
+        "no" | "ya" | "todavia" | "aun" | "se" | "que" | "porque" | "como" | "donde" | "cuando"
+            | "ahora" | "siempre" | "nunca" | "tampoco" | "tambien" | "solo" | "aqui" | "ahi"
+            | "alli" | "todo" | "esto" | "eso" | "algo" | "nada" | "pero" | "si" | "aunque"
+            | "mientras" | "ademas"
+    ) {
+        return true;
+    }
+    lookup_lexicon_morph(&p2_fold, &p2_low)
+        .is_some_and(|m| m.pos == WordPos::Noun && m.gender == Some(Gender::Masc) && m.number == Some(Number::Sg))
+}
+
 pub fn spanish_grammar_score(prev2: Option<&str>, prev1: &str, candidate: &str) -> i32 {
     let has_es_open_punct =
         has_spanish_open_punct(prev1) || prev2.is_some_and(has_spanish_open_punct);
@@ -142,21 +167,63 @@ pub fn spanish_grammar_score(prev2: Option<&str>, prev1: &str, candidate: &str) 
         && let Some(p2) = prev2
     {
         let p2_fold = fold_spanish(&p2.to_lowercase());
-        if matches!(
+        let is_strict_subj = matches!(
             p2_fold.as_str(),
             "para" | "quiero" | "quieres" | "quiere" | "queremos" | "necesito" | "necesitas"
                 | "necesita" | "espero" | "esperas" | "espera" | "sin" | "dudo" | "ojala"
                 | "evitar" | "conviene" | "importa" | "basta" | "falta" | "pena" | "puede"
                 | "mejor" | "posible" | "probable" | "necesario" | "importante" | "antes"
                 | "despues" | "menos" | "hasta"
-        ) {
+        );
+        if is_strict_subj {
+            if morph.pos == WordPos::VerbSubj {
+                return 50;
+            }
+            if morph.pos == WordPos::CliticOrAdv {
+                return 15;
+            }
+            if morph.pos == WordPos::VerbInf {
+                return -110;
+            }
+            if matches!(morph.pos, WordPos::VerbIndicative | WordPos::VerbImperative)
+                || crate::predictive::morphology::is_es_indicative_or_imperative(&cand_fold)
+            {
+                return -105;
+            }
+            return 0;
+        }
+        if p2_fold == "de" {
             return match morph.pos {
-                WordPos::VerbSubj => 50,
+                WordPos::VerbSubj => 45,
                 WordPos::CliticOrAdv => 15,
                 WordPos::VerbInf => -110,
                 _ => 0,
             };
         }
+    }
+
+    // 3b. Desambiguación de `esta` sin tilde cuando `prev2` indica verbo (`no esta func`, `se esta corr`, `servidor esta corr`).
+    if p1_low == "esta" && is_esta_verb_context(prev2) {
+        if cand_fold == "a" || morph.pos == WordPos::CliticOrAdv {
+            return 0;
+        }
+        if morph.pos == WordPos::VerbGerund {
+            return 55;
+        }
+        if morph.pos == WordPos::VerbParticiple
+            || crate::predictive::morphology::is_es_participle(&cand_low)
+        {
+            return 30;
+        }
+        if matches!(
+            morph.pos,
+            WordPos::VerbInf | WordPos::VerbIndicative | WordPos::VerbImperative
+        ) || crate::predictive::morphology::is_es_indicative_or_imperative(&cand_fold)
+        {
+            return -120;
+        }
+        // Permite `no esta pantalla` / `que esta funcion` sin penalizar ni aplastar gerundios (+55).
+        return 0;
     }
 
     // 4. Concordancia de determinantes (artículos / demostrativos / cuantificadores).
@@ -183,6 +250,22 @@ pub fn spanish_grammar_score(prev2: Option<&str>, prev1: &str, candidate: &str) 
             }
         }
         if morph.pos == WordPos::VerbSubj || morph.pos == WordPos::VerbGerund {
+            return -120;
+        }
+        let is_clitic_obj_ctx = matches!(p1_low.as_str(), "la" | "las" | "los")
+            && prev2.is_some_and(|p2| {
+                matches!(
+                    fold_spanish(&p2.to_lowercase()).as_str(),
+                    "no" | "se" | "me" | "te" | "nos" | "que" | "ya" | "nunca" | "siempre"
+                        | "yo" | "tu" | "el" | "ella" | "ellos" | "nosotros" | "como" | "si"
+                )
+            });
+        if !is_clitic_obj_ctx
+            && matches!(
+                morph.pos,
+                WordPos::VerbOther | WordPos::VerbPast | WordPos::VerbIndicative
+            )
+        {
             return -120;
         }
         if let (Some(g), Some(n)) = (morph.gender, morph.number) {

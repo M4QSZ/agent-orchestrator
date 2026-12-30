@@ -129,6 +129,7 @@ fn expressive_gestures_and_presets_are_distinct_and_animated() {
     ] {
         let clip = animation(pet, name, false, true);
         let (expected_frames, _) = state_spec(name);
+        assert!(expected_frames >= 12, "{name} expected smooth >= 12 frames");
         assert_eq!(clip.frame_count(), expected_frames, "{name}");
         assert!(
             (1..clip.frame_count()).any(|i| clip.as_bytes(i) != clip.as_bytes(0)),
@@ -186,6 +187,64 @@ fn custom_walkers_mirror_and_touch_floor_walls_and_ceiling() {
                     data[n * 4 + 3] != 0
                 }),
                 "{shape} {action}"
+            );
+        }
+    }
+}
+
+#[test]
+fn smooth_high_fps_frame_counts_timing_and_idle_breathing() {
+    assert_eq!(state_spec("paused"), (1, 1300));
+    assert_eq!(frame_delay_ms("paused", 0, 1), 1300);
+    assert_eq!(frame_delay_ms("done", 0, 20), 44);
+    assert_eq!(frame_delay_ms("done", 19, 20), 1400);
+    assert_eq!(frame_delay_ms("walk", 0, 12), 38);
+    for pose in ["idle", "portrait", "look-0", "look-5", "look-8"] {
+        assert_eq!(state_spec(pose), (16, 75), "{pose}");
+        assert_eq!(frame_delay_ms(pose, 0, 16), 1150, "{pose}");
+        assert_eq!(frame_delay_ms(pose, 1, 16), 80, "{pose}");
+        assert_eq!(frame_delay_ms(pose, 2, 16), 105, "{pose}");
+        assert_eq!(frame_delay_ms(pose, 3, 16), 80, "{pose}");
+        assert_eq!(frame_delay_ms(pose, 4, 16), 75, "{pose}");
+        assert_eq!(frame_delay_ms(pose, 15, 16), 75, "{pose}");
+    }
+    for pose in [
+        "walk",
+        "climb",
+        "drag",
+        "eat",
+        "pet",
+        "thinking",
+        "permission",
+        "error",
+        "done",
+        "sleep",
+        "dizzy",
+        "greet",
+        "hop-sync",
+        "curious",
+        "coding",
+        "creative",
+        "basic",
+    ] {
+        assert!(state_spec(pose).0 >= 12, "{pose}");
+    }
+    for shape in [0, 1, 4, 8, 9, 12, 15] {
+        let pet = Simple {
+            shape,
+            eyes: 0,
+            color: COLORS[4],
+        };
+        for grounded in [false, true] {
+            let idle = animation(pet, "idle", false, grounded);
+            assert_eq!(idle.frame_count(), 16);
+            assert_ne!(idle.as_bytes(0), idle.as_bytes(1), "shape={shape} blink 1");
+            assert_ne!(idle.as_bytes(0), idle.as_bytes(3), "shape={shape} blink 2");
+            assert_ne!(idle.as_bytes(0), idle.as_bytes(10), "shape={shape} breath");
+            let peak = idle.as_bytes(10).unwrap();
+            assert!(
+                (0..128).all(|x| peak[x * 4 + 3] == 0),
+                "shape={shape} grounded={grounded} clipped top edge during idle breath"
             );
         }
     }

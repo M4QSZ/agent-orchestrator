@@ -122,14 +122,9 @@ impl BilingualLm {
     }
 
     pub fn top_personal_words(&self, prefer_spanish: bool, limit: usize) -> Vec<String> {
+        // Aislamiento estricto por idioma: no mezclar vocabulario del idioma opuesto en `extra_vocab`.
         let primary = if prefer_spanish { &self.es } else { &self.en };
-        let secondary = if prefer_spanish { &self.en } else { &self.es };
-        let mut out = primary.top_personal_words(limit);
-        if out.len() < limit {
-            let rem = limit - out.len();
-            out.extend(secondary.top_personal_words(rem));
-        }
-        out
+        primary.top_personal_words(limit)
     }
 
     pub fn predict(

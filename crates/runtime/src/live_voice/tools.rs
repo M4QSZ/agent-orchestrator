@@ -19,6 +19,7 @@ mod screen;
 
 #[cfg(test)]
 pub(crate) use chat::normalize_voice_dispatch_model;
+pub(crate) use input::resolve_mouse_coords;
 use chat::{execute_dispatch_tool, execute_read_chat_tool, execute_status_tool};
 use input::{
     execute_pc_act,
@@ -236,13 +237,12 @@ pub(crate) fn run_live_tool_sync(
             "pc_keyboard" | "pc_mouse" | "pc_launch_app" if crate::pc_overlay::is_dry_run() => {
                 let summary = format!("[DRY RUN] {} {}", call.name, call.args);
                 if call.name == "pc_mouse"
-                    && let (Some(x), Some(y)) = (
-                        call.args.get("x").and_then(Value::as_i64),
-                        call.args.get("y").and_then(Value::as_i64),
-                    )
+                    && call.args.get("x").and_then(Value::as_f64).is_some()
+                    && call.args.get("y").and_then(Value::as_f64).is_some()
                 {
+                    let (sx, sy) = resolve_mouse_coords(&call.args, pc_control::screen_bounds());
                     crate::pc_overlay::set_annotation(
-                        [x as i32 - 24, y as i32 - 24, 48, 48],
+                        [sx - 24, sy - 24, 48, 48],
                         "Dry-Run · Mouse",
                         3_000,
                     );
@@ -270,6 +270,24 @@ pub(crate) fn run_live_tool_sync(
             "browser_act" => execute_browser_act(&call.args, snapshot.as_ref(), ev_tx),
             other => json!({ "ok": false, "error": format!("Unknown tool `{other}`") }),
         };
+
+    // Post-action verification frame: immediately stream fresh desktop frame after mutating actions
+    // so direct CUA sessions see the UI result without waiting 2.2s for the next vision tick.
+    let is_mutating_desktop = matches!(
+        call.name.as_str(),
+        "pc_act" | "pc_keyboard" | "pc_mouse" | "pc_launch_app" | "pc_focus_window" | "browser_act"
+    );
+    if is_mutating_desktop
+        && result.get("ok").and_then(Value::as_bool) == Some(true)
+        && result.get("dry_run").and_then(Value::as_bool) != Some(true)
+        && !video_tx.is_full()
+    {
+        std::thread::sleep(Duration::from_millis(120));
+        if let Ok(Some(jpeg)) = screen_stream::capture_adaptive_live_frame(true) {
+            let _ = video_tx.try_send(jpeg);
+        }
+    }
+
     (call.id, call.name, result)
 }
 

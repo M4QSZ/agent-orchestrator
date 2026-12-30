@@ -68,23 +68,24 @@ fn pose_to_state(pose: &str) -> BetaState {
     }
 }
 
-fn pose_gaze(pose: &str, frame: usize) -> (usize, bool) {
+fn pose_gaze(pose: &str, frame: usize, count: usize) -> (usize, bool) {
+    let phase = frame as f32 / count.max(1) as f32;
     match pose {
         "walk" => (5, false),
         "climb" => (2, false),
-        "drag" => ([7, 6, 7, 8][frame % 4], false),
-        "thinking" => (if frame < 4 { 0 } else { 2 }, frame == 4),
-        "permission" => (2, frame == 5),
-        "error" => (7, frame == 2 || frame == 6),
-        "pet" => (4, frame != 3),
-        "eat" => (7, frame == 2),
-        "done" => (4, (2..=6).contains(&frame)),
-        "greet" => (5, frame == 1 || frame == 2 || frame == 4),
-        "hop-sync" => (5, frame == 1 || frame == 3),
-        "curious" => ([5, 5, 2, 5, 8, 5][frame % 6], false),
-        "coding" => ([3, 4, 5, 4, 3, 4][frame % 6], frame == 5),
-        "creative" => ([1, 2, 4, 0, 1, 4][frame % 6], false),
-        "basic" => ([4, 4, 5, 4, 3, 4][frame % 6], frame == 3),
+        "drag" => ([7, 6, 7, 8][((phase * 4.0) as usize) % 4], false),
+        "thinking" => (if phase < 0.5 { 0 } else { 2 }, (0.48..0.58).contains(&phase)),
+        "permission" => (2, phase >= 0.82),
+        "error" => (7, (0.24..0.34).contains(&phase) || (0.68..0.78).contains(&phase)),
+        "pet" => (4, !(0.72..0.88).contains(&phase)),
+        "eat" => (7, (0.45..0.58).contains(&phase)),
+        "done" => (4, (0.20..0.68).contains(&phase)),
+        "greet" => (5, (0.16..0.44).contains(&phase) || (0.64..0.76).contains(&phase)),
+        "hop-sync" => (5, (0.16..0.30).contains(&phase) || (0.50..0.64).contains(&phase)),
+        "curious" => ([5, 5, 2, 5, 8, 5][((phase * 6.0) as usize) % 6], false),
+        "coding" => ([3, 4, 5, 4, 3, 4][((phase * 6.0) as usize) % 6], phase >= 0.84),
+        "creative" => ([1, 2, 4, 0, 1, 4][((phase * 6.0) as usize) % 6], false),
+        "basic" => ([4, 4, 5, 4, 3, 4][((phase * 6.0) as usize) % 6], (0.48..0.60).contains(&phase)),
         "sleep" => (4, false),
         _ => (
             pose.strip_prefix("look-")
@@ -159,32 +160,20 @@ pub(super) fn animation(
     grounded: bool,
 ) -> Arc<gpui::RenderImage> {
     type Cache = super::cache::Clips<(BetaDesign, &'static str, bool, bool)>;
-    static CLIPS: LazyLock<Mutex<Cache>> = LazyLock::new(|| Mutex::new(Cache::new(16 << 20)));
+    static CLIPS: LazyLock<Mutex<Cache>> = LazyLock::new(|| Mutex::new(Cache::new(32 << 20)));
     let mut clips = CLIPS.lock().unwrap();
     let key = (design, action, mono, grounded);
     if let Some(pic) = clips.get(&key) {
         return pic;
     }
     let pose = super::canonical_action(action);
-    let (count, delay) = super::simple::state_spec(pose);
+    let (count, _) = super::simple::state_spec(pose);
     let frames = (0..count)
         .map(|i| {
-            let (look, blink) = pose_gaze(pose, i);
-            let idle = matches!(pose, "idle" | "portrait") || pose.starts_with("look-");
-            let lift = if idle { [0, 1, 2, 1, 1, 0][i % 6] } else { 0 };
-            let ms = match (pose, i) {
-                ("paused", _) => 1300,
-                ("sleep", _) => 650,
-                ("walk" | "climb", _) => 105,
-                ("done", 9) => 1800,
-                (_, 0) if idle => 1750,
-                (_, 1) if idle => 95,
-                (_, 2) if idle => 140,
-                (_, 3) if idle => 95,
-                (_, 4) if idle => 420,
-                (_, 5) if idle => 360,
-                _ => delay,
-            };
+            let (look, blink) = pose_gaze(pose, i, count);
+            // Smooth sub-pixel idle breathing is handled in `beta_gestures::animate_and_decorate`.
+            let lift = 0;
+            let ms = super::simple::frame_delay_ms(pose, i, count);
             let mut rgba = super::orient(
                 render_frame(design, look, blink, lift, grounded, pose, i, count),
                 action,

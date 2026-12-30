@@ -102,7 +102,6 @@ pub(super) const EXACT_TYPOS_ES: &[(&str, &str)] = &[
     ("prueda", "prueba"),
     ("pruedba", "prueba"),
     ("prubas", "pruebas"),
-    ("mascota", "mascota"),
     ("masctas", "mascotas"),
     ("carpta", "carpeta"),
     ("carptas", "carpetas"),
@@ -120,13 +119,11 @@ pub(super) const EXACT_TYPOS_ES: &[(&str, &str)] = &[
     ("ahcer", "hacer"),
     ("hacr", "hacer"),
     ("tneer", "tener"),
-    ("tengo", "tengo"),
     ("esoty", "estoy"),
     ("etso", "esto"),
     ("etsa", "esta"),
     ("etsan", "están"),
     ("etsos", "estos"),
-    ("etso", "esto"),
     ("bueon", "bueno"),
     ("beuno", "bueno"),
     ("grcias", "gracias"),
@@ -151,10 +148,52 @@ pub(super) const EXACT_TYPOS_EN: &[(&str, &str)] = &[
     ("wtih", "with"),
     ("thsi", "this"),
     ("tihs", "this"),
-    ("form", "form"),
     ("fomr", "from"),
     ("recieve", "receive"),
     ("recieved", "received"),
+    ("seperate", "separate"),
+    ("seperated", "separated"),
+    ("definately", "definitely"),
+    ("definitly", "definitely"),
+    ("occured", "occurred"),
+    ("untill", "until"),
+    ("messege", "message"),
+    ("messeges", "messages"),
+    ("dont", "don't"),
+    ("doesnt", "doesn't"),
+    ("didnt", "didn't"),
+    ("isnt", "isn't"),
+    ("arent", "aren't"),
+    ("wasnt", "wasn't"),
+    ("werent", "weren't"),
+    ("havent", "haven't"),
+    ("hasnt", "hasn't"),
+    ("hadnt", "hadn't"),
+    ("cant", "can't"),
+    ("wont", "won't"),
+    ("wouldnt", "wouldn't"),
+    ("couldnt", "couldn't"),
+    ("shouldnt", "shouldn't"),
+    ("im", "I'm"),
+    ("ive", "I've"),
+    ("thats", "that's"),
+    ("theres", "there's"),
+    ("heres", "here's"),
+    ("whats", "what's"),
+    ("whos", "who's"),
+    ("lets", "let's"),
+    ("youre", "you're"),
+    ("theyre", "they're"),
+    ("wierd", "weird"),
+    ("thier", "their"),
+    ("beleive", "believe"),
+    ("enviroment", "environment"),
+    ("neccessary", "necessary"),
+    ("commited", "committed"),
+    ("proccess", "process"),
+    ("recomend", "recommend"),
+    ("realy", "really"),
+    ("tommorow", "tomorrow"),
     ("wich", "which"),
     ("whcih", "which"),
     ("becuase", "because"),
@@ -298,11 +337,73 @@ pub(super) const COMMON_EN: &[&str] = &[
     "git", "github", "mcp", "cli", "api", "json", "toml", "yaml", "html", "css", "gpu", "cpu",
 ];
 
-pub(super) fn folded_known_set() -> &'static HashSet<String> {
+/// Palabras españolas cuya forma sin tilde nunca es otra palabra estándar en chat/técnico.
+const ES_UNAMBIGUOUS_ACCENTS: &[(&str, &str)] = &[
+    ("tambien", "también"), ("despues", "después"), ("todavia", "todavía"),
+    ("codigo", "código"), ("codigos", "códigos"), ("rapido", "rápido"), ("rapida", "rápida"),
+    ("rapidamente", "rápidamente"), ("facil", "fácil"), ("facilmente", "fácilmente"),
+    ("dificil", "difícil"), ("modulo", "módulo"), ("modulos", "módulos"),
+    ("funcion", "función"), ("solucion", "solución"), ("version", "versión"),
+    ("opcion", "opción"), ("accion", "acción"), ("seccion", "sección"),
+    ("conexion", "conexión"), ("sesion", "sesión"), ("revision", "revisión"),
+    ("precision", "precisión"), ("extension", "extensión"), ("regresion", "regresión"),
+    ("prediccion", "predicción"), ("informacion", "información"), ("aplicacion", "aplicación"),
+    ("configuracion", "configuración"), ("actualizacion", "actualización"),
+    ("implementacion", "implementación"), ("optimizacion", "optimización"),
+    ("verificacion", "verificación"), ("correccion", "corrección"),
+    ("autocorreccion", "autocorrección"), ("documentacion", "documentación"),
+    ("integracion", "integración"), ("autenticacion", "autenticación"),
+    ("comunicacion", "comunicación"), ("pagina", "página"), ("paginas", "páginas"),
+    ("ultimo", "último"), ("ultima", "última"), ("ultimos", "últimos"), ("ultimas", "últimas"),
+    ("unico", "único"), ("unica", "única"), ("basico", "básico"), ("basica", "básica"),
+    ("automatico", "automático"), ("automatica", "automática"), ("tecnico", "técnico"),
+    ("tecnica", "técnica"), ("grafico", "gráfico"), ("grafica", "gráfica"),
+    ("logico", "lógico"), ("logica", "lógica"), ("especifico", "específico"),
+    ("especifica", "específica"), ("generico", "genérico"), ("generica", "genérica"),
+    ("dinamico", "dinámico"), ("dinamica", "dinámica"), ("estatico", "estático"),
+    ("estatica", "estática"), ("valido", "válido"), ("valida", "válida"),
+    ("invalido", "inválido"), ("invalida", "inválida"), ("minimo", "mínimo"),
+    ("minima", "mínima"), ("maximo", "máximo"), ("maxima", "máxima"),
+    ("optimo", "óptimo"), ("optima", "óptima"), ("indice", "índice"), ("indices", "índices"),
+    ("limite", "límite"), ("limites", "límites"), ("parametro", "parámetro"),
+    ("parametros", "parámetros"), ("metodo", "método"), ("metodos", "métodos"),
+    ("proposito", "propósito"), ("exito", "éxito"), ("analisis", "análisis"),
+    ("aqui", "aquí"), ("alli", "allí"), ("ahi", "ahí"), ("ademas", "además"),
+    ("atras", "atrás"), ("detras", "detrás"), ("quizas", "quizás"), ("ojala", "ojalá"),
+    ("jamas", "jamás"), ("boton", "botón"), ("raton", "ratón"), ("menu", "menú"),
+    ("espanol", "español"), ("ingles", "inglés"), ("bateria", "batería"), ("teoria", "teoría"),
+    ("categoria", "categoría"), ("auditoria", "auditoría"), ("telemetria", "telemetría"),
+    ("libreria", "librería"), ("galeria", "galería"), ("ingenieria", "ingeniería"),
+    ("mayoria", "mayoría"), ("minoria", "minoría"), ("energia", "energía"),
+    ("tecnologia", "tecnología"), ("linea", "línea"), ("lineas", "líneas"),
+    ("arbol", "árbol"), ("busqueda", "búsqueda"), ("busquedas", "búsquedas"),
+    ("imagenes", "imágenes"), ("ordenes", "órdenes"), ("miercoles", "miércoles"),
+    ("sabado", "sábado"),
+];
+
+pub(super) fn es_accent_restore(folded: &str) -> Option<&'static str> {
+    static MAP: OnceLock<std::collections::HashMap<&'static str, &'static str>> = OnceLock::new();
+    MAP.get_or_init(|| ES_UNAMBIGUOUS_ACCENTS.iter().copied().collect())
+        .get(folded)
+        .copied()
+}
+
+pub(super) fn folded_known_es() -> &'static HashSet<String> {
     static SET: OnceLock<HashSet<String>> = OnceLock::new();
     SET.get_or_init(|| {
-        let mut s = HashSet::with_capacity(COMMON_ES.len() + COMMON_EN.len() + 64);
-        for &w in COMMON_ES.iter().chain(COMMON_EN.iter()) {
+        let mut s = HashSet::with_capacity(COMMON_ES.len() + 32);
+        for &w in COMMON_ES {
+            s.insert(crate::autocomplete_usage::fold_spanish(w));
+        }
+        s
+    })
+}
+
+pub(super) fn folded_known_en() -> &'static HashSet<String> {
+    static SET: OnceLock<HashSet<String>> = OnceLock::new();
+    SET.get_or_init(|| {
+        let mut s = HashSet::with_capacity(COMMON_EN.len() + 32);
+        for &w in COMMON_EN {
             s.insert(crate::autocomplete_usage::fold_spanish(w));
         }
         s

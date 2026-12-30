@@ -1,5 +1,7 @@
 //! Morfología e inflexión verbal activa bilingüe (ES / EN) para texto predictivo Stage 0.
 //!
+//! cockpit-size: Static ES/EN verb conjugation tables and zero-alloc inflection helpers kept together for fast lookup.
+//!
 //! - 100% local, determinista, `$0`, 0 heap allocations en consultas de tabla.
 //! - Expone:
 //!   - [`inflect_partial_verb`]: completa el sufijo verbal exacto según `(prev2, prev1)`
@@ -875,8 +877,9 @@ fn detect_expected_form(
         return None;
     }
 
-    // --- Español (preservar tilde exacta en `está`/`están`/`estás`/`esté`) ---
-    if matches!(
+    // --- Español (preservar tilde exacta en `está`/`están`/`estás`/`esté`, más `esta` en contexto verbal) ---
+    if (p1_low == "esta" && crate::predictive::spanish_grammar::is_esta_verb_context(prev2))
+        || matches!(
         p1_low.as_str(),
         "está"
             | "están"
@@ -1006,7 +1009,7 @@ fn detect_expected_form(
     if p1_fold == "que"
         && matches!(
             p2_fold.as_str(),
-            "para" | "quiero" | "necesito" | "espero" | "sin" | "dudo" | "ojala" | "evitar"
+            "para" | "quiero" | "necesito" | "espero" | "sin" | "dudo" | "ojala" | "evitar" | "de"
         )
     {
         return Some(TargetForm::EsSubj);
@@ -1054,8 +1057,10 @@ fn detect_expected_form(
     // --- Inglés ---
     if matches!(
         p1_low.as_str(),
-        "is" | "are" | "am" | "was" | "were" | "been" | "still" | "currently" | "without"
-            | "before" | "after" | "keep" | "avoid" | "stop" | "finish"
+        "is" | "are" | "am" | "was" | "were" | "been" | "it's" | "we're" | "they're" | "you're"
+            | "i'm" | "that's" | "he's" | "she's" | "isn't" | "aren't" | "wasn't" | "weren't"
+            | "still" | "currently" | "without" | "before" | "after" | "keep" | "avoid" | "stop"
+            | "finish"
     ) {
         return Some(TargetForm::EnIng);
     }
@@ -1178,8 +1183,10 @@ pub fn inflect_partial_verb(
             // también participio adjetival (`está rot` -> `o`, `está hech` -> `o`).
             let p1_low = crate::predictive::spanish_grammar::strip_opening_punct(prev1.trim())
                 .to_lowercase();
-            let allow_adj_participle =
-                matches!(p1_low.as_str(), "está" | "están" | "estaba" | "estaban");
+            let allow_adj_participle = matches!(
+                p1_low.as_str(),
+                "está" | "están" | "estaba" | "estaban" | "esta"
+            );
             for v in ES_VERBS {
                 consider(&mut best, v.gerund, 0);
                 if allow_adj_participle {
@@ -1205,8 +1212,12 @@ pub fn inflect_partial_verb(
         TargetForm::EnIng => {
             let p1_low = crate::predictive::spanish_grammar::strip_opening_punct(prev1.trim())
                 .to_ascii_lowercase();
-            let allow_passive_participle =
-                matches!(p1_low.as_str(), "is" | "are" | "am" | "was" | "were" | "been");
+            let allow_passive_participle = matches!(
+                p1_low.as_str(),
+                "is" | "are" | "am" | "was" | "were" | "been" | "it's" | "we're" | "they're"
+                    | "you're" | "i'm" | "that's" | "he's" | "she's" | "isn't" | "aren't"
+                    | "wasn't" | "weren't"
+            );
             for v in EN_VERBS {
                 consider(&mut best, v.ing, 0);
                 if allow_passive_participle {

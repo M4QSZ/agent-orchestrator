@@ -7,6 +7,7 @@ use tiny_skia::{FilterQuality, PixmapPaint};
 pub(super) struct Beat {
     pub action: &'static str,
     pub frame: usize,
+    pub count: usize,
     pub phase: f32,
 }
 
@@ -15,6 +16,7 @@ impl Beat {
         Self {
             action,
             frame,
+            count,
             phase: frame as f32 / count.max(1) as f32,
         }
     }
@@ -24,19 +26,37 @@ impl Beat {
         match self.action {
             "walk" => (5, false),
             "climb" => (2, false),
-            "drag" => ([7, 6, 7, 8][k % 4], false),
-            "thinking" => (if k < 4 { 0 } else { 2 }, k == 4),
-            "permission" => (2, k == 5),
-            "error" => (7, k == 2 || k == 6),
-            "pet" => (4, k != 3),
-            "eat" => (7, k == 2),
-            "done" => (4, (2..=6).contains(&k)),
-            "greet" => (5, k == 1 || k == 2 || k == 4),
-            "hop-sync" => (5, k == 1 || k == 3),
-            "curious" => ([5, 5, 2, 5, 8, 5][k % 6], false),
-            "coding" => ([3, 4, 5, 4, 3, 4][k % 6], k == 5),
-            "creative" => ([1, 2, 4, 0, 1, 4][k % 6], false),
-            "basic" => ([4, 4, 5, 4, 3, 4][k % 6], k == 3),
+            "drag" => ([7, 6, 7, 8][((self.phase * 4.0) as usize) % 4], false),
+            "thinking" => (
+                if self.phase < 0.5 { 0 } else { 2 },
+                (0.48..0.58).contains(&self.phase),
+            ),
+            "permission" => (2, self.phase >= 0.82),
+            "error" => (
+                7,
+                (0.24..0.34).contains(&self.phase) || (0.68..0.78).contains(&self.phase),
+            ),
+            "pet" => (4, !(0.72..0.88).contains(&self.phase)),
+            "eat" => (7, (0.45..0.58).contains(&self.phase)),
+            "done" => (4, (0.20..0.68).contains(&self.phase)),
+            "greet" => (
+                5,
+                (0.16..0.44).contains(&self.phase) || (0.64..0.76).contains(&self.phase),
+            ),
+            "hop-sync" => (
+                5,
+                (0.16..0.30).contains(&self.phase) || (0.50..0.64).contains(&self.phase),
+            ),
+            "curious" => ([5, 5, 2, 5, 8, 5][((self.phase * 6.0) as usize) % 6], false),
+            "coding" => (
+                [3, 4, 5, 4, 3, 4][((self.phase * 6.0) as usize) % 6],
+                self.phase >= 0.84,
+            ),
+            "creative" => ([1, 2, 4, 0, 1, 4][((self.phase * 6.0) as usize) % 6], false),
+            "basic" => (
+                [4, 4, 5, 4, 3, 4][((self.phase * 6.0) as usize) % 6],
+                (0.48..0.60).contains(&self.phase),
+            ),
             "sleep" => (4, true),
             _ => (
                 self.action
@@ -51,7 +71,9 @@ impl Beat {
 
     pub fn mouth(self, canvas: &mut Pixmap, x: f32, y: f32, ink: Color) {
         match self.action {
-            "drag" | "permission" | "eat" if self.action != "eat" || self.frame % 2 == 0 => {
+            "drag" | "permission" | "eat"
+                if self.action != "eat" || ((self.phase * 4.0) as usize) % 2 == 0 =>
+            {
                 fill(canvas, &oval(x, y + 2., 3.5, 4.), ink)
             }
             "curious" => fill(canvas, &oval(x, y + 2., 2.6, 3.0), ink),
@@ -66,7 +88,11 @@ impl Beat {
     }
 
     pub fn animate(self, pet: Simple, body: Pixmap) -> Pixmap {
-        let k = self.frame;
+        let idle_pose =
+            matches!(self.action, "idle" | "portrait") || self.action.starts_with("look-");
+        if idle_pose && self.frame < 4 {
+            return body;
+        }
         let (wave, stride) = (self.phase * TAU).sin_cos();
         let step = wave.abs();
         // Preserve a planted foot throughout each step and articulate the other
@@ -81,8 +107,8 @@ impl Beat {
             "permission" => (0.06 * wave, 0., (1. - stride) * 3., 1.),
             "error" => (
                 0.,
-                if k < 6 {
-                    4. * (k as f32 * 2.4).sin()
+                if self.phase < 0.75 {
+                    4.2 * (self.phase * TAU * 3.0).sin()
                 } else {
                     0.
                 },
@@ -103,6 +129,14 @@ impl Beat {
             "basic" => (0.035 * wave, 0., 2.5 * step, 1. - 0.02 * step),
             "dizzy" => (0.13 * wave, stride * 3., 2. - 2. * stride, 1.),
             "sleep" => (0.03 * wave, 0., 0., 0.97 - 0.025 * stride),
+            _ if idle_pose => {
+                let bp = (self.frame - 4) as f32 / self.count.saturating_sub(4).max(1) as f32;
+                let b = 0.5 - 0.5 * (bp * TAU).cos();
+                if b <= 0.0 {
+                    return body;
+                }
+                (0., 0., b * 2.2, 1. + b * 0.025)
+            }
             _ => return body,
         };
         let locomotion = matches!(self.action, "walk" | "climb");
@@ -122,7 +156,13 @@ impl Beat {
                 | "pet"
                 | "error"
         );
-        let scale = if extra { 0.82 } else { 0.90 };
+        let scale = if idle_pose {
+            1.0
+        } else if extra {
+            0.82
+        } else {
+            0.90
+        };
         let (sn, cs) = lean.sin_cos();
         let (a, b, c, d) = (
             cs * scale,
@@ -130,18 +170,18 @@ impl Beat {
             -sn * scale * stretch,
             cs * scale * stretch,
         );
-        let foot = if locomotion {
-            112.
-        } else if self.action == "drag" || self.action == "dizzy" {
-            112.
-        } else {
-            117.
-        };
         let bottom = body
             .data()
             .chunks_exact(128 * 4)
             .rposition(|row| row.chunks_exact(4).any(|p| p[3] > 0))
             .unwrap_or(112) as f32;
+        let foot = if idle_pose {
+            bottom
+        } else if locomotion || self.action == "drag" || self.action == "dizzy" {
+            112.
+        } else {
+            117.
+        };
         let xf = Transform::from_row(
             a,
             b,
@@ -339,7 +379,7 @@ impl Beat {
                 .into_iter()
                 .enumerate()
                 {
-                    if idx == 1 && self.frame % 2 == 1 {
+                    if idx == 1 && ((self.phase * 2.0) as usize) % 2 == 1 {
                         pen.set_color(highlight);
                     }
                     let mut z = PathBuilder::new();
@@ -393,7 +433,7 @@ impl Beat {
                 let mut point = Point::from_xy(face(pet.shape).0, face(pet.shape).1 + 20.);
                 xf.map_point(&mut point);
                 let (x, y) = (point.x, point.y);
-                let r = 10. - k as f32 * 1.6;
+                let r = (10.0 - self.phase * 6.4).max(3.6);
                 let y = (y + 12. + stride * 6.).min(113.);
                 dot(&mut out, x, y, r, Color::from_rgba8(238, 94, 75, 255));
                 fill(

@@ -203,7 +203,29 @@ pub(super) fn dispatch_pc_tool(name: &str, args: &Value) -> Value {
                 return err_text("Missing `y`".into());
             };
 
-            let (sx, sy, ex, ey) = if let (Some(sw), Some(sh)) = (
+            let coord_space = args
+                .get("coord_space")
+                .and_then(Value::as_str)
+                .map(|s| s.trim().to_ascii_lowercase());
+            let (sx, sy, ex, ey) = if matches!(
+                coord_space.as_deref(),
+                Some("normalized_1000") | Some("normalized")
+            ) {
+                let (vx, vy, vw, vh) = pc_control::screen_bounds();
+                let (sx, sy) = pc_control::map_normalized_1000_to_screen(x, y, vx, vy, vw, vh);
+                let end = match (
+                    args.get("end_x").and_then(|v| v.as_f64()),
+                    args.get("end_y").and_then(|v| v.as_f64()),
+                ) {
+                    (Some(ex_f), Some(ey_f)) => {
+                        let (ex, ey) =
+                            pc_control::map_normalized_1000_to_screen(ex_f, ey_f, vx, vy, vw, vh);
+                        (Some(ex), Some(ey))
+                    }
+                    _ => (None, None),
+                };
+                (sx, sy, end.0, end.1)
+            } else if let (Some(sw), Some(sh)) = (
                 args.get("screenshot_width").and_then(|v| v.as_u64()),
                 args.get("screenshot_height").and_then(|v| v.as_u64()),
             ) {

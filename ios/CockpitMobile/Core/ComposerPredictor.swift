@@ -1,3 +1,4 @@
+// cockpit-size: Self-contained iOS mobile predictor keeping static bilingual verb/phrase tables cohesive in one enum.
 import Foundation
 
 enum SuggestionKind: String, Equatable {
@@ -297,18 +298,20 @@ enum ComposerPredictor {
         "prediccion", "texto", "tambien", "sube", "subelo", "arreglalo", "avisas",
         "listo", "ahora", "antes", "despues", "porque", "hacer", "rendimiento",
         "ya", "tu", "yo", "lo", "la", "te", "le", "nos", "ha", "han", "hemos", "sigue",
+        "hola", "gracias", "perfecto", "claro", "genial", "oye", "soy", "era", "son", "porfa",
     ]
 
     private static let enCues: Set<String> = [
         "fix", "review", "explain", "add", "update", "remove", "delete", "check",
-        "run", "build", "test", "tests", "refactor", "optimize", "debug", "search",
-        "find", "show", "create", "make", "please", "can", "could", "would", "should",
-        "what", "why", "how", "where", "when", "which", "the", "this", "that", "these",
-        "those", "with", "without", "for", "from", "into", "about", "help", "write",
-        "summarize", "continue", "apply", "revert", "commit", "push", "branch", "file",
-        "files", "issue", "changes", "code", "step", "yes", "don't", "doesn't",
-        "it", "she", "is", "are", "am", "was", "were", "been", "have", "had", "still", "already", "just", "never", "tell", "let",
-        "can't", "won't", "it's", "i'm", "let's", "we're", "you", "your", "our",
+        "refactor", "optimize", "search", "find", "show", "create", "make", "please",
+        "can", "could", "would", "should", "what", "why", "how", "where", "when", "which",
+        "the", "this", "that", "these", "those", "with", "without", "for", "from", "into",
+        "about", "help", "write", "summarize", "continue", "file", "files", "changes",
+        "step", "yes", "hi", "hello", "thanks", "sorry", "don't", "doesn't", "didn't",
+        "isn't", "aren't", "wasn't", "weren't", "it", "she", "is", "are", "am", "was",
+        "were", "been", "have", "had", "still", "already", "just", "never", "tell", "let",
+        "can't", "won't", "it's", "i'm", "let's", "we're", "you're", "that's", "there's",
+        "you", "your", "our",
     ]
 
     private struct SlashEntry {
@@ -613,17 +616,15 @@ enum ComposerPredictor {
                 }
             }
 
-            // Mid-sentence bilingual clause continuations
+            // Mid-sentence clause continuations (strict language isolation, no cross-language fallback)
             if endsWithSpace {
                 let clauseFolded = foldDiacritics(trimmedLine.trimmingCharacters(in: .whitespaces))
-                let midBanks = english ? [midClauseEn, midClauseEs] : [midClauseEs, midClauseEn]
-                for bank in midBanks {
-                    for (trig, cont) in bank {
-                        if clauseFolded == trig || clauseFolded.hasSuffix(" \(trig)") {
-                            if seen.insert(foldDiacritics(cont)).inserted {
-                                out.append(ComposerSuggestion(label: String(cont.prefix(42)), replacement: "\(draft)\(cont)", kind: .completion))
-                                if out.count >= 4 { return out }
-                            }
+                let midBank = english ? midClauseEn : midClauseEs
+                for (trig, cont) in midBank {
+                    if clauseFolded == trig || clauseFolded.hasSuffix(" \(trig)") {
+                        if seen.insert(foldDiacritics(cont)).inserted {
+                            out.append(ComposerSuggestion(label: String(cont.prefix(42)), replacement: "\(draft)\(cont)", kind: .completion))
+                            if out.count >= 4 { return out }
                         }
                     }
                 }
@@ -639,15 +640,13 @@ enum ComposerPredictor {
                 }
             }
 
-            let banks = english ? [phrasesEn, phrasesEs] : [phrasesEs, phrasesEn]
-            for bank in banks {
-                for phrase in bank {
-                    let foldedPhrase = foldDiacritics(phrase)
-                    if phrase.count > trimmedLine.count + 1 && foldedPhrase.hasPrefix(foldedDraft)
-                        && seen.insert(foldedPhrase).inserted {
-                        out.append(ComposerSuggestion(label: String(phrase.prefix(46)), replacement: prefixBeforeLine + phrase, kind: .completion))
-                        if out.count >= 4 { return out }
-                    }
+            let phraseBank = english ? phrasesEn : phrasesEs
+            for phrase in phraseBank {
+                let foldedPhrase = foldDiacritics(phrase)
+                if phrase.count > trimmedLine.count + 1 && foldedPhrase.hasPrefix(foldedDraft)
+                    && seen.insert(foldedPhrase).inserted {
+                    out.append(ComposerSuggestion(label: String(phrase.prefix(46)), replacement: prefixBeforeLine + phrase, kind: .completion))
+                    if out.count >= 4 { return out }
                 }
             }
 

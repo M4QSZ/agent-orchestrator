@@ -16,23 +16,36 @@ use super::{
 };
 
 #[test]
-fn setup_message_includes_audio_voice_compression_resumption_and_non_blocking_tools() {
-    let cfg = LiveVoiceConfig {
+fn setup_message_separates_normal_voice_delegated_dive_in_and_direct_cua() {
+    // 1) Default Dive In (Skydive-style delegated silent ears -> Cockpit agent brain).
+    let delegated_cfg = LiveVoiceConfig {
         model: "gemini-live-1".into(),
         voice_name: "Fola".into(),
         mode: LiveVoiceMode::PushToTalk,
-        api_key: String::new(),
-        speaker_echo_guard: true,
-        voice_computer_control: true,
-        voice_fast_reflexes: true,
-        screen_vision_enabled: true,
-        guide_only: false,
+        dive_in_silent: true,
+        dive_in_delegate_to_agent: true,
         ..Default::default()
     };
-    let msg = build_setup_message(&cfg, true, Some("resume-handle-42"));
+    let del_msg = build_setup_message(&delegated_cfg, true, Some("resume-handle-42"));
+    let del_setup = &del_msg["setup"];
+    assert_eq!(del_setup["model"], "models/gemini-live-1");
+    assert_eq!(del_setup["sessionResumption"]["handle"], "resume-handle-42");
+    assert!(del_setup.get("inputAudioTranscription").is_some());
+    assert!(del_setup["contextWindowCompression"].get("slidingWindow").is_some());
+    let del_decls = del_setup["tools"][0]["functionDeclarations"].as_array().unwrap();
+    assert_eq!(del_decls.len(), 1);
+    assert_eq!(del_decls[0]["name"], "pc_stop");
+
+    // 2) Direct Voice CUA Dive In (delegate = false): ordered sync pc_* tools + thinkingLevel LOW + 0..1000 coords.
+    let direct_cfg = LiveVoiceConfig {
+        dive_in_delegate_to_agent: false,
+        dive_in_silent: true,
+        ..delegated_cfg.clone()
+    };
+    let msg = build_setup_message(&direct_cfg, true, Some("resume-handle-42"));
     let setup = &msg["setup"];
-    assert_eq!(setup["model"], "models/gemini-live-1");
     assert_eq!(setup["generationConfig"]["responseModalities"], json!(["AUDIO"]));
+    assert_eq!(setup["generationConfig"]["thinkingConfig"]["thinkingLevel"], "LOW");
     assert_eq!(
         setup["generationConfig"]["speechConfig"]["voiceConfig"]["prebuiltVoiceConfig"]["voiceName"],
         "Fola"
@@ -41,20 +54,19 @@ fn setup_message_includes_audio_voice_compression_resumption_and_non_blocking_to
     assert!(setup.get("outputAudioTranscription").is_some());
     assert!(setup["contextWindowCompression"].get("slidingWindow").is_some());
     assert_eq!(setup["sessionResumption"]["handle"], "resume-handle-42");
-
     let decls = setup["tools"][0]["functionDeclarations"].as_array().unwrap();
     let dispatch = decls.iter().find(|d| d["name"] == "dispatch_to_cockpit").unwrap();
     assert_eq!(dispatch["behavior"], "NON_BLOCKING");
-    assert!(decls.iter().any(|d| d["name"] == "read_active_chat"));
-    assert!(decls.iter().any(|d| d["name"] == "pc_inspect_screen"));
-    assert!(decls.iter().any(|d| d["name"] == "pc_screenshot"));
-    assert!(decls.iter().any(|d| d["name"] == "pc_annotate"));
-    assert!(decls.iter().any(|d| d["name"] == "pc_act"));
-    assert!(decls.iter().any(|d| d["name"] == "browser_act"));
-    assert!(decls.iter().any(|d| d["name"] == "pc_stop"));
+    let pc_act = decls.iter().find(|d| d["name"] == "pc_act").unwrap();
+    assert!(pc_act.get("behavior").is_none(), "pc_act must be synchronous for Observe->Act->Verify");
+    let pc_mouse = decls.iter().find(|d| d["name"] == "pc_mouse").unwrap();
+    assert!(pc_mouse["parameters"]["properties"].get("coord_space").is_some());
+    for req in ["read_active_chat", "pc_inspect_screen", "pc_screenshot", "pc_annotate", "browser_act", "pc_stop"] {
+        assert!(decls.iter().any(|d| d["name"] == req), "missing {req}");
+    }
 
-    // Normal Live Voice (dive_in_enabled = false) must expose chat read/send ONLY and no pc_* tools.
-    let normal = build_setup_message(&cfg, false, None);
+    // 3) Normal Live Voice (dive_in_enabled = false): chat tools ONLY, zero pc_* tools.
+    let normal = build_setup_message(&delegated_cfg, false, None);
     let normal_decls = normal["setup"]["tools"][0]["functionDeclarations"].as_array().unwrap();
     assert!(normal_decls.iter().any(|d| d["name"] == "read_active_chat"));
     assert!(normal_decls.iter().any(|d| d["name"] == "dispatch_to_cockpit"));
@@ -63,6 +75,46 @@ fn setup_message_includes_audio_voice_compression_resumption_and_non_blocking_to
     let sys = normal["setup"]["systemInstruction"]["parts"][0]["text"].as_str().unwrap();
     assert!(sys.contains("read_active_chat"));
     assert!(!sys.contains("2–8 words"));
+}
+
+#[test]
+fn dive_router_builds_actionable_prompt_and_resolves_normalized_mouse_coords() {
+    use super::dive_router::{build_dive_in_agent_prompt, should_route_to_agent};
+    use super::tools::resolve_mouse_coords;
+
+    assert!(!should_route_to_agent(""));
+    assert!(!should_route_to_agent("para"));
+    assert!(!should_route_to_agent("stop!"));
+    assert!(should_route_to_agent("abre configuración y activa el modo oscuro"));
+
+    let prompt = build_dive_in_agent_prompt(
+        "busca vuelos baratos",
+        Some("Google Chrome"),
+        &["*Google Chrome".into(), "Visual Studio Code".into()],
+        &["#1 [Edit] Address bar (400,60)".into()],
+        false,
+        false,
+    );
+    assert!(prompt.contains("[Dive In · Voz] busca vuelos baratos"));
+    assert!(prompt.contains("Ventana activa: Google Chrome"));
+    assert!(prompt.contains("#1 [Edit] Address bar"));
+    assert!(prompt.contains("UIA3 background"));
+
+    // Normalized 0..1000 coordinates map cleanly onto multi-monitor bounds with negative origin.
+    let bounds = (-1920, 0, 3840, 1080);
+    assert_eq!(resolve_mouse_coords(&json!({ "x": 500, "y": 500 }), bounds), (0, 540));
+    assert_eq!(
+        resolve_mouse_coords(&json!({ "x": 250, "y": 500, "coord_space": "normalized_1000" }), bounds),
+        (-960, 540)
+    );
+    assert_eq!(
+        resolve_mouse_coords(&json!({ "x": 123, "y": 456, "coord_space": "pixels" }), bounds),
+        (123, 456)
+    );
+
+    // Sync tool response omits `scheduling` when empty.
+    let sync_resp = build_tool_response_message("fc-2", "pc_act", json!({"ok": true}), "");
+    assert!(sync_resp["toolResponse"]["functionResponses"][0]["response"].get("scheduling").is_none());
 }
 
 #[test]
@@ -171,8 +223,10 @@ fn voice_reflex_parses_bilingual_fast_commands_without_false_positives() {
         parse_voice_reflex("Éscribe hola mundo"),
         Some(VoiceReflex::TypeText { text: "hola mundo".into() })
     );
-    // Conversational sentences and `"enviar"` must NOT trigger reflexes so the model handles them cleanly.
+    // Conversational / compound multi-step commands must NOT trigger local reflexes so the real agent handles them.
     assert_eq!(parse_voice_reflex("enviar"), None);
+    assert_eq!(parse_voice_reflex("abre chrome y busca"), None);
+    assert_eq!(parse_voice_reflex("open chrome and search"), None);
     assert_eq!(
         parse_voice_reflex("open a discussion about how we should refactor the authentication module"),
         None

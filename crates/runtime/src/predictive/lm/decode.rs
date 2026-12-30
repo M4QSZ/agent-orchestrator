@@ -8,7 +8,8 @@ use super::mixer::mixed_next_candidates;
 use super::store::NgramStore;
 use crate::autocomplete_usage::fold_spanish;
 use crate::predictive::spanish_grammar::{
-    bilingual_grammar_score, english_sentence_tense_coherence, sentence_tense_coherence,
+    bilingual_grammar_score, english_grammar_score, english_sentence_tense_coherence,
+    is_dangling_ghost_word, sentence_tense_coherence,
 };
 use crate::predictive::{is_english_only_prose_word, is_spanish_only_prose_word};
 
@@ -149,10 +150,15 @@ pub fn decode_draft_in_project(
         if lang == Lang::En && is_spanish_only_prose_word(&c.display) {
             return false;
         }
-        if let Some(p1) = prev1_disp
-            && bilingual_grammar_score(prev2_disp, p1, &c.display) <= -80
-        {
-            return false;
+        if let Some(p1) = prev1_disp {
+            let g = if lang == Lang::En {
+                english_grammar_score(prev2_disp, p1, &c.display)
+            } else {
+                bilingual_grammar_score(prev2_disp, p1, &c.display)
+            };
+            if g <= -80 {
+                return false;
+            }
         }
         if lang == Lang::Es && sentence_tense_coherence(&ctx_refs, &c.display) <= -80 {
             return false;
@@ -176,7 +182,7 @@ pub fn decode_draft_in_project(
     let mut total_prob = best.prob;
     let mut full_suffix = word_suffix;
     let mut word_count = 1usize;
-    if let Some((rest, rest_p, _)) = beam_continue(
+    if let Some((mut rest, rest_p, _)) = beam_continue(
         store,
         project_store,
         cache,
@@ -189,10 +195,15 @@ pub fn decode_draft_in_project(
         && (best.prob * rest_p >= MIN_CHAIN_CUM_PROB * 0.65
             || ((best.from_personal || best.from_cache) && rest_p >= CONFIDENT_STEP_PROB * 0.6))
     {
-        full_suffix.push(' ');
-        full_suffix.push_str(&rest.join(" "));
-        total_prob = best.prob * rest_p;
-        word_count += rest.len();
+        while rest.last().is_some_and(|w| is_dangling_ghost_word(w)) {
+            rest.pop();
+        }
+        if !rest.is_empty() {
+            full_suffix.push(' ');
+            full_suffix.push_str(&rest.join(" "));
+            total_prob = best.prob * rest_p;
+            word_count += rest.len();
+        }
     }
 
     let score = prob_to_pipeline_score(total_prob, best.from_personal || best.from_cache, word_count);
@@ -259,10 +270,15 @@ fn beam_continue(
             if lang == Lang::En && is_spanish_only_prose_word(&c.display) {
                 return false;
             }
-            if let Some(p1) = prev1
-                && bilingual_grammar_score(prev2, p1, &c.display) <= -80
-            {
-                return false;
+            if let Some(p1) = prev1 {
+                let g = if lang == Lang::En {
+                    english_grammar_score(prev2, p1, &c.display)
+                } else {
+                    bilingual_grammar_score(prev2, p1, &c.display)
+                };
+                if g <= -80 {
+                    return false;
+                }
             }
             if lang == Lang::Es && sentence_tense_coherence(&cur_refs, &c.display) <= -80 {
                 return false;
@@ -284,6 +300,10 @@ fn beam_continue(
         cur_keys.push(normalize_key(&c.display, lang));
         cur_disp.push(c.display.clone());
         out_words.push(c.display);
+    }
+
+    while out_words.len() >= 2 && out_words.last().is_some_and(|w| is_dangling_ghost_word(w)) {
+        out_words.pop();
     }
 
     if out_words.is_empty() {

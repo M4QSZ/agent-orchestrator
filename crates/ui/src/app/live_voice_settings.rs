@@ -21,10 +21,6 @@ impl AgentCockpitApp {
 
         let cur_voice = self.live_voice.config.voice_name.clone();
         let echo_on = self.live_voice.config.speaker_echo_guard;
-        let voice_pc_on = self.live_voice.config.voice_computer_control;
-        let voice_reflex_on = self.live_voice.config.voice_fast_reflexes;
-        let vision_on = self.live_voice.config.screen_vision_enabled;
-        let guide_on = self.live_voice.config.guide_only;
         let is_ptt = self.live_voice.config.mode == LiveVoiceMode::PushToTalk;
 
         v_flex()
@@ -37,8 +33,8 @@ impl AgentCockpitApp {
                     .whitespace_normal()
                     .child(crate::i18n::tr(
                         lang,
-                        "Choose Gemini Live, OpenAI Realtime, or 100% Local Offline ($0). Audio streams only while live.",
-                        "Elige Gemini Live, OpenAI Realtime o 100% Local Offline ($0). El audio solo se envía en vivo.",
+                        "Conversational voice chat with Cockpit (reads replies & sends prompts). Desktop actions live separately in Dive In Mode.",
+                        "Voz conversacional con tu chat (lee respuestas y envía prompts). El control de pantalla vive aparte en Modo Dive In.",
                     )),
             )
             // --- Backend credentials / local engine card ---
@@ -50,7 +46,7 @@ impl AgentCockpitApp {
                 is_dark,
                 cx,
             ))
-            // --- Voice & Mode section ---
+            // --- Voice & Audio section (pure Live Voice, decoupled from Dive In) ---
             .child(
                 v_flex()
                     .p_3()
@@ -62,6 +58,7 @@ impl AgentCockpitApp {
                         crate::i18n::tr(lang, "VOICE & AUDIO", "VOZ Y AUDIO"),
                         muted,
                     ))
+                    .child(self.render_voice_engine_row(fg, muted, cx))
                     .child(
                         h_flex().w_full().flex_wrap().child(
                             settings_segmented_shell(is_dark)
@@ -139,127 +136,42 @@ impl AgentCockpitApp {
                         .into_any_element(),
                         fg,
                         muted,
-                    ))
-                    .child(settings_row(
-                        crate::i18n::tr(lang, "Dive In Voice Control", "Control por voz Dive In"),
-                        Some(
-                            crate::i18n::tr(
+                    )),
+            )
+            // --- Clean shortcut to separate Dive In settings ---
+            .child(
+                h_flex()
+                    .w_full()
+                    .items_center()
+                    .justify_between()
+                    .gap_2()
+                    .px_3()
+                    .py_2()
+                    .rounded(crate::theme::radius::surface())
+                    .map(|group| settings_section(group, tile_bg, pal.hairline))
+                    .child(
+                        div()
+                            .flex_1()
+                            .min_w_0()
+                            .text_xs()
+                            .text_color(muted)
+                            .child(crate::i18n::tr(
                                 lang,
-                                "Click, type, open apps, and steer Browser directly by voice.",
-                                "Clicar, escribir, abrir apps y controlar el navegador por voz.",
-                            )
-                            .into(),
-                        ),
-                        settings_switch(
-                            "lv-cfg-pc-ctrl",
-                            voice_pc_on,
-                            crate::i18n::tr(lang, "Dive In Voice Control", "Control por voz Dive In"),
+                                "Desktop cursor, silent Skydive actions & privacy blackout live in Dive In.",
+                                "Cursor propio, acciones silenciosas y privacidad están en Ajustes de Dive In.",
+                            )),
+                    )
+                    .child(
+                        settings_soft_button(
+                            "lv-open-dive-in-modal",
+                            crate::i18n::tr(lang, "Open Dive In", "Abrir Dive In"),
                             is_dark,
+                            fg,
                         )
-                        .on_click(cx.listener(|this, _, _, cx| {
-                            let next = !this.live_voice.config.voice_computer_control;
-                            this.live_voice.config.voice_computer_control = next;
-                            let _ = live_voice::save_config(&this.live_voice.config);
-                            if let Some(ref h) = this.live_voice.handle {
-                                h.send(LiveVoiceCommand::SetComputerControl(
-                                    next && this.pc_control && this.live_voice.dive_in_active,
-                                ));
-                            }
-                            cx.notify();
-                        }))
-                        .into_any_element(),
-                        fg,
-                        muted,
-                    ))
-                    .child(settings_row(
-                        crate::i18n::tr(lang, "Instant reflexes (<10ms)", "Reflejos rápidos (<10ms)"),
-                        Some(
-                            crate::i18n::tr(
-                                lang,
-                                "Emergency stop ('stop'/'para') and fast local commands.",
-                                "Freno de emergencia ('para'/'stop') y comandos rápidos locales.",
-                            )
-                            .into(),
-                        ),
-                        settings_switch(
-                            "lv-cfg-reflex",
-                            voice_reflex_on,
-                            crate::i18n::tr(lang, "Instant reflexes", "Reflejos rápidos"),
-                            is_dark,
-                        )
-                        .on_click(cx.listener(|this, _, _, cx| {
-                            let next = !this.live_voice.config.voice_fast_reflexes;
-                            this.live_voice.config.voice_fast_reflexes = next;
-                            let _ = live_voice::save_config(&this.live_voice.config);
-                            if let Some(ref h) = this.live_voice.handle {
-                                h.send(LiveVoiceCommand::SetFastReflexes(next));
-                            }
-                            cx.notify();
-                        }))
-                        .into_any_element(),
-                        fg,
-                        muted,
-                    ))
-                    .child(settings_row(
-                        crate::i18n::tr(lang, "Screen Vision", "Visión de pantalla"),
-                        Some(
-                            crate::i18n::tr(
-                                lang,
-                                "Diff-gated desktop frames (0 when idle) with password masking.",
-                                "Frames solo cuando cambia (0 en reposo) con máscara de contraseñas.",
-                            )
-                            .into(),
-                        ),
-                        settings_switch(
-                            "lv-cfg-vision",
-                            vision_on,
-                            crate::i18n::tr(lang, "Screen Vision", "Visión de pantalla"),
-                            is_dark,
-                        )
-                        .on_click(cx.listener(|this, _, _, cx| {
-                            let next = !this.live_voice.config.screen_vision_enabled;
-                            this.live_voice.config.screen_vision_enabled = next;
-                            let _ = live_voice::save_config(&this.live_voice.config);
-                            if let Some(ref h) = this.live_voice.handle {
-                                h.send(LiveVoiceCommand::SetScreenVision(next));
-                            }
-                            cx.notify();
-                        }))
-                        .into_any_element(),
-                        fg,
-                        muted,
-                    ))
-                    .child(settings_row(
-                        crate::i18n::tr(lang, "Guide Mode", "Modo Guía"),
-                        Some(
-                            crate::i18n::tr(
-                                lang,
-                                "Read-only co-pilot: highlights targets without clicking.",
-                                "Copiloto solo lectura: señala dónde clicar sin tocar nada.",
-                            )
-                            .into(),
-                        ),
-                        settings_switch(
-                            "lv-cfg-guide",
-                            guide_on,
-                            crate::i18n::tr(lang, "Guide Mode", "Modo Guía"),
-                            is_dark,
-                        )
-                        .on_click(cx.listener(|this, _, _, cx| {
-                            let next = !this.live_voice.config.guide_only;
-                            this.live_voice.config.guide_only = next;
-                            let _ = live_voice::save_config(&this.live_voice.config);
-                            orchestrator_runtime::pc_overlay::set_guide_only(next);
-                            if let Some(ref h) = this.live_voice.handle {
-                                h.send(LiveVoiceCommand::SetGuideOnly(next));
-                            }
-                            cx.notify();
-                        }))
-                        .into_any_element(),
-                        fg,
-                        muted,
-                    ))
-                    .child(self.render_dive_in_extra_rows(fg, muted, is_dark, cx)),
+                        .on_click(cx.listener(|this, _, window, cx| {
+                            this.open_computer_control_modal(window, cx);
+                        })),
+                    ),
             )
             .when_some(self.live_voice.error.clone(), |col, err| {
                 col.child(

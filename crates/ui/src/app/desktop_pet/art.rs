@@ -162,10 +162,11 @@ mod tests {
             let right = clip(id, "look-5", false, false).unwrap();
             let up = clip(id, "look-1", false, false).unwrap();
             let down = clip(id, "look-7", false, false).unwrap();
-            assert_eq!(left.frame_count(), 6);
+            assert_eq!(left.frame_count(), 16);
             assert_ne!(left.as_bytes(0), right.as_bytes(0), "{id} eyes should follow cursor horizontally");
             assert_ne!(up.as_bytes(0), down.as_bytes(0), "{id} eyes should follow cursor vertically");
             assert_ne!(left.as_bytes(0), left.as_bytes(1), "{id} should blink");
+            assert_ne!(left.as_bytes(10), left.as_bytes(0), "{id} should breathe smoothly");
         }
     }
 
@@ -253,7 +254,7 @@ mod tests {
                 "basic",
             ] {
                 let pic = desktop_clip(id, pose, false).unwrap();
-                assert!(pic.frame_count() >= 4, "{id}/{pose}");
+                assert!(pic.frame_count() >= 12, "{id}/{pose}");
                 assert!(
                     (1..pic.frame_count()).any(|i| pic.as_bytes(i) != pic.as_bytes(0)),
                     "{id}/{pose} should animate across frames"
@@ -300,6 +301,29 @@ mod tests {
                 (1..done.frame_count()).any(|i| top_y(i) != top_y(0)),
                 "{id}/done should preserve vertical hop"
             );
+        }
+    }
+
+    #[test]
+    fn flat_and_glass_have_no_feet_on_walk_or_climb_while_keeping_hands() {
+        for id in ["beta:0:0:15bfa7", "glass:0:0:5984ff"] {
+            let design = beta_raster::BetaDesign::parse(id).unwrap();
+            for pose in ["walk", "climb"] {
+                let blank = tiny_skia::Pixmap::new(128, 128).unwrap();
+                let out = beta_gestures::animate_and_decorate(design, pose, 4, 1, 12, blank);
+                assert!(
+                    out.data().iter().all(|&b| b == 0),
+                    "{id}/{pose} must not paint feet"
+                );
+            }
+            for pose in ["greet", "hop-sync", "thinking", "eat"] {
+                let blank = tiny_skia::Pixmap::new(128, 128).unwrap();
+                let out = beta_gestures::animate_and_decorate(design, pose, 4, 1, 16, blank);
+                assert!(
+                    out.data().iter().any(|&b| b != 0),
+                    "{id}/{pose} should keep expressive hands/props"
+                );
+            }
         }
     }
 }

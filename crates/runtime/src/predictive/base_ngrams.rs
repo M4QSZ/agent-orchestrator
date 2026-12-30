@@ -46,6 +46,10 @@ const BASE_TRIGRAMS_ES: &[(&str, &str, &str)] = &[
     ("necesito", "que", "revises"),
     ("no", "esta", "funcionando"),
     ("no", "puedo", "compilar"),
+    ("se", "esta", "corriendo"),
+    ("servidor", "esta", "corriendo"),
+    ("ya", "esta", "listo"),
+    ("todavia", "esta", "fallando"),
     ("para", "que", "funcione"),
     ("para", "que", "pase"),
     ("paso", "a", "paso"),
@@ -169,6 +173,7 @@ const BASE_BIGRAMS_ES: &[(&str, &str)] = &[
 /// Trigramas base `(prev2, prev1, continuation)` en inglés (dev + conversación).
 const BASE_TRIGRAMS_EN: &[(&str, &str, &str)] = &[
     ("add", "unit", "tests"),
+    ("add", "an", "error check"),
     ("and", "run", "the"),
     ("before", "making", "changes"),
     ("check", "if", "there"),
@@ -231,11 +236,21 @@ const BASE_BIGRAMS_EN: &[(&str, &str)] = &[
     ("compile", "without warnings"),
     ("compiling", "with errors"),
     ("debug", "this issue"),
+    ("didn't", "work as expected"),
+    ("doesn't", "work as expected"),
+    ("don't", "know if this works"),
     ("explain", "how it works"),
     ("fix", "the error"),
     ("has", "broken"),
     ("have", "changed"),
+    ("i'm", "trying to fix this"),
     ("is", "failing"),
+    ("isn't", "working right now"),
+    ("it's", "still failing"),
+    ("let's", "check the diff"),
+    ("that's", "why it fails"),
+    ("we're", "still seeing this"),
+    ("you're", "right let's fix it"),
     ("it", "compiles"),
     ("it", "fails"),
     ("keep", "it minimal"),
@@ -461,6 +476,9 @@ pub fn predict_base_ngram(draft: &str, prefer_spanish: bool) -> Option<String> {
                     && (prev1_low.contains('á') || t1.contains('á'))
                 {
                     t1 == prev1_low
+                        || (prev1_low == "esta"
+                            && t1 == "está"
+                            && crate::predictive::spanish_grammar::is_esta_verb_context(prev2_raw))
                 } else {
                     eq_folded(t1, &p1)
                 };
@@ -491,7 +509,10 @@ pub fn predict_base_ngram(draft: &str, prefer_spanish: bool) -> Option<String> {
     }
     let partial = *tokens.last()?;
     let partial_chars = partial.chars().count();
-    if partial_chars < 2 || !partial.chars().all(|c| c.is_alphabetic()) {
+    if partial_chars < 2
+        || !partial.chars().any(char::is_alphabetic)
+        || !partial.chars().all(|c| c.is_alphabetic() || c == '\'')
+    {
         return None;
     }
     let prev1_orig = tokens[tokens.len() - 2];
@@ -580,6 +601,9 @@ pub fn predict_base_ngram(draft: &str, prefer_spanish: bool) -> Option<String> {
                 && (prev1_low.contains('á') || t1.contains('á'))
             {
                 t1 == prev1_low
+                    || (prev1_low == "esta"
+                        && t1 == "está"
+                        && crate::predictive::spanish_grammar::is_esta_verb_context(prev2_raw))
             } else {
                 eq_folded(t1, &p1)
             };
@@ -619,33 +643,25 @@ pub fn predict_base_ngram(draft: &str, prefer_spanish: bool) -> Option<String> {
     None
 }
 
-/// Devuelve hasta `limit` continuaciones base (cold-start) ordenadas para ES o EN.
-/// Permite a `lm/mixer.rs` inyectar múltiples candidatos con probabilidad decreciente en vez de 1 solo.
-pub fn predict_base_ngram_candidates(draft: &str, prefer_spanish: bool, limit: usize) -> Vec<String> {
+/// Variante rápida para `lm/mixer.rs` cuando el idioma ya fue detectado (evita re-ejecutar `detect_draft_prefer_spanish`).
+pub(crate) fn predict_base_ngram_candidates_for_lang(
+    draft: &str,
+    draft_is_es: bool,
+    limit: usize,
+) -> Vec<String> {
     if limit == 0 {
         return Vec::new();
     }
-    let mut out: Vec<String> = Vec::with_capacity(limit);
-    if let Some(first) = predict_base_ngram(draft, prefer_spanish) {
-        out.push(first);
-    }
-    if out.len() >= limit {
-        return out;
-    }
     let trimmed_start = draft.trim_start();
     if trimmed_start.is_empty() {
-        return out;
+        return Vec::new();
     }
     let ends_with_space = draft.ends_with(char::is_whitespace);
     let tokens: Vec<&str> = trimmed_start.split_whitespace().collect();
     if tokens.is_empty() || (!ends_with_space && tokens.len() < 2) {
-        return out;
+        return Vec::new();
     }
-    let draft_is_es = crate::autocomplete_usage::detect_draft_prefer_spanish(
-        trimmed_start,
-        "",
-        prefer_spanish,
-    );
+    let mut out: Vec<String> = Vec::with_capacity(limit);
     let (prev2_orig, prev1_orig, partial_opt) = if ends_with_space {
         (
             (tokens.len() >= 2).then(|| tokens[tokens.len() - 2]),
@@ -654,7 +670,10 @@ pub fn predict_base_ngram_candidates(draft: &str, prefer_spanish: bool, limit: u
         )
     } else {
         let partial = *tokens.last().unwrap_or(&"");
-        if partial.chars().count() < 2 || !partial.chars().all(char::is_alphabetic) {
+        if partial.chars().count() < 2
+            || !partial.chars().any(char::is_alphabetic)
+            || !partial.chars().all(|c| c.is_alphabetic() || c == '\'')
+        {
             return out;
         }
         (
@@ -721,6 +740,39 @@ pub fn predict_base_ngram_candidates(draft: &str, prefer_spanish: bool, limit: u
     };
     for c in bis {
         push_if_valid(c);
+    }
+    out
+}
+
+/// Devuelve hasta `limit` continuaciones base (cold-start) ordenadas para ES o EN.
+/// Permite a `lm/mixer.rs` inyectar múltiples candidatos con probabilidad decreciente en vez de 1 solo.
+pub fn predict_base_ngram_candidates(draft: &str, prefer_spanish: bool, limit: usize) -> Vec<String> {
+    if limit == 0 {
+        return Vec::new();
+    }
+    let mut out: Vec<String> = Vec::with_capacity(limit);
+    if let Some(first) = predict_base_ngram(draft, prefer_spanish) {
+        out.push(first);
+    }
+    if out.len() >= limit {
+        return out;
+    }
+    let trimmed_start = draft.trim_start();
+    if trimmed_start.is_empty() {
+        return out;
+    }
+    let draft_is_es = crate::autocomplete_usage::detect_draft_prefer_spanish(
+        trimmed_start,
+        "",
+        prefer_spanish,
+    );
+    for cand in predict_base_ngram_candidates_for_lang(draft, draft_is_es, limit) {
+        if out.len() >= limit {
+            break;
+        }
+        if !out.iter().any(|x| x.eq_ignore_ascii_case(&cand)) {
+            out.push(cand);
+        }
     }
     out
 }
