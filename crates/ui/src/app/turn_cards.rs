@@ -254,7 +254,7 @@ impl AgentCockpitApp {
                                 })
                         }),
             )
-            .when(turn.status == AgentStatus::Error || turn.error_text.is_some(), |bar| {
+            .when(turn.status == AgentStatus::Error && turn.error_text.is_none(), |bar| {
                 bar.child(
                     Button::new(("resume-cut-turn", turn_id))
                         .xsmall()

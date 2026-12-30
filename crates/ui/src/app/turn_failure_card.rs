@@ -1,9 +1,12 @@
-//! Tarjeta sobria de fallos, saldo, cuota y pausas, alineada al sistema visual del chat.
+//! Línea editorial de fallos, saldo, cuota y pausas (cerrada sin caja; desplegada en tarjeta compacta).
+
+#[path = "turn_failure_card_meta.rs"]
+mod meta;
 
 use crate::readability::ui_px;
 use super::*;
 
-/// Superficie y borde nativos del tema para tarjetas del chat (Tareas, Fallos/Saldo, Subagentes).
+/// Superficie y borde nativos del tema para tarjetas del chat (Tareas, Archivos, Fallos/Saldo, Subagentes).
 pub(super) fn turn_card_chrome(pal: crate::theme::ActivePalette) -> (gpui::Rgba, gpui::Rgba) {
     (pal.glass_card_bg(), pal.border)
 }
@@ -16,107 +19,26 @@ impl AgentCockpitApp {
         cx: &mut Context<Self>,
     ) -> impl IntoElement {
         let turn_id = turn.id;
-        let kind = classify_failure(error);
-        let (tag, title, help) = match kind {
-            FailureKind::Quota => (
-                crate::i18n::t("Quota", "Cuota"),
-                crate::i18n::t("Temporary usage limit", "Límite temporal de uso"),
-                crate::i18n::t(
-                    "Wait for quota reset or pick another available model.",
-                    "Espera el reinicio de la cuota o elige otro modelo disponible.",
-                ),
-            ),
-            FailureKind::Credits => (
-                crate::i18n::t("Balance", "Saldo"),
-                crate::i18n::t("Out of credits or plan quota", "Sin saldo o cuota del plan"),
-                crate::i18n::t(
-                    "Check your plan and credits in Usage, or pick another model.",
-                    "Revisa el plan y los créditos en Usos, o elige otro modelo.",
-                ),
-            ),
-            FailureKind::Context => (
-                crate::i18n::t("Context", "Contexto"),
-                crate::i18n::t("Context too large", "Contexto demasiado grande"),
-                crate::i18n::t(
-                    "Shorten the message or use /compact if history is the issue.",
-                    "Acorta el mensaje o usa /compact si el problema es el historial.",
-                ),
-            ),
-            FailureKind::Region => (
-                crate::i18n::t("Network / VPN", "Red / VPN"),
-                crate::i18n::t("Region or network restriction", "Acceso limitado por región o red"),
-                crate::i18n::t(
-                    "Check provider availability or enable Proton VPN App-Only.",
-                    "Revisa la disponibilidad del proveedor o activa Proton VPN Solo App.",
-                ),
-            ),
-            FailureKind::Access => (
-                crate::i18n::t("Session", "Sesión"),
-                crate::i18n::t("Access denied", "Acceso rechazado"),
-                crate::i18n::t(
-                    "Check your account and provider permissions in Accounts.",
-                    "Revisa la cuenta y los permisos del proveedor en Cuentas.",
-                ),
-            ),
-            FailureKind::Interrupted => (
-                crate::i18n::t("Paused", "Pausa"),
-                crate::i18n::t("Response interrupted", "Respuesta interrumpida"),
-                crate::i18n::t(
-                    "You can continue the turn without losing history.",
-                    "Puedes continuar el turno sin perder el historial.",
-                ),
-            ),
-            FailureKind::Other => (
-                crate::i18n::t("Failed", "Fallo"),
-                crate::i18n::t("Response did not complete", "La respuesta no se completó"),
-                crate::i18n::t(
-                    "Open details to inspect the error.",
-                    "Abre el detalle para ver el error.",
-                ),
-            ),
-        };
-
-        let is_interrupted = matches!(kind, FailureKind::Interrupted);
-        let is_warn = matches!(kind, FailureKind::Quota | FailureKind::Credits | FailureKind::Context);
-        let is_error = !is_interrupted && !is_warn;
+        let pres = meta::failure_presentation(classify_failure(error));
+        let is_error = !pres.is_interrupted && !pres.is_warn;
         let expanded = self.expanded_failures.contains(&turn_id);
+
         let pal = crate::theme::current_palette();
         let is_dark = pal.is_dark;
         let muted = cx.theme().muted_foreground;
         let fg = cx.theme().foreground;
+        let row_hover = pal.row_hover;
         let (card_bg, card_border) = turn_card_chrome(pal);
-        let accent: gpui::Hsla = if is_interrupted {
+        let accent: gpui::Hsla = if pres.is_interrupted {
             muted
-        } else if is_warn {
+        } else if pres.is_warn {
             gpui::rgb_to_hsla(pal.warn)
         } else {
             gpui::rgb_to_hsla(pal.err)
         };
-        let tag_bg: gpui::Hsla = if is_interrupted {
-            gpui::rgb_to_hsla(pal.pill_active_bg)
-        } else {
-            gpui::Hsla { alpha: if is_dark { 0.14 } else { 0.12 }, ..accent }
-        };
 
         let redacted_err = orchestrator_runtime::diagnostics::redact_secrets(error);
-        let first_line = redacted_err
-            .lines()
-            .map(str::trim)
-            .find(|l| !l.is_empty())
-            .map(|l| clip_chars(l, 120))
-            .unwrap_or_default();
         let show_tech_err = self.space_display().raw_console_and_tech_errors;
-        let inline_summary = if error.to_ascii_lowercase().contains("failed to drain session") {
-            crate::i18n::t(
-                "The provider did not finish the session. Retry or change models.",
-                "El proveedor no terminó la sesión. Reintenta o cambia de modelo.",
-            )
-            .to_string()
-        } else if show_tech_err && !first_line.is_empty() {
-            first_line
-        } else {
-            help.to_string()
-        };
         let console_tail: Vec<String> = if !show_tech_err {
             Vec::new()
         } else {
@@ -127,27 +49,7 @@ impl AgentCockpitApp {
         .filter(|l| !l.trim().is_empty())
         .collect();
         let is_en = crate::i18n::current() == crate::i18n::UiLanguage::En;
-        let full_copy = if console_tail.is_empty() {
-            redacted_err.clone()
-        } else if is_en {
-            format!(
-                "[{} · {}]\n{}\n\n--- Console (last {} lines) ---\n{}",
-                kind_short(turn.kind),
-                turn.model_label,
-                redacted_err,
-                console_tail.len(),
-                console_tail.join("\n")
-            )
-        } else {
-            format!(
-                "[{} · {}]\n{}\n\n--- Consola (últimas {} líneas) ---\n{}",
-                kind_short(turn.kind),
-                turn.model_label,
-                redacted_err,
-                console_tail.len(),
-                console_tail.join("\n")
-            )
-        };
+        let full_copy = meta::build_failure_copy_payload(turn, &redacted_err, &console_tail, is_en);
         let detail_bg = if is_dark { rgba(0x00000024) } else { rgba(0x00000006) };
         let detail_border = pal.hairline;
         let toggle_tip = if expanded {
@@ -158,28 +60,32 @@ impl AgentCockpitApp {
 
         v_flex()
             .w_full()
+            .max_w(ui_px(480.))
             .min_w_0()
-            .rounded(crate::theme::radius::surface())
-            .when(!cfg!(target_os = "windows"), |d| d.rounded_smoothing_ios())
-            .border_1()
-            .border_color(card_border)
-            .bg(card_bg)
+            .flex_shrink_0()
+            .gap_1p5()
+            .pt_0p5()
             .child(
                 h_flex()
                     .w_full()
-                    .px_3()
-                    .py_1p5()
+                    .min_w_0()
                     .items_center()
-                    .justify_between()
-                    .gap_2()
+                    .gap_1()
+                    .px_0p5()
+                    .on_mouse_down(MouseButton::Left, |_, _, cx| {
+                        crate::chat_clipboard::suppress_text_selection(cx);
+                    })
                     .child(
                         h_flex()
                             .id(("turn-error-hdr-toggle", turn_id))
-                            .flex_1()
                             .min_w_0()
                             .items_center()
-                            .gap_2()
+                            .gap_1p5()
+                            .px_1p5()
+                            .py(ui_px(3.))
+                            .rounded(crate::theme::radius::compact())
                             .cursor_pointer()
+                            .hover(move |s| s.bg(row_hover))
                             .tooltip(move |w, cx| make_wrapped_tooltip(toggle_tip.into(), w, cx))
                             .on_click(cx.listener(move |this, _, _, cx| {
                                 if !this.expanded_failures.remove(&turn_id) {
@@ -187,101 +93,86 @@ impl AgentCockpitApp {
                                 }
                                 cx.notify();
                             }))
-                            .child(if is_interrupted {
+                            .child(if pres.is_interrupted {
                                 render_interrupted_glyph(is_dark).into_any_element()
                             } else {
                                 Icon::new(LucideIconName::TriangleAlert)
-                                    .size(ui_px(13.))
+                                    .size(ui_px(12.))
                                     .text_color(accent)
                                     .into_any_element()
                             })
                             .child(
                                 div()
                                     .flex_shrink_0()
-                                    .px_2()
-                                    .py(ui_px(0.5))
-                                    .rounded_full()
-                                    .bg(tag_bg)
-                                    .text_size(ui_px(10.))
+                                    .text_xs()
                                     .font_weight(gpui::FontWeight::MEDIUM)
                                     .text_color(accent)
-                                    .child(tag),
+                                    .child(pres.tag),
                             )
                             .child(
                                 div()
                                     .flex_shrink_0()
-                                    .text_xs()
-                                    .font_weight(gpui::FontWeight::SEMIBOLD)
-                                    .text_color(fg)
-                                    .child(title),
+                                    .text_size(ui_px(11.))
+                                    .text_color(muted)
+                                    .child("·"),
                             )
-                            .when(!expanded && !inline_summary.is_empty(), |row| {
-                                row.child(
-                                    div()
-                                        .flex_1()
-                                        .min_w_0()
-                                        .text_size(ui_px(11.))
-                                        .text_color(muted)
-                                        .truncate()
-                                        .child(format!("· {inline_summary}")),
-                                )
-                            }),
+                            .child(
+                                div()
+                                    .min_w_0()
+                                    .truncate()
+                                    .text_xs()
+                                    .font_weight(gpui::FontWeight::MEDIUM)
+                                    .text_color(fg)
+                                    .child(pres.title),
+                            )
+                            .child(
+                                Icon::new(if expanded {
+                                    LucideIconName::ChevronUp
+                                } else {
+                                    LucideIconName::ChevronDown
+                                })
+                                .size(ui_px(12.))
+                                .text_color(muted),
+                            ),
                     )
                     .child(
-                        h_flex()
-                            .flex_shrink_0()
-                            .items_center()
-                            .gap_1()
-                            .child(
-                                Button::new(("turn-error-retry", turn_id))
-                                    .xsmall()
-                                    .ghost()
-                                    .icon(LucideIconName::RefreshCw)
-                                    .label(if is_interrupted {
-                                        crate::i18n::t("Continue", "Continuar")
-                                    } else {
-                                        crate::i18n::t("Retry", "Reintentar")
-                                    })
-                                    .tooltip(crate::i18n::t(
-                                        "Resume or retry from where it left off",
-                                        "Reanudar o reintentar desde donde quedó",
-                                    ))
-                                    .on_click(cx.listener(move |this, _, window, cx| {
-                                        this.continue_from_partial_turn(turn_id, window, cx);
-                                    })),
-                            )
-                            .child(
-                                Button::new(("turn-error-toggle", turn_id))
-                                    .xsmall()
-                                    .ghost()
-                                    .icon(if expanded {
-                                        LucideIconName::ChevronUp
-                                    } else {
-                                        LucideIconName::ChevronDown
-                                    })
-                                    .tooltip(toggle_tip)
-                                    .on_click(cx.listener(move |this, _, _, cx| {
-                                        if !this.expanded_failures.remove(&turn_id) {
-                                            this.expanded_failures.insert(turn_id);
-                                        }
-                                        cx.notify();
-                                    })),
-                            ),
+                        div().flex_shrink_0().child(
+                            Button::new(("turn-error-retry", turn_id))
+                                .xsmall()
+                                .ghost()
+                                .icon(LucideIconName::RefreshCw)
+                                .label(if pres.is_interrupted {
+                                    crate::i18n::t("Continue", "Continuar")
+                                } else {
+                                    crate::i18n::t("Retry", "Reintentar")
+                                })
+                                .tooltip(crate::i18n::t(
+                                    "Resume or retry from where it left off",
+                                    "Reanudar o reintentar desde donde quedó",
+                                ))
+                                .on_click(cx.listener(move |this, _, window, cx| {
+                                    this.continue_from_partial_turn(turn_id, window, cx);
+                                })),
+                        ),
                     ),
             )
-            .when(expanded, |card| {
+            .when(expanded, |wrap| {
                 let preview = clip_chars(&redacted_err, 8_000);
                 let line_col: gpui::Hsla = if is_error {
                     gpui::Hsla { alpha: 0.90, ..fg }
                 } else {
                     gpui::Hsla { alpha: 0.82, ..fg }
                 };
-                card.child(
+                wrap.child(
                     v_flex()
                         .w_full()
-                        .border_t_1()
-                        .border_color(pal.hairline)
-                        .px_3()
+                        .min_w_0()
+                        .rounded(crate::theme::radius::surface())
+                        .when(!cfg!(target_os = "windows"), |d| d.rounded_smoothing_ios())
+                        .border_1()
+                        .border_color(card_border)
+                        .bg(card_bg)
+                        .px_2p5()
                         .py_2()
                         .gap_2()
                         .child(
@@ -297,7 +188,7 @@ impl AgentCockpitApp {
                                         .text_size(ui_px(11.))
                                         .whitespace_normal()
                                         .text_color(muted)
-                                        .child(help),
+                                        .child(pres.help),
                                 )
                                 .child(
                                     h_flex()
@@ -337,8 +228,9 @@ impl AgentCockpitApp {
                                 div()
                                     .id(("turn-error-text", turn_id))
                                     .w_full()
-                                    .max_h(ui_px(220.))
+                                    .max_h(ui_px(200.))
                                     .overflow_y_scroll()
+                                    .on_scroll_wheel(|_, _, cx| cx.stop_propagation())
                                     .px_2p5()
                                     .py_2()
                                     .rounded(crate::theme::radius::control())
@@ -373,8 +265,9 @@ impl AgentCockpitApp {
                                         div()
                                             .id(("turn-error-console-tail", turn_id))
                                             .w_full()
-                                            .max_h(ui_px(150.))
+                                            .max_h(ui_px(140.))
                                             .overflow_y_scroll()
+                                            .on_scroll_wheel(|_, _, cx| cx.stop_propagation())
                                             .px_2p5()
                                             .py_1p5()
                                             .rounded(crate::theme::radius::control())

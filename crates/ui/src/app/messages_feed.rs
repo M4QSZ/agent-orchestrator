@@ -448,11 +448,11 @@ impl AgentCockpitApp {
                                         cx,
                                     ))
                                 })
-                                .when(!is_active && !turn.markdown_text.trim().is_empty(), |col| {
-                                    col.child(self.render_copy_bar(turn, cx))
-                                })
                                 .when_some(turn.error_text.as_deref(), |col, error| {
                                     col.child(self.render_failure_card(turn, error, cx))
+                                })
+                                .when(!is_active && !turn.markdown_text.trim().is_empty(), |col| {
+                                    col.child(self.render_copy_bar(turn, cx))
                                 })
                                 .when(!turn.is_user && !turn.cached_image_paths.is_empty(), |col| {
                                     let total_imgs = turn.cached_image_paths.len();
