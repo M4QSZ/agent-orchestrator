@@ -2,9 +2,8 @@
   "name": "cockpit-agent-orchestrator",
   "private": true,
   "type": "module",
-  "version": "0.2.257",
+  "version": "0.2.258",
   "releaseTimes": {
-    "0.2.234": 1798488059,
     "0.2.235": 1798490261,
     "0.2.236": 1798498294,
     "0.2.237": 1798506041,
@@ -27,7 +26,8 @@
     "0.2.254": 1798605052,
     "0.2.255": 1798632537,
     "0.2.256": 1798635369,
-    "0.2.257": 1798637482
+    "0.2.257": 1798637482,
+    "0.2.258": 1798639818
   },
   "description": "Cockpit multi-platform workspace preview server for AI Studio",
   "scripts": {

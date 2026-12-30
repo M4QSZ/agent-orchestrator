@@ -2,6 +2,10 @@
 
 All notable changes to **Cockpit (`agent-orchestrator`)** will be documented in this file.
 
+## 0.2.258 (2026-12-30)
+
+- **UI & Core:** Dots-to-capsules chat timeline with continuous hover, scrub pill, and starred landmarks.
+
 ## 0.2.257 (2026-12-30)
 
 - **UI & Runtime:** Add AppRootShell true GPUI retention, virtualized sidebar, async UI I/O, circuit-breaker, and persist chat alerts across restart.
