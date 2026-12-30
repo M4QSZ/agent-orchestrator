@@ -3,7 +3,7 @@
 use crate::readability::ui_px;
 use crate::theme::controls::{HEADER_CTRL_SIZE as HEADER_SIZE, ROW_GAP};
 
-use super::super::sidebar::{ACTION_PAD, ACTION_SIZE, BODY_INSET, ICON_GAP, ICON_PAD, NAV_ICON, ROW_H, sidebar_action};
+use super::super::sidebar::{ACTION_PAD, BODY_INSET, ICON_GAP, ICON_PAD, NAV_ICON, ROW_H, sidebar_action};
 use super::super::*;
 use super::{AttentionDotKind, SidebarRowItem};
 
@@ -81,15 +81,15 @@ impl AgentCockpitApp {
             } => {
                 let tid = *thread_id;
                 let a_ix = *index;
-                let dot_col = match kind {
-                    AttentionDotKind::Error => gpui::rgb_to_hsla(pal.err),
+                let alert_color = match kind {
+                    AttentionDotKind::Error => Some(gpui::rgb_to_hsla(pal.err)),
                     AttentionDotKind::Approve | AttentionDotKind::Paused => {
-                        gpui::rgb_to_hsla(pal.warn)
+                        Some(gpui::rgb_to_hsla(pal.warn))
                     }
-                    AttentionDotKind::Ready => gpui::rgb_to_hsla(pal.ok),
+                    AttentionDotKind::Ready => None,
                 };
                 let dismiss = format!(
-                    "{} · {title}",
+                    "{} · {title} · {tag}",
                     crate::i18n::tr(lang, "Dismiss alert", "Descartar aviso")
                 );
                 h_flex()
@@ -108,52 +108,15 @@ impl AgentCockpitApp {
                         this.switch_to_thread(tid, window, cx);
                     }))
                     .child(
-                        h_flex()
+                        div()
                             .flex_1()
                             .min_w_0()
-                            .items_center()
-                            .gap_2()
-                            .child(div().size(ui_px(6.)).rounded_full().flex_shrink_0().bg(dot_col))
-                            .child(
-                                div()
-                                    .flex_1()
-                                    .min_w_0()
-                                    .truncate()
-                                    .text_size(ui_px(12.))
-                                    .text_color(fg_col)
-                                    .child(title.clone()),
-                            ),
+                            .truncate()
+                            .text_size(ui_px(12.))
+                            .text_color(fg_col)
+                            .child(title.clone()),
                     )
-                    .child(
-                        h_flex()
-                            .flex_shrink_0()
-                            .items_center()
-                            .gap_1()
-                            .child(super::attention::badge(*tag, dot_col, is_dark))
-                            .child(
-                                super::super::cockpit_button::keyboard_button(
-                                    div().id(("attn-dismiss-btn", a_ix)),
-                                    dismiss,
-                                )
-                                .size(ui_px(ACTION_SIZE))
-                                .invisible()
-                                .group_hover("attention-row", |s| s.visible())
-                                .rounded_full()
-                                .flex()
-                                .items_center()
-                                .justify_center()
-                                .text_size(ui_px(11.))
-                                .text_color(muted)
-                                .hover(move |s| s.bg(row_hover_bg).text_color(fg_col))
-                                .cursor_pointer()
-                                .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
-                                .on_click(cx.listener(move |this, _, _, cx| {
-                                    cx.stop_propagation();
-                                    this.dismiss_attention_thread(tid, cx);
-                                }))
-                                .child("×"),
-                            ),
-                    )
+                    .child(self.attention_status(a_ix, tid, dismiss, tag, alert_color, cx))
                     .into_any_element()
             }
             SidebarRowItem::PinnedHeader => div()

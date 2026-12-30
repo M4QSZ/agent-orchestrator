@@ -1,4 +1,4 @@
-use super::super::sidebar::{ACTION_PAD, sidebar_action};
+use super::super::sidebar::{ACTION_PAD, ACTION_SIZE, sidebar_action};
 use super::super::*;
 use crate::i18n::tr;
 use crate::readability::ui_px;
@@ -17,6 +17,73 @@ pub(super) fn badge(label: &'static str, color: gpui::Hsla, is_dark: bool) -> im
 }
 
 impl AgentCockpitApp {
+    pub(super) fn attention_status(
+        &self,
+        index: usize,
+        tid: ThreadId,
+        dismiss: String,
+        tag: &'static str,
+        alert_color: Option<gpui::Hsla>,
+        cx: &Context<Self>,
+    ) -> impl IntoElement + use<> {
+        let muted = cx.theme().muted_foreground;
+        let fg = cx.theme().foreground;
+        let hover = crate::theme::current_palette().row_active;
+        let tip = tr(self.ui_language, "Dismiss alert", "Descartar aviso");
+
+        let status = match alert_color {
+            Some(color) => div()
+                .pr(ui_px(4.))
+                .text_size(ui_px(11.))
+                .text_color(color)
+                .child(tag)
+                .into_any_element(),
+            None => h_flex()
+                .size(ui_px(ACTION_SIZE))
+                .items_center()
+                .justify_center()
+                .child(Icon::new(LucideIconName::Check).size(ui_px(12.)).text_color(cx.theme().primary))
+                .into_any_element(),
+        };
+
+        // Hide the status without removing its footprint when the close button appears.
+        h_flex()
+            .relative()
+            .flex_shrink_0()
+            .min_w(ui_px(ACTION_SIZE))
+            .h(ui_px(ACTION_SIZE))
+            .items_center()
+            .justify_end()
+            .child(
+                div()
+                    .group_hover("attention-row", |s| s.invisible())
+                    .child(status),
+            )
+            .child(
+                cockpit_button::keyboard_button(div().id(("attn-dismiss-btn", index)), dismiss)
+                    .absolute()
+                    .right_0()
+                    .top_0()
+                    .size(ui_px(ACTION_SIZE))
+                    .invisible()
+                    .group_hover("attention-row", |s| s.visible())
+                    .rounded_full()
+                    .flex()
+                    .items_center()
+                    .justify_center()
+                    .text_color(muted)
+                    .hover(move |s| s.bg(hover).text_color(fg))
+                    .cursor_pointer()
+                    .tooltip(move |w, cx| make_wrapped_tooltip(tip.into(), w, cx))
+                    .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+                    .on_click(cx.listener(move |this, _, _, cx| {
+                        cx.stop_propagation();
+                        this.dismiss_attention_thread(tid, cx);
+                    }))
+                    .child(Icon::new(LucideIconName::Close).size(ui_px(11.5))),
+            )
+    }
+
     pub(super) fn attention_header(
         &self,
         total: usize,
@@ -38,7 +105,7 @@ impl AgentCockpitApp {
                 .text_color(muted)
                 .accessibility_label(tip)
                 .tooltip(tip)
-                .label("⋯"),
+                .icon(LucideIconName::ChevronDown),
         )
         .content(move |_, _, menu_cx| {
             let owner = view.clone();
