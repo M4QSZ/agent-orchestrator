@@ -2,6 +2,10 @@
 
 All notable changes to **Cockpit (`agent-orchestrator`)** will be documented in this file.
 
+## 0.2.253 (2026-12-30)
+
+- **UI, Runtime & Predictive:** Eliminate UI freezes, add GPUI retained islands at 60fps, optimize SQLite FTS5, Code Intel, predictive & PWA long-poll.
+
 ## 0.2.252 (2026-12-30)
 
 - **UI, Runtime & CI:** Fix 3 P0 crashes, stop 60fps idle redraw storm, extract cockpit-predictive & speed up GitHub builds.
