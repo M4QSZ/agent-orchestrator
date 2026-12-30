@@ -2,6 +2,10 @@
 
 All notable changes to **Cockpit (`agent-orchestrator`)** will be documented in this file.
 
+## 0.2.266 (2026-12-30)
+
+- **UI:** Keep active timeline slot as circular dot at rest.
+
 ## 0.2.265 (2026-12-30)
 
 - **UI:** Editorial inline failure and quota row above copy bar.
