@@ -67,6 +67,9 @@ pub struct TimelineSlotInput {
     pub kind: SlotKind,
     pub is_landmark: bool,
     pub is_hidden: bool,
+    /// True when any turn in this exchange/bucket is starred (protected landmark).
+    #[serde(default)]
+    pub is_starred: bool,
     /// True when the exchange contains a voice note / audio clip or dictated audio turn.
     pub has_voice_note: bool,
 }
@@ -139,6 +142,8 @@ pub struct RenderedBar {
     pub is_active: bool,
     pub is_marked: bool,
     pub is_landmark: bool,
+    #[serde(default)]
+    pub is_starred: bool,
     pub has_voice_note: bool,
     pub is_voice_playing: bool,
 }

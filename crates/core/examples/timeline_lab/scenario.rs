@@ -263,6 +263,7 @@ impl LabWorld {
             kind: t.kind,
             is_landmark: t.is_landmark,
             is_hidden: false,
+            is_starred: i == 3 || i == 10,
             has_voice_note: t.voice_note_file.is_some_and(is_audio_attachment_name),
         }).collect()
     }

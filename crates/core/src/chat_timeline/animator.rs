@@ -130,15 +130,16 @@ impl TimelineAnimator {
                 animating = true;
             }
 
-            let base_w = rest_base_width(slot) * compact_scale;
-            let audio_lift = st.band * (1.0 - fan * 0.45) * 18.0 * (0.35 + 0.65 * wake);
-            let target_w = (base_w + fan * 20.0 + audio_lift).clamp(4.0, max_tick_width);
+            let max_h = (slot_pitch * 0.50).clamp(3.0, 4.0);
+            let dot_d = (4.0 * compact_scale).clamp(3.0, max_h);
+            let base_w = rest_base_width(slot, dot_d, compact_scale);
+            let stretch_span = (max_tick_width - base_w).max(12.0);
+            let audio_lift = st.band * (1.0 - fan * 0.45) * stretch_span * 0.90 * (0.35 + 0.65 * wake);
+            let target_w = (base_w + fan * stretch_span + audio_lift).clamp(dot_d, max_tick_width);
 
-            // Smooth oval-capped pill height (3.0px rest, 3.4px active, up to 3.8px focus/audio)
-            // so rounded corners stay visibly curved even at 100% DPI without crowding slot_pitch.
-            let max_h = (slot_pitch * 0.48).clamp(2.8, 3.8);
-            let base_h = (if is_act || is_running { 3.4_f32 } else { 3.0_f32 }).min(max_h);
-            let target_h = (lerp(base_h, 3.8_f32.min(max_h), focus) + st.band * 0.25).min(max_h);
+            // True circular dots (4x4px) at rest morph into sleek capsules (up to 26x4.4px) on hover/audio.
+            let focus_h = (slot_pitch * 0.52).clamp(3.0, 4.4);
+            let target_h = (lerp(dot_d, focus_h, focus) + st.band * 0.25).min(focus_h);
             let wave_energy = fan.max(st.band);
 
             let idle_op = idle_opacity(slot, is_act, is_running);
@@ -195,6 +196,7 @@ impl TimelineAnimator {
                 is_active: is_act,
                 is_marked: slot.is_marked,
                 is_landmark: slot.is_landmark,
+                is_starred: slot.is_starred,
                 has_voice_note: slot.has_voice_note,
                 is_voice_playing,
             });
@@ -267,13 +269,14 @@ fn voice_bands_for(
 }
 
 fn idle_opacity(slot: &TimelineSlotInput, is_act: bool, is_running: bool) -> f32 {
-    if is_act || is_running { 0.88 }
-    else if slot.kind == SlotKind::Error { 0.82 }
-    else if slot.has_voice_note { 0.56 }
-    else if slot.kind == SlotKind::Modified { 0.42 }
-    else if slot.is_landmark { 0.34 }
-    else if slot.is_hidden { 0.16 }
-    else { 0.24 }
+    if is_act || is_running { 0.92 }
+    else if slot.kind == SlotKind::Error { 0.86 }
+    else if slot.is_starred { 0.84 }
+    else if slot.has_voice_note { 0.60 }
+    else if slot.kind == SlotKind::Modified { 0.44 }
+    else if slot.is_landmark { 0.36 }
+    else if slot.is_hidden { 0.18 }
+    else { 0.26 }
 }
 
 fn compute_voice_mix(
@@ -290,9 +293,8 @@ fn compute_voice_mix(
     else { 0.0 }
 }
 
-fn rest_base_width(slot: &TimelineSlotInput) -> f32 {
-    if slot.is_marked { 10.0 }
-    else if slot.is_active || slot.kind == SlotKind::Running { 8.0 }
-    else if slot.has_voice_note { 6.5 }
-    else { 6.0 }
+fn rest_base_width(slot: &TimelineSlotInput, dot_d: f32, compact_scale: f32) -> f32 {
+    if slot.is_marked { (14.0 * compact_scale).max(dot_d) }
+    else if slot.is_active || slot.kind == SlotKind::Running { (12.0 * compact_scale).max(dot_d) }
+    else { dot_d }
 }

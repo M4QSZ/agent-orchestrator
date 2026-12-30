@@ -2,8 +2,7 @@
 
 use crate::readability::ui_px;
 use orchestrator_core::chat_timeline::{
-    MAX_BUCKETS, SlotKind, TimelineSlotInput, VoiceActivity, is_audio_attachment_name,
-    slot_for_exchange, slot_pitch_for,
+    SlotKind, TimelineSlotInput, VoiceActivity, slot_for_exchange, slot_pitch_for,
 };
 use orchestrator_runtime::live_voice::LiveVoiceState;
 
@@ -11,6 +10,10 @@ use super::*;
 
 mod bars;
 mod menu;
+mod scrub;
+mod slots;
+
+pub(in crate::app) use scrub::TimelineUxState;
 
 pub(super) const MIN_CHAT_WIDTH: f32 = 520.;
 
@@ -78,6 +81,13 @@ impl AgentCockpitApp {
         let pal = crate::theme::current_palette();
         let primary_rgb = pal.primary;
         let voice_col = if pal.monochrome { pal.primary } else { pal.ok };
+        let star_col = if pal.monochrome {
+            pal.primary
+        } else if is_dark {
+            rgb(0xfbbf24)
+        } else {
+            rgb(0xd97706)
+        };
 
         let near_bottom = self.chat_list_state.is_following_tail()
             || self.chat_list_state.is_scrolled_to_end().unwrap_or(false)
@@ -108,121 +118,7 @@ impl AgentCockpitApp {
                 .or_else(|| markers.first().map(|(index, _)| *index))
         };
 
-        struct TimelineSlot {
-            slot_id: usize,
-            target_turn_ix: usize,
-            is_active: bool,
-            kind: SlotKind,
-            is_landmark: bool,
-            is_hidden: bool,
-            has_voice_note: bool,
-            range_lo: usize,
-            range_hi: usize,
-            mod_count: usize,
-            tool_count: usize,
-        }
-
-        let classify_turn = |turn_ix: usize| -> (SlotKind, bool, usize, usize, bool) {
-            let user_turn = thread.turns.get(turn_ix);
-            let next_reply = thread.turns.get(turn_ix + 1).filter(|t| !t.is_user);
-            let reply_running = next_reply.is_some_and(|t| t.status.is_active());
-            let reply_error = next_reply.is_some_and(|t| t.status == AgentStatus::Error);
-            let mod_count = next_reply.map(|t| t.modified_files.len()).unwrap_or(0);
-            let tool_count = next_reply.map(|t| t.tools.len()).unwrap_or(0);
-            let has_voice_note = user_turn
-                .into_iter()
-                .chain(next_reply)
-                .any(|t| t.attachments.iter().any(|a| is_audio_attachment_name(&a.name)));
-            let kind = if reply_running {
-                SlotKind::Running
-            } else if reply_error {
-                SlotKind::Error
-            } else if mod_count > 0 {
-                SlotKind::Modified
-            } else {
-                SlotKind::Normal
-            };
-            let is_landmark = mod_count > 0 || tool_count >= 3;
-            (kind, is_landmark, mod_count, tool_count, has_voice_note)
-        };
-
-        // Bounded density engine:
-        // <= 22 turns -> 1:1 turns; > 22 turns -> 22 priority-pinned buckets (active/running/code/error preserved).
-        let is_dense = total > MAX_BUCKETS;
-        let slots: Vec<TimelineSlot> = if !is_dense {
-            markers
-                .iter()
-                .enumerate()
-                .map(|(pos_0, (turn_ix, turn))| {
-                    let (kind, is_landmark, mod_count, tool_count, has_voice_note) =
-                        classify_turn(*turn_ix);
-                    TimelineSlot {
-                        slot_id: turn.id,
-                        target_turn_ix: *turn_ix,
-                        is_active: selected == Some(*turn_ix),
-                        kind,
-                        is_landmark,
-                        is_hidden: *turn_ix < start_ix,
-                        has_voice_note,
-                        range_lo: pos_0,
-                        range_hi: pos_0 + 1,
-                        mod_count,
-                        tool_count,
-                    }
-                })
-                .collect()
-        } else {
-            let mut out = Vec::with_capacity(MAX_BUCKETS);
-            for b in 0..MAX_BUCKETS {
-                let lo = b * total / MAX_BUCKETS;
-                let hi = ((b + 1) * total / MAX_BUCKETS).max(lo + 1).min(total);
-                if lo >= total {
-                    break;
-                }
-                let mut best_pos = lo;
-                let mut best_kind = SlotKind::Normal;
-                let mut best_landmark = false;
-                let mut best_active = false;
-                let mut best_mod = 0usize;
-                let mut best_tools = 0usize;
-                let mut any_visible = false;
-                let mut any_voice = false;
-                for pos in lo..hi {
-                    let (t_ix, _) = markers[pos];
-                    if t_ix >= start_ix {
-                        any_visible = true;
-                    }
-                    let is_act = selected == Some(t_ix);
-                    let (k, lm, mc, tc, vn) = classify_turn(t_ix);
-                    any_voice |= vn;
-                    let promote = is_act
-                        || (!best_active && (k > best_kind || (k == best_kind && lm && !best_landmark)));
-                    if pos == lo || promote {
-                        best_pos = pos;
-                        best_kind = k;
-                        best_landmark = lm;
-                        best_active = best_active || is_act;
-                        best_mod = mc;
-                        best_tools = tc;
-                    }
-                }
-                let (target_turn_ix, _) = markers[best_pos];
-                out.push(TimelineSlot {
-                    slot_id: b,
-                    target_turn_ix,
-                    is_active: best_active,
-                    kind: best_kind,
-                    is_landmark: best_landmark,
-                    is_hidden: !any_visible,
-                    has_voice_note: any_voice,
-                    range_lo: lo,
-                    range_hi: hi,
-                    mod_count: best_mod,
-                    tool_count: best_tools,
-                });
-            }
-            out
-        };
+        let slots = slots::build_timeline_slots(thread, &markers, selected, start_ix);
 
         let selection = self.timeline_selection.ids_for(thread.id);
         let slot_count = slots.len().max(1);
@@ -264,6 +160,7 @@ impl AgentCockpitApp {
                     kind: slot.kind,
                     is_landmark: slot.is_landmark,
                     is_hidden: slot.is_hidden,
+                    is_starred: slot.is_starred,
                     has_voice_note: slot.has_voice_note,
                 }
             })
@@ -277,6 +174,7 @@ impl AgentCockpitApp {
         };
         let bars_layer: gpui::AnyElement = bars::TimelineAdaptiveBarsElement {
             id: gpui::ElementId::Name("chat-timeline-adaptive-bars".into()),
+            bridge: self.timeline_ux.bars_bridge.clone(),
             spec: bars::AdaptiveBarsSpec {
                 thread_salt,
                 slots: slot_inputs,
@@ -293,18 +191,21 @@ impl AgentCockpitApp {
                 fg: pal.fg,
                 primary: primary_rgb,
                 voice_col,
+                star_col,
                 err: pal.err,
             },
         }
         .into_any_element();
-        let menu = hover_slot.map(|idx| {
+        let show_full_menu = !self.timeline_ux.scrubbing
+            && (self.timeline_ux.menu_open || self.timeline_keyboard_turn.is_some() || selection.is_some());
+        let menu = hover_slot.and_then(|idx| {
             let slot = &slots[idx];
             let mid = rail_height * 0.5 + (idx as f32 + 0.5 - slot_count as f32 * 0.5) * fixed_slot_h;
-            let (positions, kind, mods, tools) = if let Some(pos) = keyboard_pos {
-                let (kind, _, mods, tools, _) = classify_turn(markers[pos].0);
-                (pos..pos + 1, kind, mods, tools)
+            let (positions, kind, mods, tools, is_starred) = if let Some(pos) = keyboard_pos {
+                let c = slots::classify_turn(thread, &markers, pos);
+                (pos..pos + 1, c.kind, c.mod_count, c.tool_count, c.is_starred)
             } else {
-                (slot.range_lo..slot.range_hi, slot.kind, slot.mod_count, slot.tool_count)
+                (slot.range_lo..slot.range_hi, slot.kind, slot.mod_count, slot.tool_count, slot.is_starred)
             };
             let mut tags = Vec::new();
             if kind == SlotKind::Running {
@@ -317,13 +218,33 @@ impl AgentCockpitApp {
             if tools > 0 {
                 tags.push(format!("{} {}", tools, crate::i18n::t("steps", "pasos")));
             }
-            self.timeline_menu(thread, &markers, menu::PreviewRange {
+            let status = tags.join(" · ");
+            if self.timeline_ux.scrubbing {
+                let pos = markers
+                    .iter()
+                    .position(|(ix, _)| *ix == slot.target_turn_ix)
+                    .unwrap_or(positions.start);
+                return Some(self.render_scrub_pill(scrub::ScrubPreview {
+                    pos,
+                    total,
+                    anchor: mid,
+                    left: rail_width,
+                    max_height: rail_height,
+                    snippet: chat_history::preview(markers[pos].1),
+                    status,
+                    is_starred,
+                }, cx));
+            }
+            if !show_full_menu {
+                return None;
+            }
+            Some(self.timeline_menu(thread, &markers, menu::PreviewRange {
                 positions,
                 anchor: mid,
                 left: rail_width,
                 max_height: rail_height,
-                status: tags.join(" · "),
-            }, cx)
+                status,
+            }, cx))
         });
 
         v_flex()
@@ -360,6 +281,10 @@ impl AgentCockpitApp {
                         return;
                     };
                     this.timeline_close_task = None;
+                    this.timeline_ux.open_task = None;
+                    this.timeline_ux.scrubbing = false;
+                    this.timeline_ux.menu_open = true;
+                    this.timeline_ux.bars_bridge.borrow_mut().cursor_slot = None;
                     this.timeline_keyboard_turn = Some(turn_id);
                     this.timeline_hover_slot = Some(slot_for_exchange(pos, total, slot_count));
                 } else {
@@ -384,6 +309,33 @@ impl AgentCockpitApp {
                     .on_hover(cx.listener(|this, inside: &bool, window, cx| {
                         this.timeline_pointer(false, *inside, window, cx);
                     }))
+                    .on_mouse_move(cx.listener(move |this, ev: &gpui::MouseMoveEvent, window, cx| {
+                        let bounds = this.timeline_ux.bars_bridge.borrow().bounds;
+                        if let Some((origin_y, stack_h)) = bounds {
+                            let cursor = scrub::compute_cursor_slot(
+                                f32::from(ev.position.y),
+                                origin_y,
+                                stack_h,
+                                slot_count,
+                            );
+                            bars::set_live_cursor(&this.timeline_ux.bars_bridge, cursor, cx);
+                        }
+                        if this.timeline_ux.scrubbing && ev.pressed_button != Some(MouseButton::Left) {
+                            this.timeline_ux.scrubbing = false;
+                            this.schedule_timeline_menu_open(window, cx);
+                            cx.notify();
+                        }
+                    }))
+                    .on_mouse_up(
+                        MouseButton::Left,
+                        cx.listener(|this, _, window, cx| {
+                            if this.timeline_ux.scrubbing {
+                                this.timeline_ux.scrubbing = false;
+                                this.schedule_timeline_menu_open(window, cx);
+                                cx.notify();
+                            }
+                        }),
+                    )
                     // Visual bars layer (inline during panel slide / idle so it tracks sidebar spring 1:1).
                     .child(bars_layer)
                     // The menu is a sibling of the jump and scrub targets.
@@ -402,7 +354,7 @@ impl AgentCockpitApp {
                                     .w_full()
                                     .h(ui_px(fixed_slot_h))
                                     .cursor_pointer()
-                                    .on_hover(cx.listener(move |this, hovered: &bool, _, cx| {
+                                    .on_hover(cx.listener(move |this, hovered: &bool, window, cx| {
                                         if *hovered {
                                             if !this.timeline_hovered
                                                 || this.timeline_keyboard_turn.is_some()
@@ -411,6 +363,7 @@ impl AgentCockpitApp {
                                                 this.timeline_keyboard_turn = None;
                                                 this.timeline_hovered = true;
                                                 this.timeline_hover_slot = Some(idx);
+                                                this.schedule_timeline_menu_open(window, cx);
                                                 cx.notify();
                                             }
                                         }
@@ -429,9 +382,12 @@ impl AgentCockpitApp {
                                             if ev.pressed_button == Some(MouseButton::Left)
                                                 && this.timeline_hover_slot != Some(idx)
                                             {
+                                                this.timeline_ux.scrubbing = true;
+                                                this.timeline_ux.open_task = None;
                                                 this.timeline_keyboard_turn = None;
                                                 this.timeline_hover_slot = Some(idx);
                                                 this.jump_to_turn(target_ix, cx);
+                                                cx.notify();
                                             }
                                         },
                                     ))
@@ -440,7 +396,7 @@ impl AgentCockpitApp {
             )
             .children(menu)
             // A selection survives leaving a preview and moving across buckets.
-            .when_some(selection.filter(|_| hover_slot.is_none()), |rail, ids| {
+            .when_some(selection.filter(|_| hover_slot.is_none() || !show_full_menu), |rail, ids| {
                 rail.child(
                     div()
                         .id("timeline-selection-bar")

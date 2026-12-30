@@ -1584,6 +1584,7 @@ impl AgentCockpitApp {
             timeline_keyboard_turn: None,
             timeline_menu_hovered: false,
             timeline_close_task: None,
+            timeline_ux: Default::default(),
             failover_attempted_turns: HashSet::new(),
             engine_fail_cooldowns: [None, None, None, None],
             expanded_folder_all: HashSet::new(),

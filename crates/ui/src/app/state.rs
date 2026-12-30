@@ -611,6 +611,7 @@ pub struct AgentCockpitApp {
     pub(in crate::app) timeline_keyboard_turn: Option<usize>,
     pub(in crate::app) timeline_menu_hovered: bool,
     pub(in crate::app) timeline_close_task: Option<Task<()>>,
+    pub(in crate::app) timeline_ux: chat_timeline::TimelineUxState,
     pub(in crate::app) failover_attempted_turns: HashSet<usize>,
     pub(in crate::app) engine_fail_cooldowns: [Option<i64>; 4],
     pub(in crate::app) expanded_folder_all: HashSet<PathBuf>,

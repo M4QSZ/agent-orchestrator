@@ -32,12 +32,44 @@ pub(super) struct AdaptiveBarsSpec {
     pub fg: gpui::Rgba,
     pub primary: gpui::Rgba,
     pub voice_col: gpui::Rgba,
+    pub star_col: gpui::Rgba,
     pub err: gpui::Rgba,
+}
+
+#[derive(Default)]
+pub(super) struct TimelineBarsBridge {
+    pub bounds: Option<(f32, f32)>,
+    pub cursor_slot: Option<f32>,
+    entity: Option<gpui::WeakEntity<TimelineAdaptiveBarsView>>,
+}
+
+pub(super) fn set_live_cursor(
+    bridge: &Rc<RefCell<TimelineBarsBridge>>,
+    cursor: Option<f32>,
+    cx: &mut gpui::App,
+) {
+    let wake = {
+        let mut guard = bridge.borrow_mut();
+        let changed = match (guard.cursor_slot, cursor) {
+            (Some(a), Some(b)) => (a - b).abs() >= 0.015,
+            (None, None) => false,
+            _ => true,
+        };
+        if !changed {
+            return;
+        }
+        guard.cursor_slot = cursor;
+        guard.entity.as_ref().and_then(|w| w.upgrade())
+    };
+    if let Some(ent) = wake {
+        ent.update(cx, |_, cx| cx.notify());
+    }
 }
 
 struct TimelineAdaptiveBarsView {
     anim_id: u64,
     spec: Rc<RefCell<AdaptiveBarsSpec>>,
+    bridge: Rc<RefCell<TimelineBarsBridge>>,
     animator: TimelineAnimator,
     last_thread_salt: usize,
     last_tick: Option<Instant>,
@@ -52,6 +84,7 @@ impl Drop for TimelineAdaptiveBarsView {
 impl TimelineAdaptiveBarsView {
     fn new(
         spec: Rc<RefCell<AdaptiveBarsSpec>>,
+        bridge: Rc<RefCell<TimelineBarsBridge>>,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Self {
@@ -64,6 +97,7 @@ impl TimelineAdaptiveBarsView {
         Self {
             anim_id: crate::usage_ring::next_shared_anim_id(),
             spec,
+            bridge,
             animator: TimelineAnimator::new(),
             last_thread_salt: salt,
             last_tick: None,
@@ -82,11 +116,16 @@ fn blend_rgba(a: gpui::Rgba, b: gpui::Rgba, t: f32) -> gpui::Rgba {
 }
 
 fn bar_color(bar: &RenderedBar, spec: &AdaptiveBarsSpec) -> gpui::Rgba {
-    let neutral = bar.kind != SlotKind::Error && bar.kind != SlotKind::Running && !bar.is_active;
+    let neutral = bar.kind != SlotKind::Error
+        && bar.kind != SlotKind::Running
+        && !bar.is_active
+        && !bar.is_starred;
     let base = if bar.kind == SlotKind::Error {
         spec.err
     } else if bar.kind == SlotKind::Running || bar.is_active {
         spec.primary
+    } else if bar.is_starred {
+        spec.star_col
     } else {
         spec.fg
     };
@@ -149,10 +188,15 @@ impl Render for TimelineAdaptiveBarsView {
             reduce_motion,
             compact_scale: 1.0,
         };
+        let live_cursor = if spec.hovered {
+            self.bridge.borrow().cursor_slot
+        } else {
+            None
+        };
         let input = TimelineFrameInput {
             hovered: spec.hovered,
             hover_slot: spec.hover_slot,
-            hover_cursor_slot: spec.hover_slot.map(|i| i as f32),
+            hover_cursor_slot: live_cursor.or_else(|| spec.hover_slot.map(|i| i as f32)),
             voice: if window_active { spec.voice } else { VoiceActivity::Idle },
             voice_bands_override: None,
             system_bands,
@@ -182,7 +226,7 @@ impl Render for TimelineAdaptiveBarsView {
         let slot_pitch = frame.slot_pitch;
         let full_stack_height = spec.full_stack_height.max(frame.total_height);
 
-        // Left-aligned oval-capped timeline pills: steady hit-targets, smooth rounded ends, rightward fan.
+        // Left-aligned dots-to-capsules rail: crisp 4px dots at rest extrude smoothly rightward.
         v_flex()
             .w_full()
             .h(ui_px(full_stack_height))
@@ -212,6 +256,7 @@ struct TimelineAdaptiveBarsSlot {
 pub(super) struct TimelineAdaptiveBarsElement {
     pub id: gpui::ElementId,
     pub spec: AdaptiveBarsSpec,
+    pub bridge: Rc<RefCell<TimelineBarsBridge>>,
 }
 
 impl IntoElement for TimelineAdaptiveBarsElement {
@@ -261,14 +306,17 @@ impl Element for TimelineAdaptiveBarsElement {
                                 ent.update(cx, |_, cx| cx.notify());
                             });
                         }
+                        self.bridge.borrow_mut().entity = Some(slot.entity.downgrade());
                         slot
                     }
                     None => {
                         let shared = Rc::new(RefCell::new(next_spec));
                         let shared_for_view = shared.clone();
+                        let bridge_for_view = self.bridge.clone();
                         let entity = cx.new(|cx| {
-                            TimelineAdaptiveBarsView::new(shared_for_view, window, cx)
+                            TimelineAdaptiveBarsView::new(shared_for_view, bridge_for_view, window, cx)
                         });
+                        self.bridge.borrow_mut().entity = Some(entity.downgrade());
                         TimelineAdaptiveBarsSlot {
                             entity,
                             spec: shared,
@@ -286,11 +334,13 @@ impl Element for TimelineAdaptiveBarsElement {
         &mut self,
         _id: Option<&gpui::GlobalElementId>,
         _inspector_id: Option<&gpui::InspectorElementId>,
-        _bounds: gpui::Bounds<gpui::Pixels>,
+        bounds: gpui::Bounds<gpui::Pixels>,
         child: &mut Self::RequestLayoutState,
         window: &mut Window,
         cx: &mut gpui::App,
     ) {
+        self.bridge.borrow_mut().bounds =
+            Some((f32::from(bounds.origin.y), f32::from(bounds.size.height)));
         child.prepaint(window, cx);
     }
 

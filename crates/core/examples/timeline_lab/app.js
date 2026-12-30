@@ -122,6 +122,7 @@ function barColor(bar, pal, side) {
   let base = pal.fg;
   if (bar.kind === "error") base = pal.err;
   else if (bar.kind === "running" || bar.is_active) base = pal.primary;
+  else if (bar.is_starred) base = pal.dark ? [251, 191, 36] : [217, 119, 6];
   let col = mixRgb(base, pal.primary, bar.primary_mix);
   col = mixRgb(col, pal.voice, bar.voice_mix);
   if (side === "after") {
@@ -222,6 +223,7 @@ function rafTick(ts) {
       d.kind = s.kind;
       d.is_active = s.is_active;
       d.is_landmark = s.is_landmark;
+      d.is_starred = s.is_starred;
     }
     paintSvg("after", cur);
   }

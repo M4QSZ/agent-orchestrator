@@ -52,57 +52,6 @@ fn protected_rows_allow_only_deselection_in_selection_mode() {
 }
 
 impl AgentCockpitApp {
-    pub(in crate::app) fn reset_timeline_selection(&mut self) {
-        self.timeline_selection.reset();
-        self.reset_timeline_hover();
-    }
-
-    pub(in crate::app) fn reset_timeline_hover(&mut self) {
-        self.timeline_close_task = None;
-        self.timeline_menu_hovered = false;
-        self.timeline_hovered = false;
-        self.timeline_hover_slot = None;
-        self.timeline_keyboard_turn = None;
-    }
-
-    pub(super) fn timeline_pointer(&mut self, menu: bool, inside: bool, window: &mut Window, cx: &mut Context<Self>) {
-        let changed = if menu {
-            let prev = self.timeline_menu_hovered;
-            self.timeline_menu_hovered = inside;
-            prev != inside
-        } else {
-            let prev = self.timeline_hovered;
-            self.timeline_hovered = inside;
-            prev != inside
-        };
-        self.timeline_close_task = None;
-        if inside && changed {
-            cx.notify();
-        }
-        if !self.timeline_hovered && !self.timeline_menu_hovered {
-            // Let a pointer cross the seam between independent hit targets.
-            self.timeline_close_task = Some(cx.spawn_in(window, async move |weak, cx| {
-                cx.background_executor()
-                    .timer(Duration::from_millis(140))
-                    .await;
-                let _ = weak.update_in(cx, |this, window, cx| {
-                    let menu_child_focused = this.timeline_focus.contains_focused(window, cx)
-                        && !this.timeline_focus.is_focused(window);
-                    if this.timeline_hovered
-                        || this.timeline_menu_hovered
-                        || this.timeline_keyboard_turn.is_some()
-                        || menu_child_focused
-                    {
-                        return;
-                    }
-                    this.timeline_keyboard_turn = None;
-                    this.timeline_hover_slot = None;
-                    cx.notify();
-                });
-            }));
-        }
-    }
-
     pub(super) fn timeline_selection_actions(
         &self,
         id: ThreadId,

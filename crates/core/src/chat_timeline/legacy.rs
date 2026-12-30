@@ -71,6 +71,7 @@ pub(super) fn eval_legacy(
             is_active: is_act,
             is_marked: slot.is_marked,
             is_landmark: slot.is_landmark,
+            is_starred: slot.is_starred,
             has_voice_note: slot.has_voice_note,
             is_voice_playing: false,
         });

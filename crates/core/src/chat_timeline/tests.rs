@@ -16,6 +16,7 @@ fn sample_slots() -> Vec<TimelineSlotInput> {
             },
             is_landmark: i == 3 || i == 7,
             is_hidden: false,
+            is_starred: i == 4,
             has_voice_note: i == 2 || i == 9,
         })
         .collect()
@@ -37,13 +38,16 @@ fn adaptive_rest_matches_codex_slim_hairline_geometry() {
         input,
         1.0 / 60.0,
     );
-    // Uniform 6px oval-capped pills, steady 10px pitch, visibly rounded 3px stroke, calm opacity.
+    // Inactive turns rest as 4x4px dots; active/running turns rest as 12px capsules.
     assert!(adaptive.avg_width < legacy.avg_width * 0.78);
     assert!((adaptive.slot_pitch - 10.0).abs() < 0.01);
     assert!(adaptive.total_height < legacy.total_height * 0.75);
-    assert!((adaptive.bars[0].width - 6.0).abs() < 0.05);
-    assert!((adaptive.bars[0].height - 3.0).abs() < 0.05);
-    assert!(adaptive.bars[11].height >= 3.35 && adaptive.bars[11].height <= 3.45);
+    assert!((adaptive.bars[0].width - 4.0).abs() < 0.05);
+    assert!((adaptive.bars[0].height - 4.0).abs() < 0.05);
+    assert!((adaptive.bars[0].width - adaptive.bars[0].height).abs() < 0.05);
+    assert!(adaptive.bars[11].width >= 11.8 && adaptive.bars[11].width <= 12.2);
+    assert!((adaptive.bars[11].height - 4.0).abs() < 0.05);
+    assert!(adaptive.bars[4].is_starred && adaptive.bars[4].opacity >= 0.80);
     assert!(adaptive.bars[0].opacity < legacy.bars[0].opacity * 0.4);
 }
 
@@ -67,7 +71,7 @@ fn hover_fans_rightward_like_codex_without_fat_height_or_pitch_jump() {
         1.0 / 60.0,
     );
     // Zero harsh frame-1 pop: width grows gradually on the first 16ms tick.
-    assert!((frame1.bars[6].width - rest.bars[6].width).abs() < 1.8);
+    assert!((frame1.bars[6].width - rest.bars[6].width).abs() < 2.2);
 
     let mut frame = frame1;
     for step in 2..=45 {
@@ -87,18 +91,18 @@ fn hover_fans_rightward_like_codex_without_fat_height_or_pitch_jump() {
     assert!(frame.expand > 0.94);
     // Constant pitch: hit targets never drift vertically during hover.
     assert!((frame.slot_pitch - rest.slot_pitch).abs() < 0.01);
-    // Codex fan widths (6 -> 10 -> 14.5 -> 20 -> 26) and oval-capped pill height (<= 3.8px).
+    // Dots morph into rightward capsules (4 -> 8.2 -> 13.4 -> 19.4 -> 26px) with sleek height (<= 4.4px).
     assert!(frame.bars[6].width >= 24.5 && frame.bars[6].width <= 26.1);
-    assert!(frame.bars[5].width >= 18.5 && frame.bars[5].width <= 21.5);
-    assert!(frame.bars[4].width >= 13.0 && frame.bars[4].width <= 16.0);
-    assert!(frame.bars[0].width <= 6.2, "far bars must stay calm: {}", frame.bars[0].width);
+    assert!(frame.bars[5].width >= 18.0 && frame.bars[5].width <= 21.0);
+    assert!(frame.bars[4].width >= 12.0 && frame.bars[4].width <= 15.0);
+    assert!(frame.bars[0].width <= 4.2, "far dots must stay circular: {}", frame.bars[0].width);
     assert!(
-        frame.bars.iter().all(|b| b.height >= 2.95 && b.height <= 3.85),
-        "bars must stay sleek oval pills without crowding slot_pitch"
+        frame.bars.iter().all(|b| b.height >= 3.95 && b.height <= 4.45),
+        "bars must stay crisp 4.0-4.4px dots/capsules without crowding slot_pitch"
     );
-    // Only the focused peak pops high-contrast; normal/modified neighbors stay subtle while errors stay legible.
+    // Only the focused peak pops high-contrast; normal/modified neighbors stay subtle while errors/stars stay legible.
     assert!(frame.bars[6].opacity > 0.90);
-    assert!(frame.bars[7].opacity < 0.55 && frame.bars[4].opacity < 0.40);
+    assert!(frame.bars[7].opacity < 0.58 && frame.bars[3].opacity < 0.55);
     assert!(frame.bars[5].opacity > 0.80);
 
     for step in 46..=115 {
@@ -116,6 +120,31 @@ fn hover_fans_rightward_like_codex_without_fat_height_or_pitch_jump() {
     }
     assert!(frame.expand < 0.03);
     assert!((frame.bars[6].width - rest.bars[6].width).abs() < 0.3);
+}
+
+#[test]
+fn continuous_fractional_cursor_interpolates_adjacent_capsules_smoothly() {
+    let slots = sample_slots();
+    let cfg = TimelineConfig { reduce_motion: true, ..Default::default() };
+    let mut anim = TimelineAnimator::new();
+    let frame = anim.step(
+        &slots,
+        cfg,
+        TimelineFrameInput {
+            hovered: true,
+            hover_slot: Some(6),
+            hover_cursor_slot: Some(6.5),
+            ..Default::default()
+        },
+        1.0 / 60.0,
+    );
+    assert!(
+        (frame.bars[6].width - frame.bars[7].width).abs() < 0.25,
+        "midpoint cursor should stretch adjacent dots equally: {} vs {}",
+        frame.bars[6].width,
+        frame.bars[7].width
+    );
+    assert!(frame.bars[6].width > 18.0 && frame.bars[6].width < 25.0);
 }
 
 #[test]
