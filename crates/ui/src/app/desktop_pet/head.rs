@@ -246,7 +246,11 @@ fn icon_image(id: &str, color: u32, pixels: u32) -> Arc<RenderImage> {
         .or_insert_with(|| {
             // Downsample the coverage mask once at the display's native scale.
             // Sampling the 128px artwork directly skips strokes on small icons.
-            let beta = beta_raster::BetaDesign::parse(id);
+            let beta = beta_raster::BetaDesign::parse(id).or_else(|| {
+                simple::Simple::parse(id)
+                    .is_none()
+                    .then(|| beta_raster::BetaDesign::fallback_flat(id, color))
+            });
             let source = match beta {
                 Some(design) => beta_raster::glyph(design, color),
                 None => simple::glyph(Some(id), color),
@@ -350,13 +354,15 @@ mod tests {
         assert_eq!(icon_color(0xe7eaf7, true), 0xe7eaf7);
         assert_ne!(icon_color(0xe7eaf7, false), 0xe7eaf7);
         assert_eq!(icon_color(0x5984ff, false), 0x5984ff);
-        for side in [14, 18, 21, 28, 42] {
-            let icon = icon_image("simple:12:0:f56ba8", 0xf56ba8, side);
-            assert_eq!(icon.frame_count(), 1);
-            let data = icon.as_bytes(0).unwrap();
-            assert_eq!(data.len(), (side * side * 4) as usize);
-            assert!(data.chunks_exact(4).any(|p| p[3] > 160));
-            assert!(data.chunks_exact(4).any(|p| p[3] > 0 && p[3] < 128));
+        for id in ["simple:12:0:f56ba8", "beta:0:0:5984ff", ""] {
+            for side in [14, 18, 21, 28, 42] {
+                let icon = icon_image(id, 0xf56ba8, side);
+                assert_eq!(icon.frame_count(), 1);
+                let data = icon.as_bytes(0).unwrap();
+                assert_eq!(data.len(), (side * side * 4) as usize);
+                assert!(data.chunks_exact(4).any(|p| p[3] > 160));
+                assert!(data.chunks_exact(4).any(|p| p[3] > 0 && p[3] < 128));
+            }
         }
     }
 

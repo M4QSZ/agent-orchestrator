@@ -30,14 +30,19 @@ mod thumbnail;
 pub(super) use thumbnail::mobile_icon;
 
 /// Resolves any assistant profile (including legacy saved pixel IDs or icon-only profiles)
-/// to a smooth vector identifier (`simple:`, `glass:`, or `beta:`).
+/// to a smooth vector identifier (`beta:` by default, or the optional `simple:` / `glass:` styles).
 pub(super) fn effective_pet_id(bot: &PersonalBotConfig) -> String {
-    if let Some(raw) = bot.pet_id()
-        && let Some(beta) = beta_raster::BetaDesign::parse(raw)
-    {
-        return beta.id();
+    let accent = bot.accent_rgb_u32();
+    if let Some(raw) = bot.pet_id() {
+        if let Some(beta) = beta_raster::BetaDesign::parse(raw) {
+            return beta.id();
+        }
+        if let Some(classic) = simple::Simple::parse(raw) {
+            return classic.id();
+        }
+        return beta_raster::BetaDesign::fallback_flat(raw, accent).id();
     }
-    simple::Simple::resolve(bot.pet_id(), bot.accent_rgb_u32()).id()
+    beta_raster::BetaDesign::fallback_flat("", accent).id()
 }
 
 pub(super) fn play_sound_for_pet(
@@ -68,16 +73,21 @@ fn icon_only_desktop_pet_only_changes_with_its_appearance() {
         accent_hex: "#5984ff".into(),
         ..Default::default()
     };
-    let current = "simple:0:0:5984ff";
+    let current = "beta:0:0:5984ff";
     assert!(same_desktop_pet(&bot, current));
-    assert!(!same_desktop_pet(&bot, "simple:0:1:5984ff"));
-    assert!(!same_desktop_pet(&bot, "simple:2:0:5984ff"));
+    assert!(!same_desktop_pet(&bot, "beta:0:1:5984ff"));
+    assert!(!same_desktop_pet(&bot, "beta:2:0:5984ff"));
     bot.accent_hex = "#ffaabb".into();
     assert!(!same_desktop_pet(&bot, current));
-    // Legacy pixel IDs upgrade cleanly to smooth vector pets.
+    // Legacy pixel IDs upgrade cleanly to Flat Glyphs vector pets.
     bot.pet_id = Some("rana".into());
     assert!(!same_desktop_pet(&bot, current));
-    assert!(simple::Simple::parse(&effective_pet_id(&bot)).is_some());
+    assert!(orchestrator_core::pet_beta::BetaPet::parse(&effective_pet_id(&bot)).is_some());
+    // Explicit Classic and Dark Glass options remain preserved verbatim.
+    bot.pet_id = Some("simple:4:1:f56ba8".into());
+    assert_eq!(effective_pet_id(&bot), "simple:4:1:f56ba8");
+    bot.pet_id = Some("glass:0:0:15bfa7".into());
+    assert_eq!(effective_pet_id(&bot), "glass:0:0:15bfa7");
 }
 
 #[allow(dead_code)]

@@ -1,3 +1,4 @@
+// cockpit-size: PersonalBotConfig, BotProfiles atomic lock persistence, presets, and roundtrip tests share private schema invariants.
 //! Cockpit and Cluster share this file format. The first assistant retains the
 //! original flat JSON layout and the rest have permanent, independent identities.
 
@@ -38,7 +39,7 @@ pub struct PersonalBotConfig {
     /// Memoria persistente del asistente: se conserva aunque el usuario vacíe el chat.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub memory_notes: Vec<String>,
-    /// Mascota del atlas o diseño `simple:forma:ojos:rrggbb`. `None` indica solo icono.
+    /// Mascota vectorial (`beta:` por defecto, o las opciones `simple:` / `glass:`). `None` indica solo icono.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub pet_id: Option<String>,
     #[serde(default, skip_serializing_if = "std::collections::BTreeSet::is_empty")]
@@ -259,7 +260,7 @@ impl Default for PersonalBotConfig {
             enabled: true,
             bot_thread_id: None,
             memory_notes: Vec::new(),
-            pet_id: Some("simple:0:0:5984ff".into()),
+            pet_id: Some(orchestrator_core::pet_beta::DEFAULT_PET_ID.into()),
         }
     }
 }
@@ -646,6 +647,7 @@ mod tests {
         let mut cfg = PersonalBotConfig::default();
         assert_eq!(cfg.display_name(), "Pit");
         assert_eq!(cfg.accent_rgb_u32(), 0x5984ff);
+        assert_eq!(cfg.pet_id(), Some(orchestrator_core::pet_beta::DEFAULT_PET_ID));
 
         cfg.apply_preset(&BOT_PET_PRESETS[0]);
         assert_eq!(cfg.display_name(), "Miso");

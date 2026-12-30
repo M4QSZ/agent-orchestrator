@@ -106,8 +106,10 @@ pub(in crate::app) fn mobile_icon(id: &str, action: &'static str, accent: u32) -
     } else if action == "head" {
         if let Some(beta) = beta_raster::BetaDesign::parse(id) {
             beta_raster::glyph(beta, accent)
-        } else {
+        } else if simple::Simple::parse(id).is_some() {
             simple::glyph(Some(id), accent)
+        } else {
+            beta_raster::glyph(beta_raster::BetaDesign::fallback_flat(id, accent), accent)
         }
     } else if let Some(beta) = beta_raster::BetaDesign::parse(id) {
         beta_raster::render_frame(beta, 4, false, 0, false, "idle", 0, 1)

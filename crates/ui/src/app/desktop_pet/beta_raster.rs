@@ -23,6 +23,14 @@ impl BetaDesign {
             .or_else(|| BetaPet::parse(id).map(Self::Flat))
     }
 
+    /// Fallback Flat Geometric Glyph for icon-only (`""`) or retired legacy pixel IDs.
+    pub(crate) fn fallback_flat(id: &str, accent: u32) -> Self {
+        let flat = super::simple::Simple::migrate_legacy(id, accent)
+            .map(|s| BetaPet::migrate_from_simple(s.shape, s.eyes, s.color))
+            .unwrap_or_else(|| BetaPet::default_pet(accent));
+        Self::Flat(flat)
+    }
+
     pub(crate) fn id(self) -> String {
         match self {
             Self::Glass(p) => p.id(),

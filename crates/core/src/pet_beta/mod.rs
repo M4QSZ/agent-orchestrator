@@ -28,6 +28,9 @@ pub const COLORS: [u32; 10] = [
 /// Negative-space cutout surface matching Cockpit's dark graphite UI.
 pub const NEGATIVE_SPACE_HEX: &str = "#111216";
 
+/// Default Flat Geometric Glyph (`Glifos Planos`) companion ID for new profiles.
+pub const DEFAULT_PET_ID: &str = "beta:0:0:5984ff";
+
 /// Backend-agnostic 2D vector path command (`64x64` space).
 /// Maps 1:1 to both SVG `<path d="...">` and `tiny_skia::PathBuilder`.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -207,6 +210,10 @@ impl BetaPet {
         Self { shape, eyes, color }
     }
 
+    pub const fn default_pet(color: u32) -> Self {
+        Self::new(BetaShape::Kitsu, BetaEyes::Capsules, color)
+    }
+
     pub fn id(self) -> String {
         format!("beta:{}:{}:{:06x}", self.shape.index(), self.eyes.index(), self.color & 0x00ff_ffff)
     }
@@ -253,7 +260,8 @@ mod tests {
 
     #[test]
     fn roundtrip_beta_id_and_all_svg_render() {
-        let pet = BetaPet::new(BetaShape::Kitsu, BetaEyes::Capsules, 0x5984ff);
+        let pet = BetaPet::default_pet(COLORS[4]);
+        assert_eq!(pet.id(), DEFAULT_PET_ID);
         let parsed = BetaPet::parse(&pet.id()).expect("valid beta id");
         assert_eq!(parsed, pet);
         for shape in BetaShape::ALL {

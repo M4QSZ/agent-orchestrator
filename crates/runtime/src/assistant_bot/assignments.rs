@@ -113,7 +113,7 @@ mod tests {
         let dir = Path::new("/project");
         let mut bots = BotProfiles::default();
         assert_eq!(bots.primary.display_name(), "Pit");
-        assert_eq!(bots.primary.pet_id(), Some("simple:0:0:5984ff"));
+        assert_eq!(bots.primary.pet_id(), Some("beta:0:0:5984ff"));
         let legacy: PersonalBotConfig =
             serde_json::from_str(r##"{"name":"Croki","accent_hex":"#006655"}"##).unwrap();
         assert_eq!(legacy.pet_id(), None);

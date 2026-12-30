@@ -59,7 +59,7 @@ fn catalog(current: Option<&PersonalBotConfig>) -> Value {
     let pets: Vec<Value> = Vec::new();
     json!({
         "name": current.map_or("",PersonalBotConfig::display_name),
-        "pet": current.map_or("simple:0:0:5984ff", |b| b.pet_id().unwrap_or("")),
+        "pet": current.map_or(orchestrator_core::pet_beta::DEFAULT_PET_ID, |b| b.pet_id().unwrap_or("")),
         "color": format!("{color:06x}"),
         "removable": current.is_some_and(|bot| bot.profile_id != 0),
         "rev": current.map(revision).unwrap_or_default(),
@@ -235,6 +235,7 @@ mod tests {
         let bot = bots.get_mut(id).unwrap();
         bot.memory_notes.push("private-fixture".into());
         let choices = catalog(Some(bot));
+        assert_eq!(catalog(None)["pet"], orchestrator_core::pet_beta::DEFAULT_PET_ID);
         assert_eq!(choices["removable"], true);
         assert_eq!(catalog(Some(&primary))["removable"], false);
         assert!(!choices.to_string().contains("private-fixture"));

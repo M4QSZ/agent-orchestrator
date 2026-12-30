@@ -1,5 +1,5 @@
-//! Visual 3-style pet picker: pick a live visual reference style card
-//! (Classic, Dark Glass + Neon, Flat Geometric Glyphs) and customize it directly.
+//! Visual 3-style pet picker: Flat Geometric Glyphs (default), plus Classic
+//! and Dark Glass + Neon options, customizable directly.
 use crate::readability::ui_px;
 use super::{
     clip,
@@ -12,12 +12,30 @@ use gpui_kit::{
 };
 use orchestrator_core::pet_beta::{BetaEyes, BetaPet, BetaShape, GlassPet, GlassShape};
 
-#[derive(Clone, Copy, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum PetStyle {
+    Flat,
     Classic,
     Glass,
-    Flat,
 }
+
+const STYLE_CARDS: [(PetStyle, (&str, &str), (&str, &str)); 3] = [
+    (
+        PetStyle::Flat,
+        ("Flat Glyphs", "Glifos Planos"),
+        ("Default · Clean geometric", "Por defecto · Geométrico"),
+    ),
+    (
+        PetStyle::Classic,
+        ("Classic", "Clásico"),
+        ("Plush & expressive", "Suave y expresivo"),
+    ),
+    (
+        PetStyle::Glass,
+        ("Dark Glass", "Cristal + Neón"),
+        ("Obsidian & neon", "Cristal y brillo neón"),
+    ),
+];
 
 #[derive(Clone, Copy)]
 enum ActiveDesign {
@@ -40,8 +58,8 @@ impl ActiveDesign {
             }
         }
         (
-            PetStyle::Classic,
-            Self::Classic(Simple { shape: 4, eyes: 1, color: accent }),
+            PetStyle::Flat,
+            Self::Flat(BetaPet::default_pet(accent)),
             false,
         )
     }
@@ -72,9 +90,9 @@ impl ActiveDesign {
 
     fn switch_style(style: PetStyle, color: u32) -> Self {
         match style {
+            PetStyle::Flat => Self::Flat(BetaPet::default_pet(color)),
             PetStyle::Classic => Self::Classic(Simple { shape: 4, eyes: 1, color }),
             PetStyle::Glass => Self::Glass(GlassPet::new(GlassShape::Pod, BetaEyes::Capsules, color)),
-            PetStyle::Flat => Self::Flat(BetaPet::new(BetaShape::Kitsu, BetaEyes::Capsules, color)),
         }
     }
 
@@ -165,31 +183,13 @@ pub(crate) fn picker<V: 'static>(
     };
     let choices = || h_flex().w_full().min_w_0().flex_wrap().justify_start();
 
-    let style_cards = [
-        (
-            PetStyle::Classic,
-            ("Classic", "Clásico"),
-            ("Plush & expressive", "Suave y expresivo"),
-        ),
-        (
-            PetStyle::Glass,
-            ("Dark Glass", "Cristal + Neón"),
-            ("Obsidian & neon", "Cristal y brillo neón"),
-        ),
-        (
-            PetStyle::Flat,
-            ("Flat Glyphs", "Glifos Planos"),
-            ("Clean geometric", "Silueta geométrica"),
-        ),
-    ];
-
     let style_row = section(label(("Pick a reference style", "Elige un estilo de referencia"))).child(
         h_flex()
             .w_full()
             .min_w_0()
             .flex_wrap()
             .gap_2()
-            .children(style_cards.into_iter().enumerate().map(|(i, (tab_style, names, desc))| {
+            .children(STYLE_CARDS.into_iter().enumerate().map(|(i, (tab_style, names, desc))| {
                 let on = has_current && style == tab_style;
                 let title_txt = label(names);
                 let sub_txt = label(desc);
@@ -401,4 +401,39 @@ pub(crate) fn picker<V: 'static>(
                 .child(section(label(("Eyes", "Ojos"))).child(choices().gap_1p5().children(eye_tiles))),
         )
         .into_any_element()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{ActiveDesign, PetStyle, STYLE_CARDS};
+
+    #[test]
+    fn flat_glyphs_is_default_and_other_two_styles_remain_options() {
+        assert_eq!(
+            STYLE_CARDS.map(|(style, _, _)| style),
+            [PetStyle::Flat, PetStyle::Classic, PetStyle::Glass]
+        );
+        let (style, design, has_current) = ActiveDesign::from_selected(None, 0x5984ff);
+        assert_eq!(style, PetStyle::Flat);
+        assert_eq!(design.id(), orchestrator_core::pet_beta::DEFAULT_PET_ID);
+        assert!(!has_current);
+
+        let (flat_style, flat_design, flat_on) =
+            ActiveDesign::from_selected(Some("beta:2:1:15bfa7"), 0x5984ff);
+        assert_eq!(flat_style, PetStyle::Flat);
+        assert_eq!(flat_design.id(), "beta:2:1:15bfa7");
+        assert!(flat_on);
+
+        let (classic_style, classic_design, classic_on) =
+            ActiveDesign::from_selected(Some("simple:4:1:f56ba8"), 0x5984ff);
+        assert_eq!(classic_style, PetStyle::Classic);
+        assert_eq!(classic_design.id(), "simple:4:1:f56ba8");
+        assert!(classic_on);
+
+        let (glass_style, glass_design, glass_on) =
+            ActiveDesign::from_selected(Some("glass:0:0:15bfa7"), 0x5984ff);
+        assert_eq!(glass_style, PetStyle::Glass);
+        assert_eq!(glass_design.id(), "glass:0:0:15bfa7");
+        assert!(glass_on);
+    }
 }

@@ -91,16 +91,6 @@ impl Simple {
         Some(Self { shape, eyes, color })
     }
 
-    /// Resolves any saved pet ID (vector, legacy pixel ID, or icon-only `None`) into a vector pet.
-    pub fn resolve(id: Option<&str>, accent: u32) -> Self {
-        id.and_then(|raw| Self::parse(raw).or_else(|| Self::migrate_legacy(raw, accent)))
-            .unwrap_or(Self {
-                shape: 0,
-                eyes: 0,
-                color: accent,
-            })
-    }
-
     pub fn id(self) -> String {
         format!("simple:{}:{}:{:06x}", self.shape, self.eyes, self.color)
     }

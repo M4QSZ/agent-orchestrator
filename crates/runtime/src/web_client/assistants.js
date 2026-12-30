@@ -66,13 +66,16 @@ async function openAssistantEditor(threadId){
     return;
   }
   const d=r.data;
-  const parts=String(d.pet||"simple:0:0:"+(d.color||"5984ff")).split(":");
+  const rawPet=String(d.pet||"beta:0:0:"+(d.color||"5984ff"));
+  const parts=rawPet.split(":");
+  const kind=(parts[0]==="simple"||parts[0]==="glass"||parts[0]==="beta")?parts[0]:"beta";
   asstEditorState={
     thread:threadId||genUuid(),
     create:!threadId,
     rev:String(d.rev||""),
     name:String(d.name||""),
     pet:String(d.pet||""),
+    kind,
     shape:Number(parts[1])||0,
     eyes:Number(parts[2])||0,
     color:String(d.color||"5984ff"),
@@ -94,7 +97,7 @@ async function openAssistantEditor(threadId){
   pvWrap.append(pvImg,nameIn);
   body.appendChild(pvWrap);
 
-  const designToken=()=>asstEditorState.pet?`simple:${asstEditorState.shape}:${asstEditorState.eyes}:${asstEditorState.color}`:"";
+  const designToken=()=>asstEditorState.pet?`${asstEditorState.kind}:${asstEditorState.shape}:${asstEditorState.eyes}:${asstEditorState.color}`:"";
   let pvSeq=0;
   async function refreshPreview(){
     const seq=++pvSeq;
@@ -116,8 +119,8 @@ async function openAssistantEditor(threadId){
     });
     body.append(h,g);
   };
-  addGrid(tr("Forma","Shape"),asstEditorState.shapes,i=>asstEditorState.shape===i,i=>{ asstEditorState.shape=i; if(!asstEditorState.pet) asstEditorState.pet="simple:"; });
-  addGrid(tr("Mirada","Eyes"),asstEditorState.eyesList,i=>asstEditorState.eyes===i,i=>{ asstEditorState.eyes=i; if(!asstEditorState.pet) asstEditorState.pet="simple:"; });
+  addGrid(tr("Forma","Shape"),asstEditorState.shapes,i=>asstEditorState.kind==="simple"&&asstEditorState.shape===i,i=>{ asstEditorState.kind="simple"; asstEditorState.shape=i; if(!asstEditorState.pet) asstEditorState.pet="simple:"; });
+  addGrid(tr("Mirada","Eyes"),asstEditorState.eyesList,i=>asstEditorState.kind==="simple"&&asstEditorState.eyes===i,i=>{ asstEditorState.kind="simple"; asstEditorState.eyes=i; if(!asstEditorState.pet) asstEditorState.pet="simple:"; });
   if(asstEditorState.colors.length){
     const ch=document.createElement("div"); ch.className="drw-sec"; ch.style.paddingLeft="0"; ch.textContent=tr("Color","Color");
     const cg=document.createElement("div"); cg.className="asst-grid";
@@ -146,7 +149,7 @@ $("asstSaveBtn").onclick=async()=>{
   if(!asstEditorState) return;
   const clean=asstEditorState.name.trim();
   if(!clean){ showToast(tr("Escribe un nombre para la mascota.","Enter a name for the mascot."),"warn"); return; }
-  const tokenPet=asstEditorState.pet?`simple:${asstEditorState.shape}:${asstEditorState.eyes}:${asstEditorState.color}`:"";
+  const tokenPet=asstEditorState.pet?`${asstEditorState.kind}:${asstEditorState.shape}:${asstEditorState.eyes}:${asstEditorState.color}`:"";
   const r=await api("/v1/assistant",{
     op:"save",thread:asstEditorState.thread,create:asstEditorState.create,
     rev:asstEditorState.rev,name:clean,pet:tokenPet,color:asstEditorState.color
