@@ -2,6 +2,10 @@
 
 All notable changes to **Cockpit (`agent-orchestrator`)** will be documented in this file.
 
+## 0.2.260 (2026-12-30)
+
+- **UI:** Editorial live activity trail, compact task list, and unified turn cards.
+
 ## 0.2.259 (2026-12-30)
 
 - **UI, Mobile & Web:** Smooth 60fps chat timeline and unify sidebar thinking ripple.
