@@ -2,6 +2,11 @@
 
 All notable changes to **Cockpit (`agent-orchestrator`)** will be documented in this file.
 
+## 0.2.261 (2026-12-30)
+
+- **UI:** Restore three animated bars with rounded caps on desktop, iOS, Android and web.
+- **Release:** Trigger macOS fallback retries on runner-acquisition cancellation.
+
 ## 0.2.260 (2026-12-30)
 
 - **UI:** Editorial live activity trail, compact task list, and unified turn cards.
