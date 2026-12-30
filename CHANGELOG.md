@@ -2,6 +2,10 @@
 
 All notable changes to **Cockpit (`agent-orchestrator`)** will be documented in this file.
 
+## 0.2.251 (2026-12-30)
+
+- **Runtime, UI & Mobile:** Checkpoint dive-in, predictive EN/ES, timeline & desktop pet upgrades.
+
 ## 0.2.250 (2026-12-29)
 
 - **UI, Runtime & CI:** Rich changelog & What's New modal, selectable chat text, timeline UTF-8 fix, and macos-latest release concurrency.
