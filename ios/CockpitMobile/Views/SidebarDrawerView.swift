@@ -651,7 +651,7 @@ struct SidebarDrawerView: View {
                             .lineLimit(textSize >= .xxLarge ? 3 : 1)
                         Spacer()
                         if !isExpanded && projRunning {
-                            CockpitThinkingRipple(size: 13, color: CockpitTheme.accent)
+                            CockpitEqBars(color: CockpitTheme.accent, size: CGSize(width: 12, height: 10))
                         }
                         if item.count > 0 {
                             Text("\(item.count)")
@@ -711,7 +711,7 @@ struct SidebarDrawerView: View {
                                         Spacer()
                                         if pt.running {
                                             let ptBrand = CockpitAiBrand.resolve(provider: pt.provider, model: pt.model)
-                                            CockpitThinkingRipple(size: 13, color: ptBrand.accentColor)
+                                            CockpitEqBars(color: ptBrand.accentColor, size: CGSize(width: 12, height: 10))
                                         }
                                     }
                                     .padding(.horizontal, 12)
@@ -828,7 +828,7 @@ struct SidebarDrawerView: View {
                 if textSize < .xxLarge { Spacer() }
                 if t.running {
                     let rowBrand = CockpitAiBrand.resolve(provider: t.provider, model: t.model)
-                    CockpitThinkingRipple(size: 14, color: rowBrand.accentColor)
+                    CockpitEqBars(color: rowBrand.accentColor, size: CGSize(width: 14, height: 11))
                 } else if !meta.isEmpty {
                     Text(meta)
                         .font(.caption)

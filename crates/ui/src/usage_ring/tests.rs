@@ -405,33 +405,12 @@ fn cockpit_liquid_logo_area_calibration_matches_percentages() {
 }
 
 #[test]
-fn thinking_ripple_metrics_scale_proportionally_and_hold_visible_paused_frame() {
-    use super::animations::thinking_ripple_metrics;
+fn sidebar_eq_bars_keep_phase_and_freeze_when_paused() {
+    use super::animations::eq_waves;
 
-    // Chat (16 px) matches legacy exact geometry: core = 5 px, rings in [6, 16].
-    let chat_start = thinking_ripple_metrics(16.0, 0.0, false);
-    assert!((chat_start.core_size - 5.0).abs() < 1e-4);
-    assert!((chat_start.rings[0].diameter - 6.0).abs() < 1e-4);
-    assert!((chat_start.rings[0].inset - 5.0).abs() < 1e-4);
-    assert!((chat_start.rings[0].alpha - 1.0).abs() < 1e-4);
-    assert!((chat_start.rings[1].diameter - 11.0).abs() < 1e-4);
-    assert!((chat_start.rings[1].inset - 2.5).abs() < 1e-4);
-    assert!((chat_start.rings[1].alpha - 0.5).abs() < 1e-4);
-
-    // Sidebar (14 px) scales proportionally without ever clipping outside [0, size].
-    for step in 0..20 {
-        let elapsed = step as f64 * 0.11;
-        let sb = thinking_ripple_metrics(14.0, elapsed, false);
-        assert!((sb.core_size - 14.0 * (5.0 / 16.0)).abs() < 1e-4);
-        for ring in sb.rings {
-            assert!(ring.diameter >= 14.0 * 0.375 - 1e-4 && ring.diameter <= 14.0 + 1e-4);
-            assert!(ring.inset >= -1e-4 && ring.inset + ring.diameter <= 14.0 + 1e-4);
-            assert!(ring.alpha >= 0.0 && ring.alpha <= 1.0);
-        }
-    }
-
-    // Paused / reduced-motion frame matches iOS & Android static phase (0.35).
-    let paused = thinking_ripple_metrics(14.0, 99.0, true);
-    assert!((paused.rings[0].alpha - 0.65).abs() < 1e-4);
-    assert!((paused.rings[1].alpha - 0.15).abs() < 1e-4);
+    let start = eq_waves(0.0, false);
+    assert!(start[1] > start[0] && start[0] > start[2]);
+    assert_eq!(start, eq_waves(1.2, false));
+    assert_eq!(eq_waves(0.3, false)[0], 1.0);
+    assert_eq!(eq_waves(99.0, true), [0.45, 0.85, 0.60]);
 }

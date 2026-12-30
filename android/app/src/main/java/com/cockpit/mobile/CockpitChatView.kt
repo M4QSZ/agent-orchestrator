@@ -68,12 +68,12 @@ internal fun CockpitActivity.renderState() {
         if (proMode) snapshot.optString("resources").takeIf { it.isNotBlank() } else null,
     )
     if (subParts.isEmpty() && !isRunning) {
-        headerWorkingRipple.visibility = View.GONE
+        headerWorkingEq.visibility = View.GONE
         statusLine.visibility = View.GONE
         headerStatusRow.visibility = View.GONE
     } else {
-        headerWorkingRipple.setAccentColor(CockpitBrandIcons.accentColor(activeBrand))
-        headerWorkingRipple.visibility = if (isRunning) View.VISIBLE else View.GONE
+        headerWorkingEq.setAccentColor(CockpitBrandIcons.accentColor(activeBrand))
+        headerWorkingEq.visibility = if (isRunning) View.VISIBLE else View.GONE
         statusLine.text = subParts.joinToString(" · ").ifBlank { uiText("Working…", "Trabajando…") }
         statusLine.setTextColor(if (isRunning) CockpitTheme.ink else CockpitTheme.muted)
         statusLine.visibility = View.VISIBLE
@@ -121,8 +121,8 @@ internal fun CockpitActivity.renderState() {
                         )
                     }
                     addView(
-                        CockpitThinkingRippleView(this@renderState, CockpitBrandIcons.accentColor(rtBrand)),
-                        LinearLayout.LayoutParams(dp(13), dp(13)).apply { leftMargin = dp(6) },
+                        CockpitEqBarsView(this@renderState, CockpitBrandIcons.accentColor(rtBrand)),
+                        LinearLayout.LayoutParams(dp(12), dp(10)).apply { leftMargin = dp(6) },
                     )
                     setOnClickListener {
                         selected = rtId
@@ -509,8 +509,8 @@ internal fun CockpitActivity.addAssistantCard(
         })
         if (streaming) {
             meta.addView(
-                CockpitOrbitalSpinnerView(this, brandAccent),
-                LinearLayout.LayoutParams(dp(13), dp(13)).apply { leftMargin = dp(7) },
+                CockpitEqBarsView(this, brandAccent),
+                LinearLayout.LayoutParams(dp(13), dp(11)).apply { leftMargin = dp(7) },
             )
         }
         cardView.addView(meta, LinearLayout.LayoutParams(-1, -2).apply { bottomMargin = dp(7) })
@@ -536,8 +536,8 @@ internal fun CockpitActivity.addAssistantCard(
             setPadding(dp(12), dp(8), dp(12), dp(8))
             background = cardDrawable(CockpitTheme.card, CockpitTheme.hairlineStrong, 14)
             addView(
-                CockpitThinkingRippleView(this@addAssistantCard, brandAccent),
-                LinearLayout.LayoutParams(dp(15), dp(15)).apply { rightMargin = dp(8) },
+                CockpitEqBarsView(this@addAssistantCard, brandAccent),
+                LinearLayout.LayoutParams(dp(15), dp(12)).apply { rightMargin = dp(8) },
             )
             addView(text(liveLabel, 13, CockpitTheme.ink).apply {
                 maxLines = 3
@@ -696,7 +696,7 @@ internal fun CockpitActivity.addAssistantCard(
             gravity = Gravity.CENTER_VERTICAL
             setPadding(dp(11), dp(7), dp(11), dp(7))
             background = cardDrawable(CockpitTheme.card, CockpitTheme.border, 14)
-            addView(CockpitThinkingRippleView(this@addAssistantCard, brandAccent), LinearLayout.LayoutParams(dp(14), dp(14)).apply { rightMargin = dp(8) })
+            addView(CockpitEqBarsView(this@addAssistantCard, brandAccent), LinearLayout.LayoutParams(dp(14), dp(11)).apply { rightMargin = dp(8) })
             addView(text(uiText("Thinking…", "Pensando…"), 13, CockpitTheme.muted))
         }
         cardView.addView(pill, LinearLayout.LayoutParams(-2, -2))
@@ -711,7 +711,7 @@ internal fun CockpitActivity.addAssistantCard(
             gravity = Gravity.CENTER_VERTICAL
             setPadding(dp(11), dp(6), dp(11), dp(6))
             background = cardDrawable(CockpitTheme.card, CockpitTheme.hairlineStrong, 14)
-            addView(CockpitThinkingRippleView(this@addAssistantCard, brandAccent), LinearLayout.LayoutParams(dp(14), dp(14)).apply { rightMargin = dp(7) })
+            addView(CockpitEqBarsView(this@addAssistantCard, brandAccent), LinearLayout.LayoutParams(dp(14), dp(11)).apply { rightMargin = dp(7) })
             addView(text(liveFooter, 12, CockpitTheme.muted).apply {
                 maxLines = 1
                 ellipsize = TextUtils.TruncateAt.END
@@ -862,8 +862,8 @@ private fun CockpitActivity.appendTaskPlanBox(cardView: LinearLayout, plan: JSON
         val line = row().apply { gravity = Gravity.CENTER_VERTICAL; setPadding(0, dp(3), 0, dp(3)) }
         if (stStatus == "in_progress") {
             line.addView(
-                CockpitOrbitalSpinnerView(this, CockpitTheme.accent),
-                LinearLayout.LayoutParams(dp(12), dp(12)).apply { rightMargin = dp(6) },
+                CockpitEqBarsView(this, CockpitTheme.accent),
+                LinearLayout.LayoutParams(dp(12), dp(10)).apply { rightMargin = dp(6) },
             )
         } else {
             val (glyph, glyphColor) = when (stStatus) {

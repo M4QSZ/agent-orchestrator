@@ -203,13 +203,17 @@ fn web_client_wallpaper_stacking_and_picker_invariants() {
         html.contains("c.toDataURL(\"image/jpeg\",0.84)"),
         "web wallpaper loader must downscale large phone photos before persisting in localStorage"
     );
-    assert!(
-        !html.contains("cockpit-eq"),
-        "web client sidebar/strip/header must use unified .cockpit-ripple instead of legacy .cockpit-eq bars"
-    );
-    assert!(
-        html.contains(".cockpit-ripple::before{animation:cockpit-pulse 1.4s linear infinite}")
-            && html.contains(".cockpit-ripple::after{animation:cockpit-pulse 1.4s linear -0.7s infinite}"),
-        "web client .cockpit-ripple must animate dual staggered 1.4s concentric rings matching Desktop/iOS/Android"
-    );
+}
+
+#[test]
+fn web_client_working_indicators_use_three_rounded_bars() {
+    let html = super::WEB_CLIENT_HTML;
+    assert!(html.contains(r#"id="headerEq" class="cockpit-eq hide""#));
+    assert!(html.contains("<i></i><i></i><i></i>"));
+    assert!(html.contains("border-radius:999px"));
+    assert!(!html.contains("cockpit-ripple") && !html.contains("cockpit-orbital"));
+    for delay in ["", ".22s ", ".44s "] {
+        let timing = format!("cockpit-eq-bar 1.05s ease-in-out {delay}infinite");
+        assert!(html.contains(&timing));
+    }
 }

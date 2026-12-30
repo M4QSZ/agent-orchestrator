@@ -1,13 +1,13 @@
 //! Animaciones vectoriales GPU aisladas en vistas GPUI independientes y anillo de cuota.
 // cockpit-size: Shared phase-aligned animation ticker, isolated SVG micro-views, and tiny-skia ring rasterizers share one cache lifecycle.
 //!
-//! Cada animación (`orbital_arc` y `thinking_ripple`) vive dentro de un `Entity<IsolatedAnimView>`
+//! Cada animación (`orbital_arc` y `sidebar_eq_bars`) vive dentro de un `Entity<IsolatedAnimView>`
 //! retenido por `ElementId` con propiedades compartidas en `Rc<Cell<AnimKind>>` (cero lectura de
 //! entidad desde la vista padre):
 //! - `window.request_animation_frame()` marca sucia **solo** la micro-vista de 14–16px, nunca
 //!   `AgentCockpitApp`, evitando re-renderizar toda la app 60–144 veces/s.
 //! - La fase usa reloj monotónico `Instant` continuo (cero salto/pausa al completar cada vuelta).
-//! - El arco usa SVG y la onda usa círculos GPUI con un núcleo visible al reducir movimiento.
+//! - El ecualizador conserva las tres barras al reducir el movimiento.
 
 use crate::readability::ui_px;
 use std::cell::{Cell, RefCell};
@@ -18,7 +18,7 @@ use std::sync::{Arc, LazyLock, Mutex, OnceLock};
 use std::time::{Duration, Instant};
 
 use gpui::{
-    AnyElement, App, AppContext as _, Bounds, ColorExt as _, Context, Element, ElementId, Entity,
+    AnyElement, App, AppContext as _, Bounds, Context, Element, ElementId, Entity,
     GlobalElementId, Hsla, InspectorElementId, IntoElement, LayoutId, ParentElement, Pixels,
     Render, RenderImage, Styled, Transformation, Window, div, percentage, rgba, svg,
 };
@@ -32,7 +32,7 @@ const CIRCUIT_BREAKER_DEGRADED_MS: u64 = 80;
 pub(crate) enum AnimCadence {
     /// Hover / scrubbing interactivo (~60 FPS).
     Interactive = 16,
-    /// Spinners orbitales, ripples, barras de voz/audio y hover líquido (~30 FPS).
+    /// Spinners orbitales, barras de voz/audio y hover líquido (~30 FPS).
     Smooth = 33,
     /// Indicadores ambientales pequeños (12–16 px) en sidebar y pulsos en segundo plano (~20 FPS).
     Ambient = 50,
@@ -310,45 +310,18 @@ pub(crate) fn unsubscribe_shared_anim(id: u64) {
 #[derive(Clone, Copy, PartialEq)]
 enum AnimKind {
     OrbitalArc { size: f32, color: Hsla, is_dark: bool },
-    ThinkingRipple { size: f32, color: Hsla },
+    SidebarEqBars { color: Hsla },
 }
 
-#[derive(Clone, Copy, Debug, PartialEq)]
-pub(super) struct ThinkingRippleRing {
-    pub diameter: f32,
-    pub inset: f32,
-    pub alpha: f32,
-}
-
-#[derive(Clone, Copy, Debug, PartialEq)]
-pub(super) struct ThinkingRippleMetrics {
-    pub core_size: f32,
-    pub rings: [ThinkingRippleRing; 2],
-}
-
-pub(super) fn thinking_ripple_metrics(
-    size: f32,
-    elapsed_secs: f64,
-    paused: bool,
-) -> ThinkingRippleMetrics {
-    let phase = if paused {
-        0.35_f32
-    } else {
-        (elapsed_secs / 1.4).fract() as f32
-    };
-    let ring = |offset: f32| {
-        let wave = (phase + offset).fract();
-        let diameter = size * (0.375 + 0.625 * wave);
-        ThinkingRippleRing {
-            diameter,
-            inset: (size - diameter) * 0.5,
-            alpha: (1.0 - wave).clamp(0.0, 1.0),
-        }
-    };
-    ThinkingRippleMetrics {
-        core_size: size * (5.0 / 16.0),
-        rings: [ring(0.0), ring(0.5)],
+pub(super) fn eq_waves(elapsed_secs: f64, paused: bool) -> [f32; 3] {
+    if paused {
+        return [0.45, 0.85, 0.60];
     }
+    let phase = (elapsed_secs / 1.2).fract() as f32;
+    [0.0, 0.33, 0.66].map(|offset| {
+        let t = (phase + offset) * std::f32::consts::TAU;
+        0.5 + 0.5 * t.sin()
+    })
 }
 
 struct IsolatedAnimView {
@@ -374,7 +347,7 @@ impl Render for IsolatedAnimView {
         } else {
             let (label, cadence) = match spec {
                 AnimKind::OrbitalArc { .. } => ("orbital_arc", AnimCadence::Smooth),
-                AnimKind::ThinkingRipple { .. } => ("thinking_ripple", AnimCadence::Smooth),
+                AnimKind::SidebarEqBars { .. } => ("sidebar_eq_bars", AnimCadence::Ambient),
             };
             subscribe_shared_anim_entity_with(self.id, label, cadence, cx);
             anim_epoch().elapsed().as_secs_f64()
@@ -415,27 +388,24 @@ impl Render for IsolatedAnimView {
                     )
                     .into_any_element()
             }
-            AnimKind::ThinkingRipple { size, color } => {
-                let m = thinking_ripple_metrics(size, elapsed_secs, paused);
+            AnimKind::SidebarEqBars { color } => {
                 div()
-                    .size(ui_px(size))
-                    .flex_shrink_0()
                     .flex()
-                    .relative()
+                    .flex_row()
+                    .flex_shrink_0()
+                    .h(ui_px(12.0))
                     .items_center()
-                    .justify_center()
-                    .children(m.rings.into_iter().map(move |ring| {
-                        let inset = ui_px(ring.inset);
+                    .gap(ui_px(2.0))
+                    .children(eq_waves(elapsed_secs, paused).map(|wave| {
+                        // Three pixels leave room for visible half-round ends at 1x.
                         div()
-                            .absolute()
-                            .top(inset)
-                            .left(inset)
-                            .size(ui_px(ring.diameter))
+                            .flex_shrink_0()
+                            .w(ui_px(3.0))
+                            .h(ui_px(5.0 + 6.0 * wave))
                             .rounded_full()
-                            .border_1()
-                            .border_color(color.opacity(ring.alpha))
+                            .bg(color)
+                            .opacity(0.4 + 0.6 * wave)
                     }))
-                    .child(div().size(ui_px(m.core_size)).rounded_full().bg(color))
                     .into_any_element()
             }
         }
@@ -557,24 +527,12 @@ pub fn orbital_arc(
     .into_any_element()
 }
 
-/// Animación concéntrica suave en GPU para el estado "Pensando…" del agente.
-#[allow(dead_code)]
-pub fn thinking_ripple(id_seed: usize, color: Hsla) -> AnyElement {
-    thinking_ripple_sized(("think-rip", id_seed), 16.0, color)
-}
-
-/// Variación dimensionable de `thinking_ripple` (comparte fase y ticker GPU en Windows/macOS/Linux).
-fn thinking_ripple_sized(id: impl Into<ElementId>, size: f32, color: Hsla) -> AnyElement {
+pub fn sidebar_eq_bars(id: impl Into<ElementId>, color: Hsla) -> AnyElement {
     IsolatedAnimElement {
         id: id.into(),
-        spec: AnimKind::ThinkingRipple { size, color },
+        spec: AnimKind::SidebarEqBars { color },
     }
     .into_any_element()
-}
-
-/// Ondas concéntricas de pensamiento para hilos/carpetas activas en la barra lateral (14 px).
-pub fn sidebar_thinking_ripple(id: impl Into<ElementId>, color: Hsla) -> AnyElement {
-    thinking_ripple_sized(id, 14.0, color)
 }
 
 #[derive(Clone, Copy, PartialEq, Eq, Hash)]

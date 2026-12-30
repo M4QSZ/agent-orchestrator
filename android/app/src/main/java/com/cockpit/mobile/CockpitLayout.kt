@@ -57,7 +57,7 @@ internal fun CockpitActivity.buildTopBar(): LinearLayout {
         maxLines = 1
         ellipsize = TextUtils.TruncateAt.END
     }
-    headerWorkingRipple = CockpitThinkingRippleView(this, CockpitTheme.accent).apply {
+    headerWorkingEq = CockpitEqBarsView(this, CockpitTheme.accent).apply {
         visibility = View.GONE
     }
     statusLine = text("", 11, CockpitTheme.muted).apply {
@@ -70,7 +70,7 @@ internal fun CockpitActivity.buildTopBar(): LinearLayout {
         gravity = Gravity.CENTER
         visibility = View.GONE
         addView(statusLine, LinearLayout.LayoutParams(-2, -2))
-        addView(headerWorkingRipple, LinearLayout.LayoutParams(dp(13), dp(13)).apply { leftMargin = dp(5) })
+        addView(headerWorkingEq, LinearLayout.LayoutParams(dp(13), dp(11)).apply { leftMargin = dp(5) })
     }
     companion = ChatCompanion(this)
     val titleStack = column().apply {

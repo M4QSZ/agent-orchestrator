@@ -1,7 +1,7 @@
 //! Pruebas de regresión GPUI CE 0.3.0 (`TestApp`) para retención real de islas y circuit-breaker.
 //!
 //! Bloquea en CI cualquier regresión que vuelva a provocar tormentas de re-renderizado entre
-//! paneles hermanos cuando una micro-animación (`ThinkingRipple`, `TimelineAdaptiveBarsView`)
+//! paneles hermanos cuando una micro-animación (`SidebarEqBars`, `TimelineAdaptiveBarsView`)
 //! llama `cx.notify()`.
 
 use std::cell::Cell;

@@ -149,8 +149,8 @@
   }
   .drw-item.active{background:var(--elev);border-color:var(--bd);font-weight:700}
   .drw-item svg{width:14px;height:14px;flex-shrink:0}
-  .drw-item>span:not(.cockpit-ripple):not(.drw-run-tag){overflow:hidden;text-overflow:ellipsis;white-space:nowrap;flex:1;min-width:0}
-  .drw-item .cockpit-ripple{flex:0 0 auto}
+  .drw-item>span:not(.cockpit-eq):not(.drw-run-tag){overflow:hidden;text-overflow:ellipsis;white-space:nowrap;flex:1;min-width:0}
+  .drw-item .cockpit-eq{flex:0 0 auto}
   .drw-dot{width:8px;height:8px;border-radius:50%;flex-shrink:0}
   .drw-sel{
     min-height:44px;
@@ -295,11 +295,13 @@
     :is(.pair-cta,.ai-pill,.mini-btn,.dock-btn.primary,.att-chip,.run-pill,.scroll-top-btn):active{transform:scale(.97)}
     .a-steps:not(:focus-visible) svg{transition:transform 140ms cubic-bezier(.645,.045,.355,1)}
     .toast{transform-origin:center bottom;animation:surface-in 240ms ease-out;animation-timing-function:linear(0, 0.45 15%, 1.05 40%, 0.99 68%, 1)}
-    .cockpit-orbital{animation:cockpit-spin 1.1s linear infinite}
-    .cockpit-ripple::before{animation:cockpit-pulse 1.4s linear infinite}
-    .cockpit-ripple::after{animation:cockpit-pulse 1.4s linear -0.7s infinite}
-    @keyframes cockpit-spin{to{transform:rotate(360deg)}}
-    @keyframes cockpit-pulse{0%{transform:scale(.375);opacity:1}100%{transform:scale(1);opacity:0}}
+    .cockpit-eq i:nth-child(1){animation:cockpit-eq-bar 1.05s ease-in-out infinite}
+    .cockpit-eq i:nth-child(2){animation:cockpit-eq-bar 1.05s ease-in-out .22s infinite}
+    .cockpit-eq i:nth-child(3){animation:cockpit-eq-bar 1.05s ease-in-out .44s infinite}
+    @keyframes cockpit-eq-bar{
+      0%,100%{height:35%;opacity:.5}
+      50%{height:100%;opacity:1}
+    }
     @keyframes surface-in{
       from{opacity:0;transform:translateY(6px) scale(.96)}
       to{opacity:1;transform:none}

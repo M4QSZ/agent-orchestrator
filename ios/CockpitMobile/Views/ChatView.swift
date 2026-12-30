@@ -473,7 +473,7 @@ private struct AssistantTurnCard: View {
                         .font(.caption.weight(.bold))
                         .foregroundColor(CockpitTheme.ink)
                     if isStreamingTurn {
-                        CockpitOrbitalSpinner(size: 13, color: brand.accentColor)
+                        CockpitEqBars(color: brand.accentColor, size: CGSize(width: 12, height: 10))
                     }
                 }
             }
@@ -505,7 +505,7 @@ private struct AssistantTurnCard: View {
                     ?? (turn.status?.isEmpty == false ? turn.status! : nil)
                     ?? uiText("Thinking…", "Pensando…")
                 HStack(spacing: 8) {
-                    CockpitThinkingRipple(size: 15, color: brand.accentColor)
+                    CockpitEqBars(color: brand.accentColor, size: CGSize(width: 15, height: 12))
                     Text(liveText)
                         .font(.footnote)
                         .foregroundColor(CockpitTheme.ink)
@@ -645,7 +645,7 @@ private struct AssistantTurnCard: View {
                 }
             } else if thinkingOrStatus == nil && turn.error == nil && !isStreamingTurn {
                 HStack(spacing: 8) {
-                    CockpitThinkingRipple(size: 14, color: brand.accentColor)
+                    CockpitEqBars(color: brand.accentColor, size: CGSize(width: 14, height: 11))
                     Text(uiText("Thinking…", "Pensando…")).font(.footnote).foregroundColor(CockpitTheme.muted)
                 }
                 .padding(.horizontal, 11)
@@ -660,7 +660,7 @@ private struct AssistantTurnCard: View {
                     ?? turn.activity.last
                     ?? uiText("Working…", "Trabajando…")
                 HStack(spacing: 7) {
-                    CockpitThinkingRipple(size: 14, color: brand.accentColor)
+                    CockpitEqBars(color: brand.accentColor, size: CGSize(width: 14, height: 11))
                     Text(liveStep)
                         .font(.caption)
                         .foregroundColor(CockpitTheme.muted)
@@ -827,7 +827,7 @@ private struct AssistantTurnCard: View {
                         }
                     }()
                     if step.status == "in_progress" {
-                        CockpitOrbitalSpinner(size: 12, color: CockpitTheme.accent)
+                        CockpitEqBars(color: CockpitTheme.accent, size: CGSize(width: 12, height: 10))
                             .padding(.top, 2)
                     } else {
                         Image(systemName: icon)

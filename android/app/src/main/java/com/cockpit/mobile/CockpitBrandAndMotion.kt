@@ -1,9 +1,7 @@
 package com.cockpit.mobile
 
-// cockpit-size: Official AI SVG path catalog and native Canvas micro-animations share brand palette and draw primitives.
+// cockpit-size: Official AI SVG paths share the same parser, palette and native Canvas drawing primitives.
 
-import android.animation.ValueAnimator
-import android.content.Context
 import android.graphics.Canvas
 import android.graphics.Color
 import android.graphics.ColorFilter
@@ -12,12 +10,8 @@ import android.graphics.Paint
 import android.graphics.Path
 import android.graphics.PixelFormat
 import android.graphics.RadialGradient
-import android.graphics.RectF
 import android.graphics.Shader
 import android.graphics.drawable.Drawable
-import android.os.SystemClock
-import android.view.View
-import android.view.animation.LinearInterpolator
 import kotlin.math.PI
 import kotlin.math.abs
 import kotlin.math.atan2
@@ -30,8 +24,7 @@ import kotlin.math.tan
 import org.json.JSONArray
 
 /**
- * Logos vectoriales oficiales de marcas IA, acentos de proveedor y micro-animaciones
- * nativas de Cockpit (arco orbital y ondas de pensamiento)
+ * Logos vectoriales oficiales de marcas IA y acentos de proveedor
  * en paridad visual 1:1 con Cockpit Desktop y Cockpit iOS.
  */
 enum class CockpitAiBrand {
@@ -579,155 +572,6 @@ object CockpitBrandIcons {
             @Deprecated("Deprecated in Java")
             override fun getOpacity(): Int = PixelFormat.TRANSLUCENT
         }
-}
-
-/** Arco orbital fino de Cockpit (paridad con `usage_ring::orbital_arc`). */
-class CockpitOrbitalSpinnerView(
-    context: Context,
-    private var accentColor: Int = CockpitTheme.accent,
-) : View(context) {
-    private var phase = 0f
-    private var animator: ValueAnimator? = null
-    private val trackPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-        style = Paint.Style.STROKE
-        strokeCap = Paint.Cap.ROUND
-    }
-    private val arcPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-        style = Paint.Style.STROKE
-        strokeCap = Paint.Cap.ROUND
-    }
-    private val rect = RectF()
-
-    fun setAccentColor(color: Int) {
-        accentColor = color
-        invalidate()
-    }
-
-    override fun onAttachedToWindow() {
-        super.onAttachedToWindow()
-        startAnimIfNeeded()
-    }
-
-    override fun onDetachedFromWindow() {
-        stopAnim()
-        super.onDetachedFromWindow()
-    }
-
-    override fun onVisibilityChanged(changedView: View, visibility: Int) {
-        super.onVisibilityChanged(changedView, visibility)
-        if (visibility == VISIBLE && isAttachedToWindow) startAnimIfNeeded() else stopAnim()
-    }
-
-    private fun startAnimIfNeeded() {
-        if (animator != null || visibility != VISIBLE) return
-        animator = ValueAnimator.ofFloat(0f, 1f).apply {
-            duration = 1150L
-            repeatCount = ValueAnimator.INFINITE
-            interpolator = LinearInterpolator()
-            addUpdateListener { invalidate() }
-            start()
-        }
-    }
-
-    private fun stopAnim() {
-        animator?.cancel()
-        animator = null
-    }
-
-    override fun onDraw(canvas: Canvas) {
-        val side = minOf(width, height).toFloat()
-        if (side <= 2f) return
-        phase = (SystemClock.uptimeMillis() % 1150L) / 1150f
-        val sw = (side * 0.125f).coerceIn(1.8f, 3.2f)
-        val pad = sw * 0.65f
-        rect.set(
-            (width - side) / 2f + pad,
-            (height - side) / 2f + pad,
-            (width + side) / 2f - pad,
-            (height + side) / 2f - pad,
-        )
-        trackPaint.color = Color.argb(44, Color.red(accentColor), Color.green(accentColor), Color.blue(accentColor))
-        trackPaint.strokeWidth = sw
-        arcPaint.color = accentColor
-        arcPaint.strokeWidth = sw
-
-        canvas.drawOval(rect, trackPaint)
-        val startAngle = phase * 360f - 90f
-        val sweep = 105f + 35f * sin(phase * 2.0 * PI).toFloat()
-        canvas.drawArc(rect, startAngle, sweep, false, arcPaint)
-    }
-}
-
-/** Ondas concéntricas suaves para "Pensando…" / streaming activo (paridad con `thinking_ripple`). */
-class CockpitThinkingRippleView(
-    context: Context,
-    private var accentColor: Int = CockpitTheme.accent,
-) : View(context) {
-    private var phase = 0f
-    private var animator: ValueAnimator? = null
-    private val ringPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.STROKE }
-    private val corePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.FILL }
-
-    fun setAccentColor(color: Int) {
-        accentColor = color
-        invalidate()
-    }
-
-    override fun onAttachedToWindow() {
-        super.onAttachedToWindow()
-        startAnimIfNeeded()
-    }
-
-    override fun onDetachedFromWindow() {
-        stopAnim()
-        super.onDetachedFromWindow()
-    }
-
-    override fun onVisibilityChanged(changedView: View, visibility: Int) {
-        super.onVisibilityChanged(changedView, visibility)
-        if (visibility == VISIBLE && isAttachedToWindow) startAnimIfNeeded() else stopAnim()
-    }
-
-    private fun startAnimIfNeeded() {
-        if (animator != null || visibility != VISIBLE || !ValueAnimator.areAnimatorsEnabled()) return
-        animator = ValueAnimator.ofFloat(0f, 1f).apply {
-            duration = 1400L
-            repeatCount = ValueAnimator.INFINITE
-            interpolator = LinearInterpolator()
-            addUpdateListener { invalidate() }
-            start()
-        }
-    }
-
-    private fun stopAnim() {
-        animator?.cancel()
-        animator = null
-    }
-
-    override fun onDraw(canvas: Canvas) {
-        val side = minOf(width, height).toFloat()
-        if (side <= 2f) return
-        val reduced = !ValueAnimator.areAnimatorsEnabled()
-        phase = if (reduced) 0.35f else (SystemClock.uptimeMillis() % 1400L) / 1400f
-        val cx = width / 2f
-        val cy = height / 2f
-        val sw = (side * 0.08f).coerceIn(1.2f, 2.0f)
-        val maxR = ((side - sw) / 2f).coerceAtLeast(1f)
-        val r = Color.red(accentColor)
-        val g = Color.green(accentColor)
-        val b = Color.blue(accentColor)
-
-        ringPaint.strokeWidth = sw
-        for (i in 0..1) {
-            val t = (phase + i * 0.5f) % 1f
-            val radius = maxR * (0.375f + 0.625f * t)
-            val alpha = ((1f - t) * 255f).toInt().coerceIn(0, 255)
-            ringPaint.color = Color.argb(alpha, r, g, b)
-            canvas.drawCircle(cx, cy, radius, ringPaint)
-        }
-        corePaint.color = accentColor
-        canvas.drawCircle(cx, cy, side * (2.5f / 16f), corePaint)
-    }
 }
 
 private val REMOTE_HEADER_TAG_REGEX = Regex(

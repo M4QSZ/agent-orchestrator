@@ -53,7 +53,6 @@ function render(){
         pill.className="run-pill"+(!pendingNewChat && t.id===tid?" active":"");
         pill.threadId=t.id; pill.onclick=selectThread;
         const b=resolveBrand(t.provider,t.model);
-        const rp=document.createElement("span"); rp.className="cockpit-ripple"; rp.style.color=b.color; rp.setAttribute("aria-hidden","true");
         const ttl=document.createElement("span"); ttl.className="run-pill-title";
         ttl.textContent=t.assistant||cleanThreadTitle(t.title,t.turns)||"Chat";
         pill.appendChild(ttl);
@@ -62,7 +61,7 @@ function render(){
           qTag.textContent=t.queued+tr(" fila"," q");
           pill.appendChild(qTag);
         }
-        pill.appendChild(rp);
+        pill.appendChild(makeWorkingEq(b.color));
         runStrip.appendChild(pill);
       });
     }
@@ -193,8 +192,7 @@ function render(){
           const lbl=document.createElement("span"); lbl.style.color="var(--fg)"; lbl.textContent=shortModel(m.model);
           meta.appendChild(lbl);
           if(running){
-            const orb=document.createElement("span"); orb.className="cockpit-orbital"; orb.style.color=brand.color; orb.setAttribute("aria-hidden","true");
-            meta.appendChild(orb);
+            meta.appendChild(makeWorkingEq(brand.color));
           }
           card.appendChild(meta);
         }
@@ -231,9 +229,8 @@ function render(){
           if(running){
             const liveStep=(m.status&&String(m.status).trim())||(Array.isArray(m.activity)&&m.activity.length?m.activity[m.activity.length-1]:"")||tr("Trabajando…","Working…");
             const lp=document.createElement("div"); lp.className="live-pill";
-            const rp=document.createElement("span"); rp.className="cockpit-ripple"; rp.style.color=brand.color; rp.setAttribute("aria-hidden","true");
             const lt=document.createElement("span"); lt.textContent=liveStep;
-            lp.append(rp,lt); card.appendChild(lp);
+            lp.append(makeWorkingEq(brand.color),lt); card.appendChild(lp);
           } else {
             const act=document.createElement("div"); act.className="turn-actions";
             const cp=document.createElement("button"); cp.type="button"; cp.className="turn-act-btn";
@@ -251,9 +248,8 @@ function render(){
           const stText=(m.status&&String(m.status).trim())||(running?tr("Pensando…","Thinking…"):"");
           if(stText){
             const lp=document.createElement("div"); lp.className="live-pill";
-            const ind=document.createElement("span"); ind.className="cockpit-ripple"; ind.style.color=brand.color; ind.setAttribute("aria-hidden","true");
             const lt=document.createElement("span"); lt.style.color="var(--fg)"; lt.textContent=stText;
-            lp.append(ind,lt); card.appendChild(lp);
+            lp.append(makeWorkingEq(brand.color),lt); card.appendChild(lp);
           }
         }
         if(Array.isArray(m.modified_files) && m.modified_files.length){

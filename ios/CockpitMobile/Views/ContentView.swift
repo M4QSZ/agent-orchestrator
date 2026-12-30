@@ -395,7 +395,7 @@ struct ContentView: View {
                                         .lineLimit(textSize.isAccessibilitySize ? 3 : 1)
                                         .fixedSize(horizontal: false, vertical: true)
                                     if store.isRunning && !store.localAiMode {
-                                        CockpitThinkingRipple(size: 13, color: brand.accentColor)
+                                        CockpitEqBars(color: brand.accentColor, size: CGSize(width: 12, height: 10))
                                     }
                                 }
                             }
@@ -562,7 +562,7 @@ struct ContentView: View {
                                     .font(.caption2.weight(.semibold))
                                     .foregroundColor(CockpitTheme.workingAmber)
                             }
-                            CockpitThinkingRipple(size: 13, color: brand.accentColor)
+                            CockpitEqBars(color: brand.accentColor, size: CGSize(width: 12, height: 10))
                         }
                         .padding(.horizontal, 10)
                         .frame(minHeight: 32)

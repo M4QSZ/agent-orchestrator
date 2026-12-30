@@ -1,7 +1,7 @@
 //! Indicadores visuales de estado, marcas de proveedores de IA y tooltip de cuotas.
 //!
 //! Estructura del módulo (cada archivo <= 300 líneas):
-//! - [`animations`]: arco orbital (`orbital_arc`), ondas de pensamiento (`thinking_ripple`)
+//! - [`animations`]: arco orbital (`orbital_arc`), ecualizador (`sidebar_eq_bars`)
 //!   y anillo de cuota (`mini_ring`).
 //! - [`branding`]: rasterización oficial de Gemini (`gemini_four_color_mark`), iconos SVG
 //!   y paleta de color por modelo/proveedor (`brand_accent_for_model`, `provider_mark*`).
@@ -16,7 +16,7 @@ mod tooltip;
 #[cfg(test)]
 mod tests;
 
-pub use animations::{mini_ring, orbital_arc, sidebar_thinking_ripple};
+pub use animations::{mini_ring, orbital_arc, sidebar_eq_bars};
 pub use shimmer::{editorial_shimmer_text, thinking_breath_dot};
 pub(crate) use animations::{
     AnimCadence, UiJankCircuitBreaker, active_anim_subscriber_summary,

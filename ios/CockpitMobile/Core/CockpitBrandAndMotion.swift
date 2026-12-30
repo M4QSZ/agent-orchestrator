@@ -2,7 +2,7 @@ import SwiftUI
 
 // cockpit-size: Provider SVG brand catalog, accent mapping, and isolated Canvas micro-animations stay together for single-source parity.
 /// Logos vectoriales de marcas IA, acentos por proveedor y micro-animaciones nativas de Cockpit
-/// (arco orbital y ondas de pensamiento) en paridad 1:1 con Desktop y Android.
+/// (arco orbital y ecualizador de tres barras) en paridad 1:1 con Desktop y Android.
 enum CockpitAiBrand: String, Equatable {
     case auto
     case claude
@@ -488,32 +488,29 @@ struct CockpitOrbitalSpinner: View {
     }
 }
 
-/// Ondas concéntricas de pensamiento (paridad 1:1 con `usage_ring::thinking_ripple` en chat y panel lateral).
-struct CockpitThinkingRipple: View {
+/// Ecualizador de 3 barras animado (paridad con `usage_ring::sidebar_eq_bars`).
+struct CockpitEqBars: View {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
-    var size: CGFloat = 15
     var color: Color = CockpitTheme.accent
+    var size: CGSize = CGSize(width: 13, height: 12)
 
     var body: some View {
-        TimelineView(.animation(minimumInterval: 1.0 / 30.0, paused: reduceMotion)) { ctx in
-            let phase = reduceMotion ? 0.35 : (ctx.date.timeIntervalSinceReferenceDate.truncatingRemainder(dividingBy: 1.4) / 1.4)
+        TimelineView(.animation(minimumInterval: 1.0 / 20.0, paused: reduceMotion)) { ctx in
+            let phase = reduceMotion ? 0.0 : (ctx.date.timeIntervalSinceReferenceDate.truncatingRemainder(dividingBy: 1.1) / 1.1)
             Canvas { g, sz in
-                let side = min(sz.width, sz.height)
-                let center = CGPoint(x: sz.width / 2.0, y: sz.height / 2.0)
-                let lw = max(1.0, min(1.8, side * 0.08))
-                let maxR = max(1.0, (side - lw) / 2.0)
-                for i in 0..<2 {
-                    let t = (phase + Double(i) * 0.5).truncatingRemainder(dividingBy: 1.0)
-                    let r = maxR * (0.375 + 0.625 * t)
-                    let ring = Path(ellipseIn: CGRect(x: center.x - r, y: center.y - r, width: r * 2, height: r * 2))
-                    g.stroke(ring, with: .color(color.opacity(max(0.0, 1.0 - t))), style: StrokeStyle(lineWidth: lw))
+                let barW = max(1.8, min(3.2, sz.width / 5.2))
+                let gap = max(1.2, (sz.width - barW * 3.0) / 2.0)
+                let midY = sz.height / 2.0
+                for i in 0..<3 {
+                    let wave: Double = reduceMotion ? [0.45, 0.85, 0.60][i] : (0.5 + 0.5 * sin((phase + Double(i) * 0.33) * 2.0 * .pi))
+                    let h = sz.height * (0.30 + 0.65 * wave)
+                    let x = CGFloat(i) * (barW + gap)
+                    let rect = CGRect(x: x, y: midY - h / 2.0, width: barW, height: h)
+                    g.fill(Capsule(style: .circular).path(in: rect), with: .color(color.opacity(0.45 + 0.55 * wave)))
                 }
-                let coreR = side * (2.5 / 16.0)
-                let core = Path(ellipseIn: CGRect(x: center.x - coreR, y: center.y - coreR, width: coreR * 2, height: coreR * 2))
-                g.fill(core, with: .color(color))
             }
         }
-        .frame(width: size, height: size)
+        .frame(width: size.width, height: size.height)
         .accessibilityHidden(true)
     }
 }

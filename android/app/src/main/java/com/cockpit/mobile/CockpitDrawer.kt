@@ -500,8 +500,8 @@ internal fun CockpitActivity.openChatsDrawer() {
             }, LinearLayout.LayoutParams(0, -2, 1f).apply { rightMargin = dp(6) })
             if (running) {
                 r.addView(
-                    CockpitThinkingRippleView(this, CockpitBrandIcons.accentColor(rowBrand)),
-                    LinearLayout.LayoutParams(dp(14), dp(14)).apply { leftMargin = dp(4) },
+                    CockpitEqBarsView(this, CockpitBrandIcons.accentColor(rowBrand)),
+                    LinearLayout.LayoutParams(dp(14), dp(11)).apply { leftMargin = dp(4) },
                 )
             } else {
                 val meta = when {
@@ -624,8 +624,8 @@ internal fun CockpitActivity.openChatsDrawer() {
                 }
                 if (!isExpanded && projRunning) {
                     pRow.addView(
-                        CockpitThinkingRippleView(this, CockpitTheme.accent),
-                        LinearLayout.LayoutParams(dp(13), dp(13)).apply { rightMargin = dp(6) },
+                        CockpitEqBarsView(this, CockpitTheme.accent),
+                        LinearLayout.LayoutParams(dp(13), dp(11)).apply { rightMargin = dp(6) },
                     )
                 }
                 if (cnt > 0) {
@@ -678,8 +678,8 @@ internal fun CockpitActivity.openChatsDrawer() {
                             }, LinearLayout.LayoutParams(0, -2, 1f))
                             if (ptRun) {
                                 ptRow.addView(
-                                    CockpitThinkingRippleView(this, CockpitBrandIcons.accentColor(ptBrand)),
-                                    LinearLayout.LayoutParams(dp(13), dp(13)).apply { leftMargin = dp(6) },
+                                    CockpitEqBarsView(this, CockpitBrandIcons.accentColor(ptBrand)),
+                                    LinearLayout.LayoutParams(dp(13), dp(11)).apply { leftMargin = dp(6) },
                                 )
                             }
                             projBox.addView(ptRow, LinearLayout.LayoutParams(-1, -2).apply { bottomMargin = dp(2) })

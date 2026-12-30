@@ -36,6 +36,15 @@ function checkTransitions(threads){
   prevBusyByThread=busyNow; prevAttnByThread=attentionNow;
 }
 
+function makeWorkingEq(color){
+  const eq=document.createElement("span");
+  eq.className="cockpit-eq";
+  eq.style.color=color;
+  eq.setAttribute("aria-hidden","true");
+  eq.innerHTML="<i></i><i></i><i></i>";
+  return eq;
+}
+
 function renderThreads(threads){
   const spBox=$("drawerSpaces");
   const spTrig=$("spaceTrigger");
@@ -148,8 +157,7 @@ function renderThreads(threads){
         btn.threadId=thread.id; btn.onclick=selectThread;
         const b=resolveBrand(thread.provider,thread.model);
         const lbl=document.createElement("span"); lbl.textContent=cleanThreadTitle(thread.title,thread.turns)||"Chat";
-        const rp=document.createElement("span"); rp.className="cockpit-ripple"; rp.style.color=b.color; rp.setAttribute("aria-hidden","true");
-        btn.append(lbl,rp);
+        btn.append(lbl,makeWorkingEq(b.color));
         runList.appendChild(btn);
       });
     } else {
