@@ -2,6 +2,10 @@
 
 All notable changes to **Cockpit (`agent-orchestrator`)** will be documented in this file.
 
+## 0.2.265 (2026-12-30)
+
+- **UI:** Editorial inline failure and quota row above copy bar.
+
 ## 0.2.264 (2026-12-30)
 
 - **UI & Mobile:** Add session tokens and PC performance panel across desktop, web, Android, and iOS.
