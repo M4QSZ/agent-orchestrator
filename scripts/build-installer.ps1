@@ -78,7 +78,7 @@ if ($iscc) {
     @"
 [Setup]
 AppName=Cockpit
-AppVersion=0.2.262
+AppVersion=0.2.263
 DefaultDirName={localappdata}\Cockpit
 DefaultGroupName=Cockpit
 OutputDir=$RepoRoot\dist
