@@ -2,6 +2,11 @@
 
 All notable changes to **Cockpit (`agent-orchestrator`)** will be documented in this file.
 
+## 0.2.259 (2026-12-30)
+
+- **UI, Mobile & Web:** Smooth 60fps chat timeline and unify sidebar thinking ripple.
+- **Release:** Add macos-latest/macos-15 fallback retries for macOS release builds.
+
 ## 0.2.258 (2026-12-30)
 
 - **UI & Core:** Dots-to-capsules chat timeline with continuous hover, scrub pill, and starred landmarks.
