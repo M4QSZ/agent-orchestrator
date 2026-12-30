@@ -37,12 +37,13 @@ fn adaptive_rest_matches_codex_slim_hairline_geometry() {
         input,
         1.0 / 60.0,
     );
-    // Uniform 6px hairline ticks, steady 10px pitch, slim 1.5px stroke, calm opacity.
+    // Uniform 6px oval-capped pills, steady 10px pitch, visibly rounded 3px stroke, calm opacity.
     assert!(adaptive.avg_width < legacy.avg_width * 0.78);
     assert!((adaptive.slot_pitch - 10.0).abs() < 0.01);
     assert!(adaptive.total_height < legacy.total_height * 0.75);
     assert!((adaptive.bars[0].width - 6.0).abs() < 0.05);
-    assert!(adaptive.bars[0].height <= 1.55 && legacy.bars[0].height >= 2.0);
+    assert!((adaptive.bars[0].height - 3.0).abs() < 0.05);
+    assert!(adaptive.bars[11].height >= 3.35 && adaptive.bars[11].height <= 3.45);
     assert!(adaptive.bars[0].opacity < legacy.bars[0].opacity * 0.4);
 }
 
@@ -86,12 +87,15 @@ fn hover_fans_rightward_like_codex_without_fat_height_or_pitch_jump() {
     assert!(frame.expand > 0.94);
     // Constant pitch: hit targets never drift vertically during hover.
     assert!((frame.slot_pitch - rest.slot_pitch).abs() < 0.01);
-    // Codex fan widths (6 -> 10 -> 14.5 -> 20 -> 26) and razor-thin height (<= 2.0px).
+    // Codex fan widths (6 -> 10 -> 14.5 -> 20 -> 26) and oval-capped pill height (<= 3.8px).
     assert!(frame.bars[6].width >= 24.5 && frame.bars[6].width <= 26.1);
     assert!(frame.bars[5].width >= 18.5 && frame.bars[5].width <= 21.5);
     assert!(frame.bars[4].width >= 13.0 && frame.bars[4].width <= 16.0);
     assert!(frame.bars[0].width <= 6.2, "far bars must stay calm: {}", frame.bars[0].width);
-    assert!(frame.bars.iter().all(|b| b.height <= 2.01), "bars must never bloat past 2px");
+    assert!(
+        frame.bars.iter().all(|b| b.height >= 2.95 && b.height <= 3.85),
+        "bars must stay sleek oval pills without crowding slot_pitch"
+    );
     // Only the focused peak pops high-contrast; normal/modified neighbors stay subtle while errors stay legible.
     assert!(frame.bars[6].opacity > 0.90);
     assert!(frame.bars[7].opacity < 0.55 && frame.bars[4].opacity < 0.40);

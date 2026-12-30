@@ -134,9 +134,11 @@ impl TimelineAnimator {
             let audio_lift = st.band * (1.0 - fan * 0.45) * 18.0 * (0.35 + 0.65 * wake);
             let target_w = (base_w + fan * 20.0 + audio_lift).clamp(4.0, max_tick_width);
 
-            // Constant razor-slim hairline height (1.5px base, 1.75px active, <= 2.0px peak).
-            let base_h = if is_act || is_running { 1.75 } else { 1.50 };
-            let target_h = (lerp(base_h, 2.0, focus) + st.band * 0.25).min(2.0);
+            // Smooth oval-capped pill height (3.0px rest, 3.4px active, up to 3.8px focus/audio)
+            // so rounded corners stay visibly curved even at 100% DPI without crowding slot_pitch.
+            let max_h = (slot_pitch * 0.48).clamp(2.8, 3.8);
+            let base_h = (if is_act || is_running { 3.4_f32 } else { 3.0_f32 }).min(max_h);
+            let target_h = (lerp(base_h, 3.8_f32.min(max_h), focus) + st.band * 0.25).min(max_h);
             let wave_energy = fan.max(st.band);
 
             let idle_op = idle_opacity(slot, is_act, is_running);

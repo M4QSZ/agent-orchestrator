@@ -5,7 +5,7 @@ use std::rc::Rc;
 use std::time::Instant;
 
 use gpui::{
-    AppContext as _, Context, Element, IntoElement, ParentElement, Render, Styled, Window, div, px,
+    AppContext as _, Context, Element, IntoElement, ParentElement, Render, Styled, Window, div,
 };
 use gpui_kit::component::v_flex;
 use orchestrator_core::chat_timeline::{
@@ -170,7 +170,7 @@ impl Render for TimelineAdaptiveBarsView {
         let slot_pitch = frame.slot_pitch;
         let full_stack_height = spec.full_stack_height.max(frame.total_height);
 
-        // Left-aligned Codex-style hairlines: steady hit-targets, razor-thin stroke, rightward fan.
+        // Left-aligned oval-capped timeline pills: steady hit-targets, smooth rounded ends, rightward fan.
         v_flex()
             .w_full()
             .h(ui_px(full_stack_height))
@@ -179,6 +179,7 @@ impl Render for TimelineAdaptiveBarsView {
             .justify_center()
             .children(frame.bars.iter().map(|bar| {
                 let col = bar_color(bar, &spec);
+                let bar_h = ui_px(bar.height);
                 div()
                     .w_full()
                     .h(ui_px(slot_pitch))
@@ -186,7 +187,7 @@ impl Render for TimelineAdaptiveBarsView {
                     .flex()
                     .items_center()
                     .justify_start()
-                    .child(div().w(ui_px(bar.width)).h(px(bar.height)).rounded_full().bg(col))
+                    .child(div().w(ui_px(bar.width)).h(bar_h).rounded_full().bg(col))
             }))
     }
 }

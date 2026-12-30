@@ -64,6 +64,63 @@ pub(super) fn chat_scrim(
     .into_any_element()
 }
 
+#[derive(Debug, Clone, Copy, PartialEq)]
+struct ScrollArrowSurface {
+    bg: gpui::Rgba,
+    hover_bg: gpui::Rgba,
+    border: gpui::Rgba,
+    hover_border: gpui::Rgba,
+    blur_px: Option<f32>,
+    show_sheen: bool,
+    show_shadow: bool,
+}
+
+fn scroll_arrow_surface(
+    pal: &crate::theme::ActivePalette,
+    has_wallpaper: bool,
+) -> ScrollArrowSurface {
+    let use_frosted_glass = !pal.high_contrast && (pal.glass || has_wallpaper);
+    let bg = if pal.high_contrast {
+        pal.card
+    } else if pal.glass {
+        // Follow the chat composer's Liquid Glass hue, slightly more translucent so live
+        // GPU backdrop blur over scrolled messages and desktop glass reads cleanly.
+        let base = pal.glass_composer_bg();
+        let alpha = if pal.is_dark {
+            (base.alpha - 0.10).clamp(0.56, 0.80)
+        } else {
+            (base.alpha - 0.08).clamp(0.66, 0.86)
+        };
+        gpui::Rgba { alpha, ..base }
+    } else {
+        let base = pal.glass_composer_bg();
+        let alpha = if has_wallpaper {
+            if pal.is_dark { 0.68 } else { 0.78 }
+        } else if pal.is_dark {
+            0.78
+        } else {
+            0.86
+        };
+        gpui::Rgba { alpha, ..base }
+    };
+    let p = pal.primary;
+    let hover_bg = gpui::Rgba::new(
+        (bg.red * 0.84 + p.red * 0.16).clamp(0.0, 1.0),
+        (bg.green * 0.84 + p.green * 0.16).clamp(0.0, 1.0),
+        (bg.blue * 0.84 + p.blue * 0.16).clamp(0.0, 1.0),
+        (bg.alpha + 0.08).min(if pal.high_contrast { 1.0 } else { 0.94 }),
+    );
+    ScrollArrowSurface {
+        bg,
+        hover_bg,
+        border: pal.glass_composer_border(),
+        hover_border: pal.row_active_border,
+        blur_px: (!pal.high_contrast).then_some(if use_frosted_glass { 18.0 } else { 14.0 }),
+        show_sheen: !pal.high_contrast,
+        show_shadow: !pal.high_contrast,
+    }
+}
+
 impl AgentCockpitApp {
     pub(in crate::app) fn fork_active_thread(&mut self, cx: &mut Context<Self>) {
         let Some(orig_id) = self.active_thread else {
@@ -806,17 +863,9 @@ impl AgentCockpitApp {
 
     fn render_scroll_to_bottom_button(&self, cx: &mut Context<Self>) -> impl IntoElement {
         let active_palette = crate::theme::current_palette();
-        let btn_bg = active_palette.glass_composer_scrolled_bg();
-        let p = active_palette.primary;
-        let btn_hover = gpui::Rgba::new(
-            (btn_bg.red * 0.84 + p.red * 0.16).clamp(0.0, 1.0),
-            (btn_bg.green * 0.84 + p.green * 0.16).clamp(0.0, 1.0),
-            (btn_bg.blue * 0.84 + p.blue * 0.16).clamp(0.0, 1.0),
-            (btn_bg.alpha + 0.05).min(0.98),
-        );
-        let btn_border = active_palette.glass_composer_border();
-        let btn_hover_border = active_palette.row_active_border;
-        let fg = cx.theme().foreground;
+        let is_dark = active_palette.is_dark;
+        let surface = scroll_arrow_surface(&active_palette, self.has_wallpaper());
+        let icon_fg = crate::duotone_icons::glass_icon(&active_palette, cx.theme().foreground);
 
         h_flex()
             .w_full()
@@ -833,10 +882,14 @@ impl AgentCockpitApp {
                     .items_center()
                     .justify_center()
                     .cursor_pointer()
-                    .bg(btn_bg)
+                    .when_some(surface.blur_px, |d, radius| d.backdrop_blur(px(radius)))
+                    .bg(surface.bg)
                     .border_1()
-                    .border_color(btn_border)
-                    .hover(move |s| s.bg(btn_hover).border_color(btn_hover_border))
+                    .border_color(surface.border)
+                    .when(surface.show_shadow, |d| {
+                        d.shadow(floating_card_shadow(is_dark, false))
+                    })
+                    .hover(move |s| s.bg(surface.hover_bg).border_color(surface.hover_border))
                     .tooltip(|window, cx| {
                         make_wrapped_tooltip(
                             crate::i18n::t(
@@ -852,10 +905,29 @@ impl AgentCockpitApp {
                         this.scroll_chat_to_bottom();
                         cx.notify();
                     }))
+                    .when(surface.show_sheen, |btn| {
+                        let top = if is_dark {
+                            gpui::rgba(0xffffff14)
+                        } else {
+                            gpui::rgba(0xffffff38)
+                        };
+                        let clear = gpui::rgba(0x00000000);
+                        btn.child(
+                            div()
+                                .absolute()
+                                .inset(px(1.))
+                                .rounded_full()
+                                .bg(gpui::linear_gradient(
+                                    180.,
+                                    gpui::linear_color_stop(top, 0.0),
+                                    gpui::linear_color_stop(clear, 0.58),
+                                )),
+                        )
+                    })
                     .child(
                         Icon::new(LucideIconName::ArrowDown)
                             .size(ui_px(16.))
-                            .text_color(fg),
+                            .text_color(icon_fg),
                     )
                     .with_spring(
                         "chat-scroll-to-bottom-in",
@@ -1366,8 +1438,9 @@ impl AgentCockpitApp {
 
 #[cfg(test)]
 mod scrim_tests {
-    use super::assistant_feed_top_scrim_alpha;
+    use super::{assistant_feed_top_scrim_alpha, scroll_arrow_surface};
     use crate::app::AgentCockpitApp;
+    use crate::theme::{ActivePalette, DEFAULT_GLASS_OPACITY_PCT, ThemePreset};
 
     #[test]
     fn assistant_feed_never_paints_opaque_top_scrim_over_pet_aura() {
@@ -1384,5 +1457,38 @@ mod scrim_tests {
         assert!((AgentCockpitApp::assistant_aura_center_x_frac(1600.0, 280.0, 380.0) - 0.46875).abs() < 1e-4);
         assert!((AgentCockpitApp::assistant_aura_center_x_frac(1600.0, 0.0, 380.0) - 0.38125).abs() < 1e-4);
         assert!((AgentCockpitApp::assistant_aura_center_x_frac(0.0, 280.0, 0.0) - 0.50).abs() < 1e-4);
+    }
+
+    #[test]
+    fn scroll_arrow_surface_uses_frosted_glass_blur_and_respects_high_contrast() {
+        let glass_dark = ActivePalette::from_preset_full(
+            ThemePreset::CockpitGraphite,
+            false,
+            false,
+            true,
+            DEFAULT_GLASS_OPACITY_PCT,
+        );
+        let s_glass = scroll_arrow_surface(&glass_dark, false);
+        assert_eq!(s_glass.blur_px, Some(18.0));
+        assert!(s_glass.show_sheen && s_glass.show_shadow);
+        assert!(s_glass.bg.alpha < glass_dark.glass_composer_scrolled_bg().alpha);
+        assert_eq!(s_glass.border, glass_dark.glass_composer_border());
+
+        let solid_dark = ActivePalette::from_preset_full(
+            ThemePreset::CockpitGraphite,
+            false,
+            false,
+            false,
+            DEFAULT_GLASS_OPACITY_PCT,
+        );
+        let s_solid = scroll_arrow_surface(&solid_dark, false);
+        assert_eq!(s_solid.blur_px, Some(14.0));
+        assert!(s_solid.bg.alpha < 0.90);
+
+        let hc = ActivePalette::from_preset_opts(ThemePreset::CockpitGraphite, false, true);
+        let s_hc = scroll_arrow_surface(&hc, true);
+        assert_eq!(s_hc.blur_px, None);
+        assert!(!s_hc.show_sheen && !s_hc.show_shadow);
+        assert!((s_hc.bg.alpha - 1.0).abs() < 1e-4);
     }
 }
