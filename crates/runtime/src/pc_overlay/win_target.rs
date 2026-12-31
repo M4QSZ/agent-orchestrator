@@ -6,11 +6,13 @@ use std::ptr::null_mut;
 use super::cursor_render::{PixelFormat, render_target_highlight_bitmap};
 use super::state::PcControlState;
 use super::win_ffi::{
-    AC_SRC_ALPHA, AC_SRC_OVER, BI_RGB, BITMAPINFO, BITMAPINFOHEADER, BLENDFUNCTION,
-    CreateCompatibleDC, CreateDIBSection, DIB_RGB_COLORS, DeleteDC, DeleteObject, GetDC,
-    HWND_TOPMOST, POINT, ReleaseDC, SIZE, SWP_NOACTIVATE, SWP_SHOWWINDOW, SW_SHOWNOACTIVATE,
-    SelectObject, SetWindowDisplayAffinity, SetWindowPos, ShowWindow, ULW_ALPHA,
-    UpdateLayeredWindow, WDA_EXCLUDEFROMCAPTURE,
+    AC_SRC_ALPHA, AC_SRC_OVER, ANTIALIASED_QUALITY, BI_RGB, BITMAPINFO, BITMAPINFOHEADER,
+    BLENDFUNCTION, CreateCompatibleDC, CreateDIBSection, CreateFontW, DIB_RGB_COLORS,
+    DT_END_ELLIPSIS, DT_LEFT, DT_SINGLELINE, DT_VCENTER, DeleteDC, DeleteObject, DrawTextW,
+    FW_SEMIBOLD, GetDC, HWND_TOPMOST, POINT, RECT, ReleaseDC, SIZE, SWP_NOACTIVATE,
+    SWP_SHOWWINDOW, SW_SHOWNOACTIVATE, SelectObject, SetBkMode, SetTextColor,
+    SetWindowDisplayAffinity, SetWindowPos, ShowWindow, TRANSPARENT_BK, ULW_ALPHA,
+    UpdateLayeredWindow, WDA_EXCLUDEFROMCAPTURE, colorref, utf16_z,
 };
 
 pub(super) struct TargetSurface {
@@ -96,6 +98,16 @@ impl TargetSurface {
             phase,
             PixelFormat::BgraPremul,
         );
+        let badge = if !st.annotation_label.trim().is_empty() {
+            st.annotation_label.trim()
+        } else {
+            st.action_label.trim()
+        };
+        if !badge.is_empty() && self.width >= 68 && self.height >= 26 {
+            unsafe {
+                self.paint_intent_badge(badge, st.theme_accent_hex);
+            }
+        }
         let dst_pt = POINT { x: win_x, y: win_y };
         let src_pt = POINT { x: 0, y: 0 };
         let sz = SIZE {
@@ -123,6 +135,85 @@ impl TargetSurface {
             let _ = UpdateLayeredWindow(
                 hwnd, 0, &dst_pt, &sz, self.hdc, &src_pt, 0, &blend, ULW_ALPHA,
             );
+        }
+    }
+
+    /// Draws a compact dark-glass intent badge chip at the top-left of the target highlight
+    /// (`"Clic · Buscar"`, `"Guía · #1"`) so the user sees what Dive In is about to do.
+    unsafe fn paint_intent_badge(&mut self, text: &str, accent_hex: u32) {
+        let chip_w = (self.width - 12).clamp(56, 220);
+        let chip_h = 20i32.min(self.height - 6);
+        if chip_h < 14 {
+            return;
+        }
+        let x0 = 6usize;
+        let y0 = 4usize;
+        let x1 = (x0 + chip_w as usize).min(self.width as usize);
+        let y1 = (y0 + chip_h as usize).min(self.height as usize);
+        let w_u = self.width as usize;
+        let slice = unsafe {
+            std::slice::from_raw_parts_mut(self.bits, w_u * (self.height as usize) * 4)
+        };
+        let ar = ((accent_hex >> 16) & 0xFF) as u8;
+        let ag = ((accent_hex >> 8) & 0xFF) as u8;
+        let ab = (accent_hex & 0xFF) as u8;
+        for y in y0..y1 {
+            let is_border_y = y == y0 || y + 1 == y1;
+            for x in x0..x1 {
+                let is_border = is_border_y || x == x0 || x + 1 == x1;
+                let idx = (y * w_u + x) * 4;
+                if is_border {
+                    // Premultiplied accent rim at alpha ~220
+                    slice[idx] = ((ab as u16 * 220) / 255) as u8;
+                    slice[idx + 1] = ((ag as u16 * 220) / 255) as u8;
+                    slice[idx + 2] = ((ar as u16 * 220) / 255) as u8;
+                    slice[idx + 3] = 220;
+                } else {
+                    // Premultiplied dark slate glass (#0F172A @ alpha 216)
+                    slice[idx] = 35;
+                    slice[idx + 1] = 19;
+                    slice[idx + 2] = 13;
+                    slice[idx + 3] = 216;
+                }
+            }
+        }
+        unsafe {
+            let font_name = utf16_z("Segoe UI");
+            let font = CreateFontW(
+                -12, 0, 0, 0, FW_SEMIBOLD, 0, 0, 0, 1, 0, 0, ANTIALIASED_QUALITY, 0,
+                font_name.as_ptr(),
+            );
+            if font != 0 {
+                let old_f = SelectObject(self.hdc, font);
+                SetBkMode(self.hdc, TRANSPARENT_BK);
+                SetTextColor(self.hdc, colorref(248, 250, 252));
+                let mut rc = RECT {
+                    left: (x0 + 6) as i32,
+                    top: y0 as i32,
+                    right: (x1.saturating_sub(4)) as i32,
+                    bottom: y1 as i32,
+                };
+                let short: String = text.chars().take(28).collect();
+                let wide: Vec<u16> = short.encode_utf16().collect();
+                DrawTextW(
+                    self.hdc,
+                    wide.as_ptr(),
+                    wide.len() as i32,
+                    &mut rc,
+                    DT_LEFT | DT_VCENTER | DT_SINGLELINE | DT_END_ELLIPSIS,
+                );
+                SelectObject(self.hdc, old_f);
+                DeleteObject(font);
+                // Ensure text pixels have opaque alpha after GDI DrawTextW
+                for y in (y0 + 1)..y1.saturating_sub(1) {
+                    for x in (x0 + 1)..x1.saturating_sub(1) {
+                        let idx = (y * w_u + x) * 4;
+                        if slice[idx + 3] == 0 {
+                            slice[idx + 3] = 240;
+                        }
+                    }
+                }
+            }
         }
     }
 }

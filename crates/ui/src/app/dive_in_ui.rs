@@ -148,7 +148,14 @@ impl AgentCockpitApp {
                 if matches!(self.active_modal, Some(ActiveModal::ComputerControl)) {
                     self.active_modal = None;
                 }
-                orchestrator_runtime::pc_overlay::set_dive_in_pet_hud(true);
+                let (sx, sy, sw, sh) = orchestrator_runtime::pc_control::screen_bounds();
+                let (cx_pos, cy_pos) = orchestrator_runtime::pc_control::cursor_position()
+                    .unwrap_or((sx + sw / 2, sy + sh / 2));
+                orchestrator_runtime::pc_overlay::activate_dive_in_presence(
+                    cx_pos,
+                    cy_pos,
+                    crate::i18n::tr(self.ui_language, "Dive In · Listening", "Dive In · Escuchando"),
+                );
                 self.open_dive_in_hud(cx);
                 orchestrator_runtime::ui_sounds::play(
                     orchestrator_runtime::ui_sounds::SoundCue::LiveVoiceStart,

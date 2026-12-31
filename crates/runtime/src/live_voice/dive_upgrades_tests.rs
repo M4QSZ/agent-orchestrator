@@ -12,7 +12,7 @@ use super::openai_realtime::{
 };
 use super::protocol::ServerDirective;
 use super::screen_stream::is_sensitive_window_title_with_custom;
-use super::voice_reflex::{VoiceReflex, is_emergency_stop_utterance, parse_voice_reflex};
+use super::voice_reflex::{BrowserTabAction, VoiceReflex, is_emergency_stop_utterance, parse_voice_reflex};
 use super::{LiveVoiceBackend, LiveVoiceConfig, LiveVoiceMode, has_voice_credentials};
 
 #[test]
@@ -23,11 +23,13 @@ fn accent_insensitive_en_es_reflexes_and_new_hotkeys() {
     assert!(
         matches!(parse_voice_reflex("atras"), Some(VoiceReflex::Hotkey { label, .. }) if label == "Back")
     );
-    assert!(
-        matches!(parse_voice_reflex("nueva pestana"), Some(VoiceReflex::Hotkey { label, .. }) if label == "New Tab")
+    assert_eq!(
+        parse_voice_reflex("nueva pestana"),
+        Some(VoiceReflex::BrowserTab { action: BrowserTabAction::New })
     );
-    assert!(
-        matches!(parse_voice_reflex("cerrar pestaña"), Some(VoiceReflex::Hotkey { label, .. }) if label == "Close Tab")
+    assert_eq!(
+        parse_voice_reflex("cerrar pestaña"),
+        Some(VoiceReflex::BrowserTab { action: BrowserTabAction::Close })
     );
     assert!(
         matches!(parse_voice_reflex("maximizar"), Some(VoiceReflex::Hotkey { label, .. }) if label == "Maximize")

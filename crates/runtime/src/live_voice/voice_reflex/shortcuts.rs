@@ -37,13 +37,19 @@ pub(super) fn parse_scroll_reflex(low: &str) -> Option<VoiceReflex> {
 }
 
 pub(super) fn parse_scroll_with_followup(low: &str, last_dir: Option<i32>) -> Option<VoiceReflex> {
-    // Follow-up continuation within 15s of a local scroll ("a little more" / "un poco mas").
+    // Follow-up continuation within 15s of a local scroll ("a little more" / "un poco mas" / "otra vez").
     if let Some(dir) = last_dir
         && matches!(
             low,
             "a little more"
                 | "a bit more"
                 | "scroll a little more"
+                | "more"
+                | "again"
+                | "mas"
+                | "otra vez"
+                | "de nuevo"
+                | "sigue"
                 | "un poco mas"
                 | "un poquito mas"
                 | "baja un poco mas"
@@ -57,7 +63,12 @@ pub(super) fn parse_scroll_with_followup(low: &str, last_dir: Option<i32>) -> Op
         } else {
             dir
         };
-        return Some(VoiceReflex::Scroll { delta: effective * 2 });
+        let mag = if matches!(low, "more" | "again" | "mas" | "otra vez" | "de nuevo" | "sigue") {
+            4
+        } else {
+            2
+        };
+        return Some(VoiceReflex::Scroll { delta: effective * mag });
     }
 
     match low {
@@ -286,6 +297,16 @@ pub(super) fn parse_hotkey_reflex(low: &str) -> Option<VoiceReflex> {
                 "alt+f10"
             };
             Some((k.into(), "Maximize"))
+        }
+        "snap left" | "window left" | "ventana izquierda" | "ventana a la izquierda"
+        | "mitad izquierda" => Some(("win+left".into(), "Snap Left")),
+        "snap right" | "window right" | "ventana derecha" | "ventana a la derecha"
+        | "mitad derecha" => Some(("win+right".into(), "Snap Right")),
+        "show desktop" | "ver escritorio" | "ir al escritorio" | "muestra el escritorio" => {
+            Some((platform_key("cmd+f3", "win+d"), "Show Desktop"))
+        }
+        "task view" | "vista de tareas" | "ver ventanas" | "todas las ventanas" => {
+            Some((platform_key("ctrl+up", "win+tab"), "Task View"))
         }
         // Volume & media
         "volume up" | "subir volumen" | "sube el volumen" | "mas volumen" => {

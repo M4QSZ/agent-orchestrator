@@ -251,7 +251,10 @@ pub(super) fn now_ms() -> i64 {
 impl PcControlState {
     /// Returns `true` when Dive In Mode is actively live at timestamp `now_ms`.
     pub fn is_live_at(&self, now_ms: i64) -> bool {
-        self.active && !self.aborted && (now_ms.saturating_sub(self.updated_at_ms) <= IDLE_TIMEOUT_MS)
+        if !self.active || self.aborted {
+            return false;
+        }
+        self.dive_in_pet_hud || (now_ms.saturating_sub(self.updated_at_ms) <= IDLE_TIMEOUT_MS)
     }
 
     /// Returns `true` when Dive In Mode is actively live right now.
@@ -618,6 +621,52 @@ pub fn set_dive_in_pet_hud(active: bool) {
             (false, ())
         }
     });
+}
+
+/// Activa la presencia viva de Modo Dive In (borde + cursor luminoso en reposo/escucha)
+/// para que el usuario vea el overlay y cursor desde el primer instante sin expirar a los 12s.
+pub fn activate_dive_in_presence(x: i32, y: i32, label: &str) {
+    let saved_label = update_state(|st| {
+        let now = now_ms();
+        let clean: String = label.trim().chars().take(64).collect();
+        st.aborted = false;
+        st.abort_reason = None;
+        st.paused_by_user = false;
+        st.pause_reason = None;
+        st.active = true;
+        st.dive_in_pet_hud = true;
+        st.voice_active = true;
+        st.cursor_x = x;
+        st.cursor_y = y;
+        st.cursor_visible = st.custom_cursor_enabled;
+        st.cursor_action = "listening".into();
+        st.action_label = if clean.is_empty() {
+            "Dive In · Escuchando".into()
+        } else {
+            clean
+        };
+        st.updated_at_ms = now;
+        (true, st.action_label.clone())
+    });
+
+    #[cfg(target_os = "windows")]
+    {
+        if !win_ffi::send_pulse_to_tray() {
+            win_wndproc::activate_local_overlay(0, &saved_label);
+        }
+    }
+    #[cfg(not(target_os = "windows"))]
+    let _ = saved_label;
+}
+
+/// Pausa de pre-vuelo (ms) antes de disparar un clic físico para que el usuario vea volar
+/// el cursor luminoso y el recuadro objetivo antes de la pulsación.
+pub fn preflight_pause_ms() -> u64 {
+    match load_state().speed_preset {
+        0 => 180,
+        2 => 60,
+        _ => 125,
+    }
 }
 
 /// Pausa Control PC inmediatamente cuando el usuario toma el control físico del ratón/teclado.

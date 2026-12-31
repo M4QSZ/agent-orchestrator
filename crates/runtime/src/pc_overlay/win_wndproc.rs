@@ -202,9 +202,11 @@ unsafe extern "system" fn glow_wnd_proc(
             }
             WM_TIMER => {
                 if w_param == TIMER_ANIM_ID {
+                    let st = STATE_CACHE.with_borrow_mut(load_state_cached);
                     let last = LAST_PULSE_MS.load(Ordering::Acquire);
+                    let keep_dive = st.dive_in_pet_hud && st.active && !st.aborted;
                     if !OVERLAY_ACTIVE.load(Ordering::Acquire)
-                        || (now_ms().saturating_sub(last) > IDLE_TIMEOUT_MS)
+                        || (!keep_dive && now_ms().saturating_sub(last) > IDLE_TIMEOUT_MS)
                     {
                         let _ = PostMessageW(hwnd, WM_OVERLAY_DEACTIVATE, 0, 0);
                         return 0;
@@ -218,7 +220,6 @@ unsafe extern "system" fn glow_wnd_proc(
                     });
                     let pill = PILL_HWND.load(Ordering::Acquire);
                     if pill != 0 {
-                        let st = STATE_CACHE.with_borrow_mut(load_state_cached);
                         if st.dive_in_pet_hud {
                             ShowWindow(pill, SW_HIDE);
                         } else {

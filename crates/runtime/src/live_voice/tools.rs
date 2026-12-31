@@ -81,6 +81,8 @@ impl RecentReflexCache {
                 if *delta < 0 { "scroll_down".into() } else { "scroll_up".into() },
             ),
             VoiceReflex::Hotkey { keys, .. } => ("pc_keyboard", keys.trim().to_ascii_lowercase()),
+            VoiceReflex::BrowserTab { action } => ("browser_tab", format!("{action:?}").to_ascii_lowercase()),
+            VoiceReflex::ShowNumbers => ("pc_ui_tree", "show_numbers".into()),
             VoiceReflex::TypeText { text } => ("pc_keyboard", text.trim().to_ascii_lowercase()),
             VoiceReflex::LaunchApp { target } => ("pc_launch_app", target.trim().to_ascii_lowercase()),
             VoiceReflex::FocusWindow { query } => ("pc_focus_window", query.trim().to_ascii_lowercase()),

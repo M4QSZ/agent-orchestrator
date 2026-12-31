@@ -82,6 +82,21 @@ pub fn dispatch_dive_in_command(
         return Err("Dive In Mode is disabled.".into());
     }
 
+    // 1. Try fast in-process PRA worker first (<1s, 0 chat bubbles, barge-in).
+    //    Only escalate to the heavy coding chat CLI if explicitly requested or no direct API is configured.
+    match super::dive_agent::run_in_process_pra(clean, ctx, guide_only, dry_run, ev_tx) {
+        Ok(Some(summary)) => {
+            if !summary.is_empty() {
+                let _ = ev_tx.send(LiveVoiceEvent::Notice(summary.clone()));
+            }
+            return Ok(summary);
+        }
+        Ok(None) => {}
+        Err(err) => {
+            let _ = ev_tx.send(LiveVoiceEvent::Notice(format!("Dive Worker: {err}")));
+        }
+    }
+
     let windows: Vec<String> = pc_control::list_windows()
         .into_iter()
         .take(6)
@@ -124,7 +139,7 @@ pub fn dispatch_dive_in_command(
         &prompt,
         project.as_deref(),
         thread_id,
-        true,
+        false,
     )?;
 
     let preview: String = clean.chars().take(72).collect();
@@ -172,6 +187,7 @@ pub(super) fn try_fire_reflex_or_route(
     ev_tx: &flume::Sender<LiveVoiceEvent>,
 ) -> bool {
     if is_emergency_stop_utterance(utterance) {
+        super::dive_agent::cancel_active_pra_run();
         crate::pc_overlay::abort_pc_control("Dive In: detener");
         let _ = ev_tx.send(LiveVoiceEvent::Notice(
             "Emergency stop triggered.".into(),
@@ -183,6 +199,7 @@ pub(super) fn try_fire_reflex_or_route(
         && !cfg.dry_run
         && let Some(reflex) = super::voice_reflex::parse_voice_reflex(utterance)
     {
+        super::dive_agent::cancel_active_pra_run();
         reflex_cache.record(&reflex);
         let ev_c = ev_tx.clone();
         tokio::task::spawn_blocking(move || match super::voice_reflex::execute_voice_reflex(&reflex) {

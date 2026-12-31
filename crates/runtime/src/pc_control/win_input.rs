@@ -88,6 +88,13 @@ pub(super) fn mouse_action(
     };
     crate::pc_overlay::begin_pc_action(&lbl)?;
     crate::pc_overlay::set_cursor_target(x, y, None, action_tag, is_click);
+    if is_click {
+        let pause = crate::pc_overlay::preflight_pause_ms();
+        if pause > 0 {
+            std::thread::sleep(std::time::Duration::from_millis(pause));
+            crate::pc_overlay::check_not_aborted()?;
+        }
+    }
     ensure_dpi_aware();
     slip_cockpit_behind_target_at(x, y);
     crate::pc_overlay::wait_if_user_yielding(1_200)?;

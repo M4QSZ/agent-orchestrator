@@ -1,5 +1,5 @@
 use super::shortcuts::parse_scroll_with_followup;
-use super::{VoiceReflex, parse_voice_reflex};
+use super::{BrowserTabAction, SearchEngine, VoiceReflex, is_fast_cut_reflex, parse_voice_reflex};
 use crate::pc_control::{MouseAction, parse_hotkey_vks};
 
 #[test]
@@ -37,10 +37,10 @@ fn voice_reflex_covers_skydive_opensky_bilingual_actions() {
         Some(VoiceReflex::Scroll { delta: 2 })
     );
     // Browser tabs, address bar, document & line jumps, formatting (EN + ES)
-    assert!(matches!(parse_voice_reflex("next tab"), Some(VoiceReflex::Hotkey { ref label, .. }) if label == "Next Tab"));
-    assert!(matches!(parse_voice_reflex("pestaña anterior"), Some(VoiceReflex::Hotkey { ref label, .. }) if label == "Previous Tab"));
-    assert!(matches!(parse_voice_reflex("switch to tab 3"), Some(VoiceReflex::Hotkey { ref keys, .. }) if keys.ends_with("+3")));
-    assert!(matches!(parse_voice_reflex("ir a la pestaña cuatro"), Some(VoiceReflex::Hotkey { ref keys, .. }) if keys.ends_with("+4")));
+    assert_eq!(parse_voice_reflex("next tab"), Some(VoiceReflex::BrowserTab { action: BrowserTabAction::Next }));
+    assert_eq!(parse_voice_reflex("pestaña anterior"), Some(VoiceReflex::BrowserTab { action: BrowserTabAction::Prev }));
+    assert_eq!(parse_voice_reflex("switch to tab 3"), Some(VoiceReflex::BrowserTab { action: BrowserTabAction::SwitchNumber(3) }));
+    assert_eq!(parse_voice_reflex("ir a la pestaña cuatro"), Some(VoiceReflex::BrowserTab { action: BrowserTabAction::SwitchNumber(4) }));
     assert!(matches!(parse_voice_reflex("address bar"), Some(VoiceReflex::Hotkey { ref label, .. }) if label == "Address Bar"));
     assert!(matches!(parse_voice_reflex("barra de direcciones"), Some(VoiceReflex::Hotkey { ref label, .. }) if label == "Address Bar"));
     assert!(matches!(parse_voice_reflex("scroll to the top"), Some(VoiceReflex::Hotkey { ref label, .. }) if label == "Top"));
@@ -84,14 +84,14 @@ fn voice_reflex_matches_natural_similar_phrases_and_passes_complex_to_ai() {
     assert_eq!(parse_voice_reflex("bájame la pantalla"), Some(VoiceReflex::Scroll { delta: -6 }));
     assert_eq!(parse_voice_reflex("súbeme la pantalla"), Some(VoiceReflex::Scroll { delta: 6 }));
     assert_eq!(parse_voice_reflex("un poco para abajo"), Some(VoiceReflex::Scroll { delta: -2 }));
-    assert!(matches!(
+    assert_eq!(
         parse_voice_reflex("pon otra pestaña"),
-        Some(VoiceReflex::Hotkey { ref label, .. }) if label == "New Tab"
-    ));
-    assert!(matches!(
+        Some(VoiceReflex::BrowserTab { action: BrowserTabAction::New })
+    );
+    assert_eq!(
         parse_voice_reflex("cierra esta pestaña"),
-        Some(VoiceReflex::Hotkey { ref label, .. }) if label == "Close Tab"
-    ));
+        Some(VoiceReflex::BrowserTab { action: BrowserTabAction::Close })
+    );
     assert!(matches!(
         parse_voice_reflex("súbele al volumen"),
         Some(VoiceReflex::Hotkey { ref keys, .. }) if keys == "volumeup"
@@ -116,10 +116,10 @@ fn voice_reflex_matches_natural_similar_phrases_and_passes_complex_to_ai() {
             "expected Chrome reflex for `{phrase}`, got {got:?}"
         );
     }
-    assert!(matches!(
+    assert_eq!(
         parse_voice_reflex("abre una pestaña"),
-        Some(VoiceReflex::Hotkey { ref label, .. }) if label == "New Tab"
-    ));
+        Some(VoiceReflex::BrowserTab { action: BrowserTabAction::New })
+    );
     assert!(matches!(
         parse_voice_reflex("abrir un navegador"),
         Some(VoiceReflex::LaunchApp { .. })
@@ -130,4 +130,53 @@ fn voice_reflex_matches_natural_similar_phrases_and_passes_complex_to_ai() {
     assert_eq!(parse_voice_reflex("quiero que revises el error de compilación en este archivo"), None);
     assert_eq!(parse_voice_reflex("ábreme chrome y busca vuelos baratos a Madrid"), None);
     assert_eq!(parse_voice_reflex("explícame qué hace esta función"), None);
+}
+
+#[test]
+fn voice_reflex_browser_search_tabs_numbers_and_fast_cut() {
+    assert_eq!(
+        parse_voice_reflex("busca en chrome rust async"),
+        Some(VoiceReflex::BrowserTab {
+            action: BrowserTabAction::Search {
+                engine: SearchEngine::Google,
+                query: "rust async".into(),
+            }
+        })
+    );
+    assert_eq!(
+        parse_voice_reflex("busca en youtube lofi beats"),
+        Some(VoiceReflex::BrowserTab {
+            action: BrowserTabAction::Search {
+                engine: SearchEngine::YouTube,
+                query: "lofi beats".into(),
+            }
+        })
+    );
+    assert_eq!(
+        parse_voice_reflex("abre una pestaña de github"),
+        Some(VoiceReflex::BrowserTab {
+            action: BrowserTabAction::OpenUrl { url: "https://github.com".into() }
+        })
+    );
+    assert_eq!(
+        parse_voice_reflex("ve a la pestaña de github"),
+        Some(VoiceReflex::BrowserTab {
+            action: BrowserTabAction::SwitchByTitle { query: "github".into() }
+        })
+    );
+    assert_eq!(
+        parse_voice_reflex("busca en esta página precio"),
+        Some(VoiceReflex::BrowserTab {
+            action: BrowserTabAction::FindOnPage { query: "precio".into() }
+        })
+    );
+    assert_eq!(parse_voice_reflex("muestra números"), Some(VoiceReflex::ShowNumbers));
+    assert_eq!(parse_voice_reflex("clic 4"), Some(VoiceReflex::ClickTarget { target: "#4".into() }));
+    assert!(matches!(
+        parse_voice_reflex("ventana izquierda"),
+        Some(VoiceReflex::Hotkey { ref keys, .. }) if keys == "win+left"
+    ));
+    assert!(is_fast_cut_reflex("baja"));
+    assert!(is_fast_cut_reflex("nueva pestaña"));
+    assert!(!is_fast_cut_reflex("busca en chrome rust"));
 }

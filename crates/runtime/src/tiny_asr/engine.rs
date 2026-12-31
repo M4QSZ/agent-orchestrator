@@ -318,9 +318,14 @@ impl TinyAsrStream {
             return None;
         }
 
+        // Skip expensive AutoEsEn re-decode when the streamed text already matches a
+        // deterministic local voice reflex (saves ~300-500ms on instant commands).
+        let is_instant_reflex = !streamed.is_empty()
+            && crate::live_voice::voice_reflex::parse_voice_reflex(&streamed).is_some();
+
         // Auto bilingual ES <-> EN switch: if user clearly spoke the other language, re-decode cleanly
         // with full-context pass and pivot the streaming session to that language.
-        if self.lang_pref == TinyAsrLanguage::AutoEsEn && pcm.len() >= 8_000 {
+        if !is_instant_reflex && self.lang_pref == TinyAsrLanguage::AutoEsEn && pcm.len() >= 8_000 {
             let (detected, prob) = self.engine.detect_es_en(&pcm, &self.active_lang);
             if prob >= 0.72 && detected != self.active_lang {
                 let lang_enum = if detected == "en" {

@@ -323,6 +323,13 @@ fn execute_on_resolved_node(
 
     crate::pc_overlay::begin_pc_action(&label)?;
     crate::pc_overlay::set_cursor_target(node.cx, node.cy, target_rect, act_norm, is_click);
+    if is_click {
+        let pause = crate::pc_overlay::preflight_pause_ms();
+        if pause > 0 {
+            std::thread::sleep(Duration::from_millis(pause));
+            crate::pc_overlay::check_not_aborted()?;
+        }
+    }
 
     // Zero-cursor-theft fast path: invoke UIA3 / AX patterns directly on the resolved node
     // (works for BOTH `#id` refs and names!) while Cockpit's own glowing cursor animates above.

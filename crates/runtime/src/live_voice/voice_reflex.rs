@@ -9,12 +9,17 @@
 use crate::pc_control::{self, MouseAction};
 
 mod apps;
+mod browser;
+mod browser_exec;
 mod natural;
 mod shortcuts;
 #[cfg(test)]
 mod tests;
 
 use apps::normalize_app_target;
+pub use browser::{BrowserTabAction, SearchEngine};
+use browser::parse_browser_reflex;
+use browser_exec::execute_browser_tab;
 use natural::{canonicalize_similar_phrase, normalize_enclitic_prefix, strip_natural_fillers};
 use shortcuts::{parse_hotkey_reflex, parse_scroll_reflex, record_scroll_direction};
 
@@ -24,6 +29,8 @@ pub enum VoiceReflex {
     Abort,
     Scroll { delta: i32 },
     Hotkey { keys: String, label: String },
+    BrowserTab { action: BrowserTabAction },
+    ShowNumbers,
     LaunchApp { target: String },
     FocusWindow { query: String },
     ClickTarget { target: String },
@@ -195,7 +202,37 @@ pub fn parse_voice_reflex(raw: &str) -> Option<VoiceReflex> {
         _ => {}
     }
 
-    // 3. Deterministic OS/Browser/Edit/Media hotkeys & chords (EN + ES).
+    // 2b. Numbered UI overlay ("muestra numeros" / "show numbers") & numbered clicks ("clic 3").
+    if matches!(
+        low.as_str(),
+        "show numbers"
+            | "display numbers"
+            | "muestra numeros"
+            | "mostrar numeros"
+            | "ver numeros"
+            | "pon numeros"
+            | "enumera"
+            | "enumerar"
+    ) {
+        return Some(VoiceReflex::ShowNumbers);
+    }
+    for prefix in ["clic ", "click ", "numero ", "number ", "pulsa ", "elige ", "pick "] {
+        if let Some(rest) = low.strip_prefix(prefix)
+            && let Ok(n) = rest.trim().parse::<u32>()
+            && (1..=60).contains(&n)
+        {
+            return Some(VoiceReflex::ClickTarget {
+                target: format!("#{n}"),
+            });
+        }
+    }
+
+    // 3. Browser tabs, direct web search & CDP navigation BEFORE generic hotkeys/LaunchApp.
+    if let Some(browser) = parse_browser_reflex(&cleaned, &low) {
+        return Some(browser);
+    }
+
+    // 4. Deterministic OS/Browser/Edit/Media hotkeys & chords (EN + ES).
     if let Some(hotkey) = parse_hotkey_reflex(&low) {
         return Some(hotkey);
     }
@@ -258,6 +295,34 @@ pub fn parse_voice_reflex(raw: &str) -> Option<VoiceReflex> {
     None
 }
 
+/// Returns `true` when a live ASR partial is already a closed, unambiguous local reflex
+/// that can safely fire after ~260ms of stability (Opensky fast-cut pattern) without waiting
+/// for a full 1.2s end-of-utterance pause.
+pub fn is_fast_cut_reflex(partial: &str) -> bool {
+    let Some(reflex) = parse_voice_reflex(partial) else {
+        return false;
+    };
+    matches!(
+        reflex,
+        VoiceReflex::Abort
+            | VoiceReflex::Scroll { .. }
+            | VoiceReflex::Screenshot
+            | VoiceReflex::ShowNumbers
+            | VoiceReflex::MouseAtCursor { .. }
+            | VoiceReflex::Hotkey { .. }
+            | VoiceReflex::BrowserTab {
+                action: BrowserTabAction::New
+                    | BrowserTabAction::Close
+                    | BrowserTabAction::Reopen
+                    | BrowserTabAction::Next
+                    | BrowserTabAction::Prev
+                    | BrowserTabAction::Duplicate
+                    | BrowserTabAction::Incognito
+                    | BrowserTabAction::SwitchNumber(_),
+            }
+    )
+}
+
 /// Executes a parsed [`VoiceReflex`] directly via Cockpit's low-latency OS layer (<20ms).
 pub fn execute_voice_reflex(reflex: &VoiceReflex) -> Result<String, String> {
     if !matches!(reflex, VoiceReflex::Abort) {
@@ -276,8 +341,33 @@ pub fn execute_voice_reflex(reflex: &VoiceReflex) -> Result<String, String> {
             Ok(if *delta < 0 { "Scrolled down.".into() } else { "Scrolled up.".into() })
         }
         VoiceReflex::Hotkey { keys, label } => {
+            let _ = crate::pc_overlay::begin_pc_action(label);
             pc_control::keyboard_action(None, Some(keys))?;
             Ok(format!("Triggered `{label}` ({keys})."))
+        }
+        VoiceReflex::BrowserTab { action } => execute_browser_tab(action),
+        VoiceReflex::ShowNumbers => {
+            let snap = pc_control::inspect_ui_tree(None, 24)?;
+            if let Some(first) = snap.nodes.first() {
+                let rect = [first.x, first.y, first.width.max(24), first.height.max(20)];
+                crate::pc_overlay::set_annotation(
+                    rect,
+                    &format!("#1 {}", first.name.chars().take(24).collect::<String>()),
+                    6_000,
+                );
+            }
+            let summary: String = snap
+                .nodes
+                .iter()
+                .take(8)
+                .map(|n| format!("#{} {}", n.id, n.name.chars().take(16).collect::<String>()))
+                .collect::<Vec<_>>()
+                .join(" · ");
+            Ok(if summary.is_empty() {
+                "No numbered controls found.".into()
+            } else {
+                format!("Controles: {summary}")
+            })
         }
         VoiceReflex::LaunchApp { target } => {
             #[cfg(target_os = "macos")]

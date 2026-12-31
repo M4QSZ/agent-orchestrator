@@ -215,6 +215,113 @@ pub(super) fn normalize_app_target(raw: &str) -> String {
                 "gnome-control-center".into()
             }
         }
-        _ => clean,
+        "paint" | "mspaint" | "dibujo" => {
+            if cfg!(target_os = "windows") { "mspaint".into() } else { clean }
+        }
+        "task manager" | "administrador de tareas" | "gestor de tareas" | "monitor de actividad" => {
+            if cfg!(target_os = "windows") {
+                "taskmgr".into()
+            } else if cfg!(target_os = "macos") {
+                "Activity Monitor".into()
+            } else {
+                "gnome-system-monitor".into()
+            }
+        }
+        "powershell" | "power shell" => "powershell".into(),
+        "cmd" | "simbolo del sistema" | "command prompt" => {
+            if cfg!(target_os = "windows") { "cmd".into() } else { "terminal".into() }
+        }
+        "control panel" | "panel de control" => {
+            if cfg!(target_os = "windows") { "control".into() } else { "System Settings".into() }
+        }
+        "snipping tool" | "recortes" | "herramienta recortes" => {
+            if cfg!(target_os = "windows") { "ms-screenclip:".into() } else { clean }
+        }
+        "store" | "microsoft store" | "tienda" => {
+            if cfg!(target_os = "windows") { "ms-windows-store:".into() } else { "App Store".into() }
+        }
+        "steam" => if cfg!(target_os = "windows") { "steam://open/main".into() } else { "Steam".into() },
+        "obs" | "obs studio" => resolve_start_menu_app("obs").unwrap_or_else(|| "obs64".into()),
+        "blender" => resolve_start_menu_app("blender").unwrap_or_else(|| "blender".into()),
+        "roblox" | "roblox studio" => {
+            resolve_start_menu_app("roblox studio").unwrap_or_else(|| "Roblox Studio".into())
+        }
+        "vlc" => resolve_start_menu_app("vlc").unwrap_or_else(|| "vlc".into()),
+        "zoom" => resolve_start_menu_app("zoom").unwrap_or_else(|| "Zoom".into()),
+        "cursor" => resolve_start_menu_app("cursor").unwrap_or_else(|| "cursor".into()),
+        "zed" => resolve_start_menu_app("zed").unwrap_or_else(|| "zed".into()),
+        "postman" => resolve_start_menu_app("postman").unwrap_or_else(|| "Postman".into()),
+        "github desktop" => {
+            resolve_start_menu_app("github desktop").unwrap_or_else(|| "GitHub Desktop".into())
+        }
+        _ => resolve_start_menu_app(&low).unwrap_or(clean),
     }
+}
+
+/// Scans Windows Start Menu `.lnk` shortcuts (user + machine) so `"abre <any installed app>"`
+/// resolves dynamically without hardcoding every program.
+#[cfg(target_os = "windows")]
+fn resolve_start_menu_app(query_low: &str) -> Option<String> {
+    let q = query_low.trim();
+    if q.len() < 2 {
+        return None;
+    }
+    let mut roots = Vec::new();
+    if let Some(appdata) = std::env::var_os("APPDATA") {
+        roots.push(PathBuf::from(appdata).join("Microsoft\\Windows\\Start Menu\\Programs"));
+    }
+    if let Some(progdata) = std::env::var_os("PROGRAMDATA") {
+        roots.push(PathBuf::from(progdata).join("Microsoft\\Windows\\Start Menu\\Programs"));
+    }
+    let mut best_contains: Option<PathBuf> = None;
+    for root in roots {
+        if let Some(found) = scan_lnk_dir(&root, q, 2, &mut best_contains) {
+            return Some(found.to_string_lossy().into_owned());
+        }
+    }
+    best_contains.map(|p| p.to_string_lossy().into_owned())
+}
+
+#[cfg(target_os = "windows")]
+fn scan_lnk_dir(
+    dir: &std::path::Path,
+    q: &str,
+    depth: u8,
+    best_contains: &mut Option<PathBuf>,
+) -> Option<PathBuf> {
+    let entries = std::fs::read_dir(dir).ok()?;
+    for entry in entries.flatten() {
+        let path = entry.path();
+        if path.is_dir() {
+            if depth > 0 {
+                if let Some(exact) = scan_lnk_dir(&path, q, depth - 1, best_contains) {
+                    return Some(exact);
+                }
+            }
+            continue;
+        }
+        let is_lnk = path
+            .extension()
+            .and_then(|e| e.to_str())
+            .is_some_and(|e| e.eq_ignore_ascii_case("lnk"));
+        if !is_lnk {
+            continue;
+        }
+        let Some(stem) = path.file_stem().and_then(|s| s.to_str()) else {
+            continue;
+        };
+        let stem_low = fold_latin_diacritics(stem);
+        if stem_low == q {
+            return Some(path);
+        }
+        if best_contains.is_none() && stem_low.contains(q) && !stem_low.contains("uninstall") {
+            *best_contains = Some(path);
+        }
+    }
+    None
+}
+
+#[cfg(not(target_os = "windows"))]
+fn resolve_start_menu_app(_query_low: &str) -> Option<String> {
+    None
 }

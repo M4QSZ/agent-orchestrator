@@ -8,6 +8,7 @@
 
 pub mod audio;
 pub mod config;
+pub mod dive_agent;
 pub mod dive_router;
 pub mod local_offline;
 pub mod openai_realtime;

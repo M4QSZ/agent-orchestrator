@@ -131,11 +131,20 @@ mod tests {
 
     #[test]
     fn pet_action_reacts_to_voice_activity_and_pause() {
-        assert_eq!(DiveInHudView::choose_pet_action(LiveVoiceState::Listening, true, 0.01, false, false), "idle");
-        assert_eq!(DiveInHudView::choose_pet_action(LiveVoiceState::Listening, true, 0.25, false, false), "look-7");
-        assert_eq!(DiveInHudView::choose_pet_action(LiveVoiceState::Listening, true, 0.0, true, false), "look-7");
-        assert_eq!(DiveInHudView::choose_pet_action(LiveVoiceState::ExecutingTool, true, 0.0, false, false), "thinking");
-        assert_eq!(DiveInHudView::choose_pet_action(LiveVoiceState::Listening, false, 0.0, false, false), "paused");
-        assert_eq!(DiveInHudView::choose_pet_action(LiveVoiceState::Listening, true, 0.3, false, true), "permission");
+        let ov_idle = orchestrator_runtime::pc_overlay::PcControlState::default();
+        let center = (720.0, 48.0);
+        assert_eq!(DiveInHudView::choose_pet_action(LiveVoiceState::Listening, true, 0.01, false, false, &ov_idle, center), "idle");
+        assert_eq!(DiveInHudView::choose_pet_action(LiveVoiceState::Listening, true, 0.25, false, false, &ov_idle, center), "look-7");
+        assert_eq!(DiveInHudView::choose_pet_action(LiveVoiceState::Listening, true, 0.0, true, false, &ov_idle, center), "look-7");
+        assert_eq!(DiveInHudView::choose_pet_action(LiveVoiceState::ExecutingTool, true, 0.0, false, false, &ov_idle, center), "thinking");
+        assert_eq!(DiveInHudView::choose_pet_action(LiveVoiceState::Listening, false, 0.0, false, false, &ov_idle, center), "paused");
+        assert_eq!(DiveInHudView::choose_pet_action(LiveVoiceState::Listening, true, 0.3, false, true, &ov_idle, center), "permission");
+        let mut ov_act = ov_idle;
+        ov_act.active = true;
+        ov_act.cursor_visible = true;
+        ov_act.cursor_x = 1200;
+        ov_act.cursor_y = 48;
+        ov_act.cursor_action = "click".into();
+        assert_eq!(DiveInHudView::choose_pet_action(LiveVoiceState::Listening, true, 0.0, false, false, &ov_act, center), "look-0");
     }
 }

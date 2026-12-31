@@ -70,19 +70,54 @@ impl DiveInHudView {
         Self { owner, playback: PetPlayback::default(), hovered: false, _tick_task }
     }
 
+    pub(super) fn look_action_for_cursor(
+        cursor_x: i32,
+        cursor_y: i32,
+        hud_center_x: f32,
+        hud_center_y: f32,
+    ) -> &'static str {
+        const LOOKS: [&str; 16] = [
+            "look-0", "look-1", "look-2", "look-3", "look-4", "look-5", "look-6", "look-7",
+            "look-8", "look-9", "look-10", "look-11", "look-12", "look-13", "look-14", "look-15",
+        ];
+        let dx = cursor_x as f32 - hud_center_x;
+        let dy = cursor_y as f32 - hud_center_y;
+        if dx.hypot(dy) < 24.0 {
+            return "look-7";
+        }
+        // Map screen-space angle (0 = east, +PI/2 = south) onto 16 compass slices.
+        let mut deg = dy.atan2(dx).to_degrees();
+        if deg < 0.0 {
+            deg += 360.0;
+        }
+        let idx = (((deg + 11.25) / 22.5).floor() as usize) % 16;
+        LOOKS[idx]
+    }
+
     pub(super) fn choose_pet_action(
         state: LiveVoiceState,
         mic_active: bool,
         audio_level: f32,
         has_partial: bool,
         paused_or_confirm: bool,
+        ov_state: &orchestrator_runtime::pc_overlay::PcControlState,
+        hud_center: (f32, f32),
     ) -> &'static str {
         if paused_or_confirm || state == LiveVoiceState::Error {
             "permission"
-        } else if state == LiveVoiceState::ExecutingTool || state == LiveVoiceState::Connecting {
+        } else if state == LiveVoiceState::ExecutingTool
+            || state == LiveVoiceState::Connecting
+            || ov_state.cursor_action == "thinking"
+        {
             "thinking"
         } else if !mic_active {
             "paused"
+        } else if ov_state.active
+            && ov_state.cursor_visible
+            && (ov_state.cursor_x != 0 || ov_state.cursor_y != 0)
+            && !matches!(ov_state.cursor_action.as_str(), "" | "listening")
+        {
+            Self::look_action_for_cursor(ov_state.cursor_x, ov_state.cursor_y, hud_center.0, hud_center.1)
         } else if has_partial || audio_level > 0.10 {
             "look-7"
         } else {
@@ -134,7 +169,26 @@ impl Render for DiveInHudView {
         let ov_state = orchestrator_runtime::pc_overlay::load_state();
         let paused_or_confirm = pending_gate.is_some() || ov_state.paused_by_user || ov_state.aborted;
 
-        let action = Self::choose_pet_action(state, mic_active, audio_level, has_partial, paused_or_confirm);
+        let (sx, sy, sw, _sh) = orchestrator_runtime::pc_control::screen_bounds();
+        let hud_center = (sx as f32 + sw as f32 * 0.5, sy as f32 + 48.0);
+        let action = Self::choose_pet_action(
+            state,
+            mic_active,
+            audio_level,
+            has_partial,
+            paused_or_confirm,
+            &ov_state,
+            hud_center,
+        );
+        let live_action_label = if ov_state.active
+            && !ov_state.aborted
+            && !ov_state.action_label.trim().is_empty()
+            && !ov_state.action_label.starts_with("Dive In ·")
+        {
+            Some(ov_state.action_label.trim().to_string())
+        } else {
+            None
+        };
         let pet_el = self.render_pet_canvas(&pet_id, action, pal.monochrome, cx.reduce_motion());
 
         let halo_alpha = if !mic_active || paused_or_confirm {
@@ -275,6 +329,30 @@ impl Render for DiveInHudView {
                             .text_color(col)
                             .child(format!("{prefix}{}", entry.text))
                     }))
+                    .when_some(live_action_label, |col, act_lbl| {
+                        col.child(
+                            h_flex()
+                                .max_w_full()
+                                .px(ui_px(11.))
+                                .py(ui_px(3.5))
+                                .gap(ui_px(5.))
+                                .items_center()
+                                .rounded_full()
+                                .bg(primary.opacity(if is_dark { 0.22 } else { 0.14 }))
+                                .border_1()
+                                .border_color(primary.opacity(0.45))
+                                .child(div().size(ui_px(5.5)).rounded_full().bg(primary))
+                                .child(
+                                    div()
+                                        .min_w_0()
+                                        .truncate()
+                                        .text_size(ui_px(11.))
+                                        .font_weight(gpui::FontWeight::SEMIBOLD)
+                                        .text_color(fg)
+                                        .child(act_lbl),
+                                ),
+                        )
+                    })
                     .when(has_partial, |col| {
                         col.child(
                             h_flex()

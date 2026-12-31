@@ -10,7 +10,7 @@ use super::audio::AudioEngine;
 use super::dive_router::{dispatch_dive_in_command, should_route_to_agent, try_fire_reflex_or_route};
 use super::resample::pcm16le_to_f32;
 use super::tools::RecentReflexCache;
-use super::voice_reflex::is_emergency_stop_utterance;
+use super::voice_reflex::{is_emergency_stop_utterance, is_fast_cut_reflex};
 use super::{
     LiveVoiceCommand, LiveVoiceConfig, LiveVoiceContext, LiveVoiceEvent, LiveVoiceMode,
     LiveVoiceState,
@@ -136,6 +136,8 @@ pub(super) async fn run_tiny_asr_session(
 
     let mut rms_tick = tokio::time::interval(Duration::from_millis(66));
     rms_tick.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
+    let mut stable_partial: Option<(String, std::time::Instant)> = None;
+    let mut fast_cut_fired: Option<(String, std::time::Instant)> = None;
 
     loop {
         tokio::select! {
@@ -221,13 +223,28 @@ pub(super) async fn run_tiny_asr_session(
                         pc_overlay::abort_pc_control("Dive In: detener");
                         let _ = ev_tx.send(LiveVoiceEvent::Notice("Freno de emergencia activado.".into()));
                     }
+                    if partial.trim().is_empty() {
+                        stable_partial = None;
+                    } else if stable_partial.as_ref().is_none_or(|(p, _)| p != &partial) {
+                        stable_partial = Some((partial.clone(), std::time::Instant::now()));
+                    }
                     let _ = ev_tx.send(LiveVoiceEvent::InputPartial(partial));
                 }
                 TinyAsrStreamEvent::Final { text, .. } => {
+                    stable_partial = None;
                     let clean = text.trim();
                     if clean.is_empty() {
                         continue;
                     }
+                    if let Some((ref fired, at)) = fast_cut_fired
+                        && at.elapsed() <= Duration::from_millis(1_800)
+                        && fired.eq_ignore_ascii_case(clean)
+                    {
+                        fast_cut_fired = None;
+                        let _ = ev_tx.send(LiveVoiceEvent::InputPartial(String::new()));
+                        continue;
+                    }
+                    fast_cut_fired = None;
                     let _ = ev_tx.send(LiveVoiceEvent::InputPartial(String::new()));
                     let _ = ev_tx.send(LiveVoiceEvent::InputTranscript(clean.to_string()));
                     let pc_ok = shared_ctx.lock().is_ok_and(|g| g.pc_control_enabled);
@@ -265,6 +282,26 @@ pub(super) async fn run_tiny_asr_session(
             _ = rms_tick.tick() => {
                 let level = if mic_active { audio.rms_level() } else { 0.0 };
                 let _ = ev_tx.send(LiveVoiceEvent::AudioLevel(level));
+                // Opensky-style 260ms fast-cut: fire closed local reflexes as soon as the partial
+                // stabilizes for >=260ms instead of waiting for the full EOU pause.
+                let pc_ok = shared_ctx.lock().is_ok_and(|g| g.pc_control_enabled);
+                if pc_ok
+                    && mic_active
+                    && cfg.voice_fast_reflexes
+                    && !cfg.guide_only
+                    && !cfg.dry_run
+                    && let Some((ref partial_txt, since)) = stable_partial
+                    && since.elapsed() >= Duration::from_millis(260)
+                    && is_fast_cut_reflex(partial_txt)
+                {
+                    let cmd_txt = partial_txt.clone();
+                    stable_partial = None;
+                    fast_cut_fired = Some((cmd_txt.clone(), std::time::Instant::now()));
+                    let _ = ev_tx.send(LiveVoiceEvent::InputPartial(String::new()));
+                    let _ = ev_tx.send(LiveVoiceEvent::InputTranscript(cmd_txt.clone()));
+                    let _ = try_fire_reflex_or_route(&cmd_txt, &cfg, &shared_ctx, &reflex_cache, &ev_tx);
+                    let _ = asr_tx.try_send(AsrMsg::Flush);
+                }
             }
         }
     }
