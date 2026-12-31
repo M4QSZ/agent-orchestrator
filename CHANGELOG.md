@@ -2,6 +2,13 @@
 
 All notable changes to **Cockpit (`agent-orchestrator`)** will be documented in this file.
 
+## 0.2.272 (2026-12-31)
+
+- **Voice:** Integrate Telegram TinyASR (ES+EN), unified cpal capture, and top-center Pet Dive In HUD.
+- Integrate pure-Rust `tinyasr` (rev c2e03f26) with automatic ES+EN model downloader (`en-es-it-pt.tzf`, `silero_vad.onnx`, `tinylid.bin`) and real-time streaming + second-pass decoding.
+- Replace obsolete Win32 MCI voice recording with unified `cpal` (WASAPI/CoreAudio/ALSA) supporting F32/I16/U16/I32, Hann-windowed sinc anti-aliasing resampling, input-only mode, and live RMS metering.
+- Make TinyASR the default $0 bilingual ear for Dive In Mode and Mic dictation; fix GeminiLive WS reconnection/TurnComplete, OpenAI Realtime PTT/server_vad conflict, LocalOffline audio error handling, and local Dive In dispatch losing `pc_*` permissions as remote turns.
+
 ## 0.2.271 (2026-12-31)
 
 - **UI:** Compact session panel and unify right-panel menus and typography.
