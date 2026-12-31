@@ -2,6 +2,10 @@
 
 All notable changes to **Cockpit (`agent-orchestrator`)** will be documented in this file.
 
+## 0.2.281 (2026-12-31)
+
+- **Dive In:** CDP browser tabs, ES/EN lexicon, live cursor/pet animations, and in-process PRA worker.
+
 ## 0.2.280 (2026-12-31)
 
 - **Android:** Coalesce nullable headRead Int? in CockpitWallpaper.
