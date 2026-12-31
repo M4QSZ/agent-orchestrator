@@ -258,7 +258,7 @@ internal class WallpaperVideoController(private val textureView: TextureView) :
 internal fun CockpitActivity.saveWallpaperMediaFromUri(uri: Uri): Pair<Boolean, String?> {
     val mime = runCatching { contentResolver.getType(uri) }.getOrNull().orEmpty().lowercase()
     val head = ByteArray(16)
-    val headRead = runCatching { contentResolver.openInputStream(uri)?.use { it.read(head) } }.getOrDefault(0)
+    val headRead = runCatching { contentResolver.openInputStream(uri)?.use { it.read(head) } ?: 0 }.getOrDefault(0)
     val detected = if (headRead >= 4) detectWallpaperKindFromBytes(head) else WallpaperMediaKind.IMAGE
 
     val isVideo = mime.startsWith("video/") || detected == WallpaperMediaKind.VIDEO
