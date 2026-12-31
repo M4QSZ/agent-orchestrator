@@ -2,6 +2,10 @@
 
 All notable changes to **Cockpit (`agent-orchestrator`)** will be documented in this file.
 
+## 0.2.271 (2026-12-31)
+
+- **UI:** Compact session panel and unify right-panel menus and typography.
+
 ## 0.2.270 (2026-12-31)
 
 - **UI:** Iconify sidebar attention, align theme checks, and ship warm filter.
