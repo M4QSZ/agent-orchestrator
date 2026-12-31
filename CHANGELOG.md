@@ -2,6 +2,10 @@
 
 All notable changes to **Cockpit (`agent-orchestrator`)** will be documented in this file.
 
+## 0.2.276 (2026-12-31)
+
+- **Dive In & Voice:** Decouple Dive In TinyASR HUD from Live Voice and expand local <10ms reflexes.
+
 ## 0.2.275 (2026-12-31)
 
 - **Dive In:** Defer HUD window open/close/maintain outside GPUI entity borrows to prevent re-entrant crash.
