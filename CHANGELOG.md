@@ -2,6 +2,11 @@
 
 All notable changes to **Cockpit (`agent-orchestrator`)** will be documented in this file.
 
+## 0.2.273 (2026-12-31)
+
+- **Agy:** Add split agy_settings module (mod, edit_rules, readonly_rules) and unit tests.
+- **Agy:** Allow routine commands in AcceptEdits headless settings and split agy_settings module.
+
 ## 0.2.272 (2026-12-31)
 
 - **Voice:** Integrate Telegram TinyASR (ES+EN), unified cpal capture, and top-center Pet Dive In HUD.
