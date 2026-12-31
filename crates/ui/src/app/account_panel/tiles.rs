@@ -8,31 +8,29 @@ pub(super) fn render(
     let pal = crate::theme::current_palette();
     let fg = cx.theme().foreground;
     let muted = cx.theme().muted_foreground;
-    let tile = |label: String, val: String, dot_col: gpui::Rgba| {
-        v_flex()
+    let metric = |label: &'static str, val: String, dot_col: gpui::Rgba| {
+        h_flex()
             .flex_1()
             .min_w_0()
-            .px_2p5()
-            .py_2()
-            .gap_0p5()
-            .rounded(crate::theme::radius::control())
-            .bg(pal.pill_bg)
-            .border_1()
-            .border_color(pal.hairline)
+            .items_center()
+            .justify_between()
+            .gap_1p5()
             .child(
                 h_flex()
+                    .min_w_0()
                     .items_center()
                     .gap_1p5()
                     .child(
                         div()
-                            .size(ui_px(6.))
+                            .size(ui_px(5.))
                             .flex_shrink_0()
                             .rounded_full()
-                            .bg(dot_col),
+                            .bg(if pal.monochrome { pal.primary } else { dot_col }),
                     )
                     .child(
                         div()
                             .text_size(ui_px(10.5))
+                            .font_weight(gpui::FontWeight::NORMAL)
                             .text_color(muted)
                             .truncate()
                             .child(label),
@@ -40,59 +38,48 @@ pub(super) fn render(
             )
             .child(
                 div()
-                    .text_sm()
-                    .font_weight(gpui::FontWeight::BOLD)
+                    .flex_shrink_0()
+                    .text_size(ui_px(11.5))
+                    .font_weight(gpui::FontWeight::MEDIUM)
                     .text_color(fg)
                     .child(val),
             )
     };
-    let cache_lbl = crate::i18n::tr(lang, "Cache", "Caché").to_string();
-    if breakdown.thinking_tokens > 0 {
-        v_flex()
-            .w_full()
-            .gap_1p5()
-            .child(
-                h_flex()
-                    .w_full()
-                    .gap_1p5()
-                    .child(tile(
-                        crate::i18n::tr(lang, "Input", "Entrada").to_string(),
-                        fmt_tokens(breakdown.input_tokens),
-                        pal.primary,
-                    ))
-                    .child(tile(
-                        crate::i18n::tr(lang, "Output", "Salida").to_string(),
-                        fmt_tokens(breakdown.output_tokens),
-                        pal.sel,
-                    )),
+
+    let row_one = h_flex()
+        .w_full()
+        .gap_3()
+        .child(metric(
+            crate::i18n::tr(lang, "Input", "Entrada"),
+            fmt_tokens(breakdown.input_tokens),
+            pal.primary,
+        ))
+        .child(metric(
+            crate::i18n::tr(lang, "Output", "Salida"),
+            fmt_tokens(breakdown.output_tokens),
+            pal.sel,
+        ));
+
+    let cache_cell = metric(
+        crate::i18n::tr(lang, "Cache", "Caché"),
+        fmt_tokens(breakdown.cache_tokens),
+        pal.ok,
+    );
+
+    let row_two = h_flex()
+        .w_full()
+        .gap_3()
+        .child(cache_cell)
+        .child(if breakdown.thinking_tokens > 0 {
+            metric(
+                crate::i18n::tr(lang, "Reasoning", "Razonamiento"),
+                fmt_tokens(breakdown.thinking_tokens),
+                pal.warn,
             )
-            .child(
-                h_flex()
-                    .w_full()
-                    .gap_1p5()
-                    .child(tile(cache_lbl, fmt_tokens(breakdown.cache_tokens), pal.ok))
-                    .child(tile(
-                        crate::i18n::tr(lang, "Reasoning", "Razonamiento").to_string(),
-                        fmt_tokens(breakdown.thinking_tokens),
-                        pal.warn,
-                    )),
-            )
-    } else {
-        v_flex().w_full().gap_1p5().child(
-            h_flex()
-                .w_full()
-                .gap_1p5()
-                .child(tile(
-                    crate::i18n::tr(lang, "Input", "Entrada").to_string(),
-                    fmt_tokens(breakdown.input_tokens),
-                    pal.primary,
-                ))
-                .child(tile(
-                    crate::i18n::tr(lang, "Output", "Salida").to_string(),
-                    fmt_tokens(breakdown.output_tokens),
-                    pal.sel,
-                ))
-                .child(tile(cache_lbl, fmt_tokens(breakdown.cache_tokens), pal.ok)),
-        )
-    }
+            .into_any_element()
+        } else {
+            div().flex_1().min_w_0().into_any_element()
+        });
+
+    v_flex().w_full().py(ui_px(2.)).gap_1().child(row_one).child(row_two)
 }

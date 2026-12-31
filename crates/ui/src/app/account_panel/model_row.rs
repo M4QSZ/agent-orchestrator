@@ -70,16 +70,14 @@ pub(super) fn render(
     };
     let shown_name = compact_model_row_name(&row.model_label);
 
+    let primary = cx.theme().primary;
     v_flex()
         .id(("rp-model-row", mi))
         .w_full()
-        .px_2p5()
-        .py_1p5()
+        .px_1p5()
+        .py_1()
         .gap_1()
         .rounded(crate::theme::radius::control())
-        .bg(pal.pill_bg)
-        .border_1()
-        .border_color(pal.hairline)
         .hover(move |s| s.bg(row_hover))
         .tooltip(move |w, cx| make_wrapped_tooltip(row_tip.clone(), w, cx))
         .child(
@@ -98,7 +96,7 @@ pub(super) fn render(
                         .child(
                             div()
                                 .text_xs()
-                                .font_weight(gpui::FontWeight::MEDIUM)
+                                .font_weight(gpui::FontWeight::NORMAL)
                                 .text_color(fg)
                                 .truncate()
                                 .child(shown_name),
@@ -112,7 +110,7 @@ pub(super) fn render(
                         .child(
                             div()
                                 .text_size(ui_px(10.5))
-                                .font_weight(gpui::FontWeight::MEDIUM)
+                                .font_weight(gpui::FontWeight::NORMAL)
                                 .text_color(muted)
                                 .child(format!(
                                     "{} · {}t",
@@ -121,14 +119,17 @@ pub(super) fn render(
                                 )),
                         )
                         .child(if row.is_free {
-                            menu_pill_badge("$0", true, true, is_dark, fg, muted).into_any_element()
+                            div()
+                                .text_size(ui_px(10.5))
+                                .font_weight(gpui::FontWeight::MEDIUM)
+                                .text_color(if pal.monochrome { fg } else { primary })
+                                .child("$0")
                         } else {
                             div()
                                 .text_size(ui_px(10.5))
-                                .font_weight(gpui::FontWeight::SEMIBOLD)
+                                .font_weight(gpui::FontWeight::MEDIUM)
                                 .text_color(fg)
                                 .child(format!("~${:.2}", row.api_usd))
-                                .into_any_element()
                         }),
                 ),
         )
@@ -140,7 +141,7 @@ pub(super) fn render(
                 .child(
                     div()
                         .flex_1()
-                        .h(ui_px(3.5))
+                        .h(ui_px(3.))
                         .rounded_full()
                         .overflow_hidden()
                         .bg(pal.row_hover)
@@ -155,7 +156,8 @@ pub(super) fn render(
                 .child(
                     div()
                         .flex_shrink_0()
-                        .text_size(ui_px(9.5))
+                        .text_size(ui_px(10.))
+                        .font_weight(gpui::FontWeight::NORMAL)
                         .text_color(muted)
                         .child(format!("{:.0}%", row.share_pct)),
                 ),

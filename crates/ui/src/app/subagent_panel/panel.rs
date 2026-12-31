@@ -78,6 +78,7 @@ impl AgentCockpitApp {
         let panel_close = || {
             Button::new("subagent-panel-back")
                 .xsmall()
+                .rounded_full()
                 .ghost()
                 .icon(LucideIconName::Close)
                 .tooltip(crate::i18n::t("Back to panels menu", "Volver a paneles y herramientas"))

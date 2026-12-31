@@ -36,7 +36,7 @@ impl AgentCockpitApp {
                     .min_w_0()
                     .truncate()
                     .text_xs()
-                    .font_weight(gpui::FontWeight::SEMIBOLD)
+                    .font_weight(gpui::FontWeight::MEDIUM)
                     .child("Terminal"),
             )
             .child(
@@ -46,6 +46,7 @@ impl AgentCockpitApp {
                     "term-ctrl-c"
                 })
                 .xsmall()
+                .rounded_full()
                 .ghost()
                 .tab_stop(true)
                 .label(t("Stop", "Detener"))

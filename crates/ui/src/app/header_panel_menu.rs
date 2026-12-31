@@ -206,7 +206,7 @@ impl AgentCockpitApp {
                             .child(
                                 div()
                                     .text_xs()
-                                    .font_weight(gpui::FontWeight::SEMIBOLD)
+                                    .font_weight(gpui::FontWeight::MEDIUM)
                                     .truncate()
                                     .child(crate::i18n::t(
                                         "Chat & project",

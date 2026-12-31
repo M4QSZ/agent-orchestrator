@@ -184,6 +184,8 @@ pub(in crate::app) fn style_menu_popover(popover: Popover, is_dark: bool) -> Pop
     popover
         .offset(ui_px(6.))
         .p(ui_px(6.))
+        .font_family(crate::theme::UI_FONT)
+        .font_weight(gpui::FontWeight::LIGHT)
         .rounded(crate::theme::radius::surface())
         .when(!cfg!(target_os = "windows"), |d| d.rounded_smoothing_ios())
         .overflow_hidden()

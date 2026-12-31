@@ -14,46 +14,34 @@ impl AgentCockpitApp {
             Popover::new("term-menu").anchor(Anchor::TopRight),
             cx.theme().is_dark(),
         )
-        .trigger(
-            Button::new("term-more")
-                .xsmall()
-                .ghost()
-                .tab_stop(true)
-                .accessibility_label(more)
-                .tooltip(more)
-                .label("⋯"),
-        )
+        .trigger(panel_menu_trigger("term-more", more))
         .content(move |_, window, pop_cx| {
-            let shell = view.read(pop_cx).process_log.is_none();
+            let (shell, panel_w) = {
+                let app = view.read(pop_cx);
+                (app.process_log.is_none(), app.right_panel_width)
+            };
+            let is_dark = pop_cx.theme().is_dark();
+            let fg = pop_cx.theme().foreground;
+            let muted = pop_cx.theme().muted_foreground;
             let item =
                 |id: &'static str,
                  icon: LucideIconName,
                  label: &'static str,
                  action: fn(&mut Self, &mut Window, &mut Context<Self>)| {
                     let owner = view.clone();
-                    Button::new(id)
-                        .small()
-                        .ghost()
-                        .tab_stop(true)
-                        .icon(icon)
-                        .label(label)
-                        .on_click(pop_cx.listener(move |pop, _, window, cx| {
+                    panel_menu_row(id, icon, label, false, is_dark, fg, muted).on_click(
+                        pop_cx.listener(move |pop, _, window, cx| {
                             pop.dismiss(window, cx);
                             owner.update(cx, |this, cx| action(this, window, cx));
-                        }))
+                        }),
+                    )
                 };
 
             v_flex()
-                .w(clamped_popover_w(222., window))
-                .gap_1()
-                .child(
-                    div()
-                        .px_2()
-                        .truncate()
-                        .text_xs()
-                        .text_color(pop_cx.theme().muted_foreground)
-                        .child(dir.clone()),
-                )
+                .w(right_panel_popover_w(panel_w, 204., window))
+                .gap(ui_px(2.))
+                .child(panel_menu_caption(dir.clone(), muted))
+                .child(menu_divider(is_dark))
                 .when(shell && !running, |menu| {
                     menu.child(item(
                         "term-restart",

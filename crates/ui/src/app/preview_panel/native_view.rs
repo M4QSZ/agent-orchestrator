@@ -99,6 +99,7 @@ impl AgentCockpitApp {
         let close_btn = || {
             Button::new("preview-close-btn")
                 .xsmall()
+                .rounded_full()
                 .ghost()
                 .icon(LucideIconName::Close)
                 .tooltip(crate::i18n::t(

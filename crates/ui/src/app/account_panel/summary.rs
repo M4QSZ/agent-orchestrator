@@ -8,32 +8,22 @@ pub(super) fn render(
 ) -> impl IntoElement + use<> {
     let fg = cx.theme().foreground;
     let muted = cx.theme().muted_foreground;
+    let primary = cx.theme().primary;
     let pal = crate::theme::current_palette();
     let row_hover = pal.row_hover;
     let scope_subtitle = if is_session_scope {
-        crate::i18n::tr(lang, "tokens · this session", "tokens · esta sesión")
+        crate::i18n::tr(lang, "this session", "esta sesión")
     } else {
-        crate::i18n::tr(lang, "tokens · this chat", "tokens · este chat")
+        crate::i18n::tr(lang, "this chat", "este chat")
     };
-    let is_dark = cx.theme().is_dark();
-    let cost_bg = if pal.monochrome {
-        pal.pill_active_bg
+    let meta = if breakdown.turns > 0 {
+        format!("{scope_subtitle} · {}t", breakdown.turns)
     } else {
-        crate::theme::rgba_with_alpha(pal.ok_hex, if is_dark { 0.16 } else { 0.13 })
-    };
-    let cost_border = if pal.monochrome {
-        pal.border
-    } else {
-        crate::theme::rgba_with_alpha(pal.ok_hex, 0.34)
-    };
-    let cost_fg = if pal.monochrome {
-        fg
-    } else {
-        gpui::rgb_to_hsla(pal.ok)
+        scope_subtitle.to_string()
     };
 
     v_flex()
-        .gap_3()
+        .gap_1p5()
         .child(
             h_flex()
                 .w_full()
@@ -43,8 +33,8 @@ pub(super) fn render(
                 .gap_1p5()
                 .child(
                     div()
-                        .text_xs()
-                        .font_weight(gpui::FontWeight::SEMIBOLD)
+                        .text_size(ui_px(11.))
+                        .font_weight(gpui::FontWeight::MEDIUM)
                         .text_color(muted)
                         .child(crate::i18n::tr(
                             lang,
@@ -82,14 +72,14 @@ pub(super) fn render(
                                 div()
                                     .id(("rp-scope-pill", ix))
                                     .px_2()
-                                    .py(ui_px(2.))
+                                    .py(ui_px(1.5))
                                     .rounded_full()
                                     .cursor_pointer()
                                     .text_size(ui_px(10.5))
                                     .font_weight(if sel {
-                                        gpui::FontWeight::SEMIBOLD
-                                    } else {
                                         gpui::FontWeight::MEDIUM
+                                    } else {
+                                        gpui::FontWeight::NORMAL
                                     })
                                     .border_1()
                                     .border_color(if sel {
@@ -114,7 +104,7 @@ pub(super) fn render(
         .child(
             h_flex()
                 .w_full()
-                .items_center()
+                .items_baseline()
                 .justify_between()
                 .gap_2()
                 .child(
@@ -125,36 +115,26 @@ pub(super) fn render(
                         .flex_wrap()
                         .child(
                             div()
-                                .text_size(crate::theme::type_scale::hero())
-                                .font_weight(gpui::FontWeight::BOLD)
+                                .text_size(ui_px(15.))
+                                .font_weight(gpui::FontWeight::SEMIBOLD)
                                 .text_color(fg)
                                 .child(fmt_tokens(breakdown.total_tokens)),
                         )
                         .child(
                             div()
-                                .text_xs()
-                                .font_weight(gpui::FontWeight::MEDIUM)
+                                .text_size(ui_px(11.))
+                                .font_weight(gpui::FontWeight::NORMAL)
                                 .text_color(muted)
-                                .child(if breakdown.turns > 0 {
-                                    format!("{scope_subtitle} · {}t", breakdown.turns)
-                                } else {
-                                    scope_subtitle.to_string()
-                                }),
+                                .child(meta),
                         ),
                 )
                 .when(breakdown.api_usd > 0.0005, |r| {
                     r.child(
                         div()
                             .flex_shrink_0()
-                            .px_2p5()
-                            .py(ui_px(2.5))
-                            .rounded_full()
-                            .bg(cost_bg)
-                            .border_1()
-                            .border_color(cost_border)
-                            .text_size(ui_px(11.))
-                            .font_weight(gpui::FontWeight::BOLD)
-                            .text_color(cost_fg)
+                            .text_size(ui_px(11.5))
+                            .font_weight(gpui::FontWeight::MEDIUM)
+                            .text_color(if pal.monochrome { fg } else { primary })
                             .child(format!("~${:.2}", breakdown.api_usd)),
                     )
                 }),

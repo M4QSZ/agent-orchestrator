@@ -18,12 +18,13 @@ impl AgentCockpitApp {
                     .min_w_0()
                     .truncate()
                     .text_xs()
-                    .font_weight(gpui::FontWeight::SEMIBOLD)
+                    .font_weight(gpui::FontWeight::MEDIUM)
                     .child(format!("{} ({count})", t("Changes", "Cambios"))),
             )
             .child(
                 Button::new("changes-publish-pr-btn")
                     .xsmall()
+                    .rounded_full()
                     .ghost()
                     .label(t("Publish", "Publicar"))
                     .tooltip(crate::i18n::t(
@@ -38,6 +39,7 @@ impl AgentCockpitApp {
             .child(
                 Button::new("changes-close-panel")
                     .xsmall()
+                    .rounded_full()
                     .ghost()
                     .icon(LucideIconName::Close)
                     .tooltip(crate::i18n::t(
@@ -59,53 +61,66 @@ impl AgentCockpitApp {
             Popover::new("changes-menu").anchor(Anchor::TopRight),
             cx.theme().is_dark(),
         )
-        .trigger(
-            Button::new("changes-more")
-                .xsmall()
-                .ghost()
-                .tab_stop(true)
-                .accessibility_label(more)
-                .tooltip(more)
-                .label("⋯"),
-        )
+        .trigger(panel_menu_trigger("changes-more", more))
         .content(move |_, window, pop_cx| {
-            let auditing = view.read(pop_cx).diff_review_running;
+            let (auditing, panel_w) = {
+                let app = view.read(pop_cx);
+                (app.diff_review_running, app.right_panel_width)
+            };
+            let is_dark = pop_cx.theme().is_dark();
+            let fg = pop_cx.theme().foreground;
+            let muted = pop_cx.theme().muted_foreground;
             let audit = view.clone();
             let refresh = view.clone();
+            let audit_label = if auditing {
+                t("Auditing…", "Auditando…")
+            } else {
+                t("Audit diff", "Auditar cambios")
+            };
+            let audit_tip = t(
+                "Audit diff with an independent 2nd agent (Read-Only + RADAR)",
+                "Auditar el diff con un 2º agente independiente (Read-Only + RADAR)",
+            );
+
             v_flex()
-                .w(clamped_popover_w(176., window))
-                .gap_1()
+                .w(right_panel_popover_w(panel_w, 196., window))
+                .gap(ui_px(2.))
                 .child(
-                    Button::new("changes-audit-2nd-btn")
-                        .small()
-                        .ghost()
-                        .icon(LucideIconName::Sparkles)
-                        .label(t("Audit diff", "Auditar cambios"))
-                        .loading(auditing)
-                        .disabled(auditing)
-                        .tooltip(crate::i18n::t(
-                            "Audit diff with an independent 2nd agent (Read-Only + RADAR)",
-                            "Auditar el diff con un 2º agente independiente (Read-Only + RADAR)",
-                        ))
-                        .on_click(pop_cx.listener(move |pop, _, window, cx| {
+                    panel_menu_row(
+                        "changes-audit-2nd-btn",
+                        LucideIconName::Sparkles,
+                        audit_label,
+                        auditing,
+                        is_dark,
+                        fg,
+                        muted,
+                    )
+                    .tooltip(move |w, cx| make_wrapped_tooltip(audit_tip.into(), w, cx))
+                    .when(!auditing, |row| {
+                        row.on_click(pop_cx.listener(move |pop, _, window, cx| {
                             pop.dismiss(window, cx);
                             audit.update(cx, |this, cx| {
                                 if !this.diff_review_running {
                                     this.run_second_agent_diff_review(cx);
                                 }
                             });
-                        })),
+                        }))
+                    }),
                 )
                 .child(
-                    Button::new("changes-refresh-panel")
-                        .small()
-                        .ghost()
-                        .icon(LucideIconName::RefreshCw)
-                        .label(t("Refresh", "Actualizar"))
-                        .on_click(pop_cx.listener(move |pop, _, window, cx| {
-                            pop.dismiss(window, cx);
-                            refresh.update(cx, |this, cx| this.refresh_changes_diff(cx));
-                        })),
+                    panel_menu_row(
+                        "changes-refresh-panel",
+                        LucideIconName::RefreshCw,
+                        t("Refresh", "Actualizar"),
+                        false,
+                        is_dark,
+                        fg,
+                        muted,
+                    )
+                    .on_click(pop_cx.listener(move |pop, _, window, cx| {
+                        pop.dismiss(window, cx);
+                        refresh.update(cx, |this, cx| this.refresh_changes_diff(cx));
+                    })),
                 )
         })
     }

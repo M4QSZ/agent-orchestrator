@@ -317,6 +317,7 @@ impl AgentCockpitApp {
         let panel_close = || {
             Button::new("media-close-panel")
                 .xsmall()
+                .rounded_full()
                 .ghost()
                 .icon(LucideIconName::Close)
                 .tooltip(crate::i18n::t("Back to panels menu", "Volver a paneles y herramientas"))
@@ -356,7 +357,7 @@ impl AgentCockpitApp {
                                     .child(
                                         div()
                                             .text_xs()
-                                            .font_weight(gpui::FontWeight::SEMIBOLD)
+                                            .font_weight(gpui::FontWeight::MEDIUM)
                                             .child(format!("{} ({total_count})", crate::i18n::t("Images", "Imágenes"))),
                                     ),
                             )

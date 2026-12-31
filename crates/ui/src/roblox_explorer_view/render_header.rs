@@ -52,6 +52,7 @@ impl AgentCockpitApp {
         let panel_close = || {
             Button::new("rbx-exp-close")
                 .xsmall()
+                .rounded_full()
                 .ghost()
                 .icon(LucideIconName::Close)
                 .tooltip(crate::i18n::t(
@@ -96,7 +97,7 @@ impl AgentCockpitApp {
                             .child(
                                 div()
                                     .text_xs()
-                                    .font_weight(gpui::FontWeight::SEMIBOLD)
+                                    .font_weight(gpui::FontWeight::MEDIUM)
                                     .text_color(fg)
                                     .truncate()
                                     .child(if mode == ExplorerMode::Files {

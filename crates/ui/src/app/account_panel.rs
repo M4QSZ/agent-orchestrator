@@ -9,7 +9,6 @@ use crate::readability::ui_px;
 
 impl AgentCockpitApp {
     pub(in crate::app) fn render_account_panel(&self, cx: &mut Context<Self>) -> impl IntoElement {
-        let fg = cx.theme().foreground;
         let muted = cx.theme().muted_foreground;
         let lang = self.ui_language;
         let is_en = lang == crate::i18n::UiLanguage::En;
@@ -51,12 +50,6 @@ impl AgentCockpitApp {
         };
         let win_ctrl_pad = self.right_panel_win_ctrl_pad();
 
-        let footer_label = if is_session_scope {
-            crate::i18n::tr(lang, "Session total", "Total de la sesión")
-        } else {
-            crate::i18n::tr(lang, "Chat total", "Total del chat")
-        };
-
         v_flex()
             .w_full()
             .max_h(gpui::relative(1.0))
@@ -78,13 +71,13 @@ impl AgentCockpitApp {
                             .gap_1p5()
                             .child(
                                 Icon::new(LucideIconName::Zap)
-                                    .size(ui_px(13.5))
+                                    .size(ui_px(13.))
                                     .text_color(muted),
                             )
                             .child(
                                 div()
                                     .text_xs()
-                                    .font_weight(gpui::FontWeight::SEMIBOLD)
+                                    .font_weight(gpui::FontWeight::MEDIUM)
                                     .truncate()
                                     .child(crate::i18n::tr(
                                         lang,
@@ -106,14 +99,14 @@ impl AgentCockpitApp {
                     .id("right-panel-scroll")
                     .min_h_0()
                     .overflow_y_scroll()
-                    .p_2p5()
+                    .p_2()
                     .child(
                         v_flex()
-                            .gap_2p5()
+                            .gap_2()
                             .child(
                                 v_flex()
-                                    .p_3p5()
-                                    .gap_3()
+                                    .p_2p5()
+                                    .gap_2()
                                     .rounded(crate::theme::radius::surface())
                                     .when(!cfg!(target_os = "windows"), |d| {
                                         d.rounded_smoothing_ios()
@@ -127,6 +120,7 @@ impl AgentCockpitApp {
                                             breakdown.cache_hit_pct,
                                             String::new(),
                                             true,
+                                            cx,
                                         ))
                                     })
                                     .when_some(latest, |card, turn| {
@@ -134,11 +128,13 @@ impl AgentCockpitApp {
                                             card.child(
                                                 h_flex()
                                                     .flex_wrap()
-                                                    .gap_1()
-                                                    .text_xs()
+                                                    .items_center()
+                                                    .gap_1p5()
+                                                    .text_size(ui_px(10.5))
+                                                    .font_weight(gpui::FontWeight::NORMAL)
                                                     .text_color(muted)
                                                     .child(crate::i18n::tr(lang, "Last turn", "Último turno"))
-                                                    .child(format!("↑ {}   ↓ {}", fmt_tokens(turn.usage.input), fmt_tokens(turn.usage.output))),
+                                                    .child(format!("↑ {}  ↓ {}", fmt_tokens(turn.usage.input), fmt_tokens(turn.usage.output))),
                                             )
                                         });
                                         let model = self.current_model();
@@ -149,6 +145,7 @@ impl AgentCockpitApp {
                                                 used as f32 * 100.0 / limit as f32,
                                                 format!("{} / {}", fmt_tokens(used), fmt_tokens(limit)),
                                                 false,
+                                                cx,
                                             ))
                                         })
                                     })
@@ -156,11 +153,12 @@ impl AgentCockpitApp {
                                     .when(breakdown.rows.is_empty(), |card| {
                                         card.child(
                                             div()
-                                                .px_2p5()
-                                                .py_2()
+                                                .px_2()
+                                                .py_1p5()
                                                 .rounded(crate::theme::radius::control())
                                                 .bg(pal.pill_bg)
-                                                .text_xs()
+                                                .text_size(ui_px(11.))
+                                                .font_weight(gpui::FontWeight::NORMAL)
                                                 .text_color(muted)
                                                 .child(if is_session_scope {
                                                     crate::i18n::tr(
@@ -181,42 +179,12 @@ impl AgentCockpitApp {
                                         card.child(
                                             v_flex()
                                                 .w_full()
-                                                .gap_1p5()
+                                                .gap_1()
                                                 .children(breakdown.rows.iter().enumerate().map(
                                                     |(mi, row)| model_row::render(mi, row, is_en, cx),
                                                 )),
                                         )
-                                    })
-                                    .child(
-                                        h_flex()
-                                            .w_full()
-                                            .items_center()
-                                            .justify_between()
-                                            .px_3()
-                                            .py_1p5()
-                                            .rounded_full()
-                                            .bg(pal.accent_tint)
-                                            .border_1()
-                                            .border_color(pal.accent_border)
-                                            .child(
-                                                div()
-                                                    .text_size(ui_px(11.))
-                                                    .font_weight(gpui::FontWeight::SEMIBOLD)
-                                                    .text_color(fg)
-                                                    .child(footer_label),
-                                            )
-                                            .child(
-                                                div()
-                                                    .text_size(ui_px(11.5))
-                                                    .font_weight(gpui::FontWeight::BOLD)
-                                                    .text_color(pal.primary)
-                                                    .child(format!(
-                                                        "{} · ~${:.2}",
-                                                        fmt_tokens(breakdown.total_tokens),
-                                                        breakdown.api_usd
-                                                    )),
-                                            ),
-                                    ),
+                                    }),
                             )
                             .child(performance::LiveCard)
                             .child(
@@ -227,6 +195,7 @@ impl AgentCockpitApp {
                                     .child(
                                         Button::new("rp-open-accounts")
                                             .xsmall()
+                                            .rounded_full()
                                             .ghost()
                                             .icon(LucideIconName::User)
                                             .label(crate::i18n::tr(lang, "Manage accounts", "Cuentas IA"))
@@ -239,6 +208,7 @@ impl AgentCockpitApp {
                                     .child(
                                         Button::new("rp-open-full-usage")
                                             .xsmall()
+                                            .rounded_full()
                                             .ghost()
                                             .icon(LucideIconName::ExternalLink)
                                             .label(crate::i18n::tr(lang, "Full Usage", "Ver usos completos"))
