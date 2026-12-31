@@ -121,7 +121,7 @@ impl AgentCockpitApp {
         let fg = cx.theme().foreground;
         let muted = cx.theme().muted_foreground;
         let primary = cx.theme().primary;
-        let ok_col: gpui::Hsla = gpui::rgb_to_hsla(pal.ok);
+        let ok_col: gpui::Hsla = primary;
         let icon_col: gpui::Hsla = if all_done {
             ok_col
         } else if plan.active_task_label().is_some() {

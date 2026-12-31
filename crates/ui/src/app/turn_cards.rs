@@ -328,7 +328,11 @@ impl AgentCockpitApp {
                             .border_color(chip_border)
                             .text_size(ui_px(11.))
                             .text_color(fg)
-                            .child(Icon::new(LucideIconName::Check).size(ui_px(10.5)).text_color(fg))
+                            .child(
+                                Icon::new(LucideIconName::Check)
+                                    .size(ui_px(10.5))
+                                    .text_color(cx.theme().primary),
+                            )
                             .child(crate::i18n::t("Build OK", "Compila OK")),
                     ),
                     Some(TurnCheckState::Busy(reason)) => {

@@ -1630,7 +1630,15 @@ impl AgentCockpitApp {
             })
             .when_some(self.render_todo_undo(cx), |root, notice| root.child(notice))
             .when_some(right_win_controls, |root, ctrls| root.child(ctrls))
-            .when_some(drag_overlay, |root, ov| root.child(ov));
+            .when_some(drag_overlay, |root, ov| root.child(ov))
+            .when_some(
+                crate::theme::warm_filter::render_warm_filter_overlay(
+                    self.theme_warm_filter,
+                    self.theme_warm_filter_pct,
+                    is_dark,
+                ),
+                |root, ov| root.child(ov),
+            );
 
         let elapsed_ms = render_start.elapsed().as_millis() as u64;
         let mut window_sample: Option<(u32, u64, u32)> = None;

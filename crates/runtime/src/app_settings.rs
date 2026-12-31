@@ -180,6 +180,10 @@ pub struct AppSettingsSnapshot {
     pub theme_glass: bool,
     #[serde(default = "default_glass_opacity_pct")]
     pub theme_glass_opacity_pct: u8,
+    #[serde(default)]
+    pub theme_warm_filter: bool,
+    #[serde(default = "default_warm_filter_pct")]
+    pub theme_warm_filter_pct: u8,
     #[serde(default = "default_true")]
     pub sound_enabled: bool,
     #[serde(default = "default_sound_pack")]
@@ -256,6 +260,22 @@ pub fn clamp_glass_opacity_pct(raw: u8) -> u8 {
     }
 }
 
+pub const MIN_WARM_FILTER_PCT: u8 = 10;
+pub const MAX_WARM_FILTER_PCT: u8 = 100;
+pub const DEFAULT_WARM_FILTER_PCT: u8 = 40;
+
+pub fn default_warm_filter_pct() -> u8 {
+    DEFAULT_WARM_FILTER_PCT
+}
+
+pub fn clamp_warm_filter_pct(raw: u8) -> u8 {
+    if raw == 0 {
+        default_warm_filter_pct()
+    } else {
+        raw.clamp(MIN_WARM_FILTER_PCT, MAX_WARM_FILTER_PCT)
+    }
+}
+
 impl Default for AppSettingsSnapshot {
     fn default() -> Self {
         Self {
@@ -277,6 +297,8 @@ impl Default for AppSettingsSnapshot {
             theme_high_contrast: false,
             theme_glass: true,
             theme_glass_opacity_pct: default_glass_opacity_pct(),
+            theme_warm_filter: false,
+            theme_warm_filter_pct: default_warm_filter_pct(),
             sound_enabled: true,
             sound_pack: default_sound_pack(),
             sound_volume_pct: crate::ui_sounds::DEFAULT_SOUND_VOLUME_PCT,
@@ -339,6 +361,10 @@ pub struct AppSettingsPatch {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub theme_glass_opacity_pct: Option<u8>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub theme_warm_filter: Option<bool>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub theme_warm_filter_pct: Option<u8>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub sound_enabled: Option<bool>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub sound_pack: Option<String>,
@@ -392,6 +418,8 @@ impl AppSettingsPatch {
             && self.theme_high_contrast.is_none()
             && self.theme_glass.is_none()
             && self.theme_glass_opacity_pct.is_none()
+            && self.theme_warm_filter.is_none()
+            && self.theme_warm_filter_pct.is_none()
             && self.sound_enabled.is_none()
             && self.sound_pack.is_none()
             && self.sound_volume_pct.is_none()
@@ -465,6 +493,12 @@ impl AppSettingsPatch {
         }
         if let Some(v) = self.theme_glass_opacity_pct {
             snap.theme_glass_opacity_pct = clamp_glass_opacity_pct(v);
+        }
+        if let Some(v) = self.theme_warm_filter {
+            snap.theme_warm_filter = v;
+        }
+        if let Some(v) = self.theme_warm_filter_pct {
+            snap.theme_warm_filter_pct = clamp_warm_filter_pct(v);
         }
         if let Some(v) = self.sound_enabled {
             snap.sound_enabled = v;

@@ -233,7 +233,7 @@ pub(in crate::app) const SETTINGS_SEARCH_ITEMS: &[SettingsSearchItem] = &[
         title_es: "Apariencia",
         group_en: "System",
         group_es: "Sistema",
-        keywords: "apariencia appearance tema theme colores colors oscuro dark claro light vidrio glass cristal blur fondo wallpaper imagen idioma language espanol ingles fullscreen pantalla completa monocromatico alto contraste",
+        keywords: "apariencia appearance tema theme colores colors oscuro dark claro light vidrio glass cristal blur fondo wallpaper imagen idioma language espanol ingles fullscreen pantalla completa monocromatico alto contraste amarilla yellow calida warm filtro filter noche night azul blue ojos eyes",
     },
     SettingsSearchItem {
         id: "opt-accessibility",

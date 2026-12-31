@@ -30,7 +30,7 @@ impl AgentCockpitApp {
         let pal = crate::theme::current_palette();
         let card_bg = pal.pill_bg;
         let hover_bg = pal.row_hover;
-        let ok_col = gpui::rgb_to_hsla(pal.ok);
+        let ok_col = primary;
         let now = now_unix_secs();
 
         // Collect selectable projects for new todos.
@@ -382,7 +382,7 @@ impl AgentCockpitApp {
                                             .px_2()
                                             .py(ui_px(2.5))
                                             .rounded_full()
-                                            .bg(crate::theme::rgba_with_alpha(pal.ok_hex, 0.14))
+                                            .bg(ok_col.opacity(0.14))
                                             .text_size(ui_px(10.5))
                                             .font_weight(gpui::FontWeight::MEDIUM)
                                             .text_color(ok_col)

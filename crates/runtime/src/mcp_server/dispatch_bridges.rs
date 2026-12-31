@@ -552,6 +552,12 @@ fn handle_cockpit_settings(args: &Value, allow_pc_control: bool) -> Value {
                 patch.theme_glass_opacity_pct = Some(pct);
                 applied.push(format!("theme_glass_opacity={pct}%"));
             }
+            bool_field!("theme_warm_filter", theme_warm_filter);
+            if let Some(raw_warm) = args.get("theme_warm_filter_pct").and_then(Value::as_u64) {
+                let pct = app_settings::clamp_warm_filter_pct(raw_warm.min(255) as u8);
+                patch.theme_warm_filter_pct = Some(pct);
+                applied.push(format!("theme_warm_filter_pct={pct}%"));
+            }
             if let Some(v) = args.get("sound_enabled").and_then(Value::as_bool) {
                 patch.sound_enabled = Some(v);
                 applied.push(format!("sound_enabled={v}"));

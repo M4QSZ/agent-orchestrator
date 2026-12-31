@@ -172,6 +172,7 @@ mod state;
 mod subagent_panel;
 mod terminal_panel;
 mod theme_modal;
+mod theme_warm_ui;
 mod todo_trash_modals;
 mod thread_actions;
 mod thread_manage;

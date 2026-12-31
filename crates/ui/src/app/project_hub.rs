@@ -92,7 +92,7 @@ impl HubPalette {
             row_hover: pal.row_hover,
             pill_bg: pal.pill_active_bg,
             pill_idle_bg: pal.pill_bg,
-            ok_col: gpui::rgb_to_hsla(pal.ok),
+            ok_col: cx.theme().primary,
             accent_blue: gpui::rgb_to_hsla(pal.sel),
         }
     }

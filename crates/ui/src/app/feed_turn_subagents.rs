@@ -23,7 +23,7 @@ impl AgentCockpitApp {
                 .map(|(_, name)| name.clone())
                 .unwrap_or_else(|| crate::i18n::t("Agent", "Agente").to_string())
         };
-        let ok_col: gpui::Hsla = gpui::rgb_to_hsla(pal.ok);
+        let ok_col: gpui::Hsla = primary;
         let err_col: gpui::Hsla = gpui::rgb_to_hsla(pal.err);
         let header_hover = pal.row_hover;
         let selected_row_bg = pal.row_active;
@@ -200,7 +200,7 @@ impl AgentCockpitApp {
                                     } else {
                                         Icon::new(LucideIconName::Check)
                                             .size(ui_px(11.5))
-                                            .text_color(gpui::Hsla { alpha: 0.78, ..ok_col })
+                                            .text_color(gpui::Hsla { alpha: 0.85, ..ok_col })
                                             .into_any_element()
                                     }),
                             )
@@ -415,7 +415,7 @@ impl AgentCockpitApp {
                                                         } else {
                                                             Icon::new(LucideIconName::Check)
                                                                 .size(ui_px(10.5))
-                                                                .text_color(gpui::Hsla { alpha: 0.72, ..muted })
+                                                                .text_color(gpui::Hsla { alpha: 0.85, ..ok_col })
                                                                 .into_any_element()
                                                         }),
                                                 )

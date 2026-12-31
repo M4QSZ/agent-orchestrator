@@ -384,6 +384,10 @@ pub struct SavedWorkspaceState {
     #[serde(default = "crate::app_settings::default_glass_opacity_pct")]
     pub theme_glass_opacity_pct: u8,
     #[serde(default)]
+    pub theme_warm_filter: bool,
+    #[serde(default = "crate::app_settings::default_warm_filter_pct")]
+    pub theme_warm_filter_pct: u8,
+    #[serde(default)]
     pub theme_gpu_blur: bool,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub theme_wallpaper_path: Option<String>,
@@ -454,6 +458,8 @@ impl Default for SavedWorkspaceState {
             theme_high_contrast: false,
             theme_glass: true,
             theme_glass_opacity_pct: crate::app_settings::DEFAULT_GLASS_OPACITY_PCT,
+            theme_warm_filter: false,
+            theme_warm_filter_pct: crate::app_settings::DEFAULT_WARM_FILTER_PCT,
             theme_gpu_blur: false,
             theme_wallpaper_path: None,
             sound_enabled: true,

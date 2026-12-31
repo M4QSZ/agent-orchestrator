@@ -15,6 +15,7 @@ pub(crate) mod selector;
 mod presets_catalog;
 mod presets_catalog_warm;
 mod transform;
+pub(crate) mod warm_filter;
 
 #[cfg(test)]
 mod tests;

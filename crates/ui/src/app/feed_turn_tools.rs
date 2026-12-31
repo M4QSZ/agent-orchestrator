@@ -157,7 +157,7 @@ fn activity_rows(
 ) -> gpui::Div {
     let is_en = crate::i18n::current() == crate::i18n::UiLanguage::En;
     let pal = crate::theme::current_palette();
-    let ok_col: gpui::Hsla = gpui::rgb_to_hsla(pal.ok);
+    let ok_col: gpui::Hsla = gpui::rgb_to_hsla(pal.primary);
     let err_col: gpui::Hsla = gpui::rgb_to_hsla(pal.err);
     let mut col = v_flex().w_full().min_w_0().gap(ui_px(3.)).px_0p5().py(ui_px(2.));
 
@@ -228,7 +228,7 @@ fn activity_rows(
                         .child(
                             Icon::new(LucideIconName::Check)
                                 .size(ui_px(11.))
-                                .text_color(gpui::Hsla { alpha: 0.80, ..ok_col }),
+                                .text_color(gpui::Hsla { alpha: 0.85, ..ok_col }),
                         ),
                 )
                 .child(

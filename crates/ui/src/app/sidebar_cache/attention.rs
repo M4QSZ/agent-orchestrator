@@ -1,19 +1,20 @@
 use super::super::sidebar::{ACTION_PAD, ACTION_SIZE, sidebar_action};
 use super::super::*;
+use super::AttentionDotKind;
 use crate::i18n::tr;
 use crate::readability::ui_px;
 
-pub(super) fn badge(label: &'static str, color: gpui::Hsla, is_dark: bool) -> impl IntoElement {
-    div()
-        .flex_shrink_0()
-        .px(ui_px(6.))
-        .py(ui_px(1.))
-        .rounded_full()
-        .bg(color.opacity(if is_dark { 0.14 } else { 0.12 }))
-        .text_size(ui_px(9.5))
-        .font_weight(gpui::FontWeight::MEDIUM)
-        .text_color(color)
-        .child(label)
+pub(super) fn attention_status_icon(
+    kind: AttentionDotKind,
+    primary: gpui::Hsla,
+    pal: crate::theme::ActivePalette,
+) -> (LucideIconName, gpui::Hsla) {
+    match kind {
+        AttentionDotKind::Error => (LucideIconName::TriangleAlert, gpui::rgb_to_hsla(pal.err)),
+        AttentionDotKind::Approve => (LucideIconName::ShieldAlert, gpui::rgb_to_hsla(pal.warn)),
+        AttentionDotKind::Paused => (LucideIconName::Pause, gpui::rgb_to_hsla(pal.warn)),
+        AttentionDotKind::Ready => (LucideIconName::Check, primary),
+    }
 }
 
 impl AgentCockpitApp {
@@ -23,28 +24,21 @@ impl AgentCockpitApp {
         tid: ThreadId,
         dismiss: String,
         tag: &'static str,
-        alert_color: Option<gpui::Hsla>,
+        kind: AttentionDotKind,
         cx: &Context<Self>,
     ) -> impl IntoElement + use<> {
         let muted = cx.theme().muted_foreground;
         let fg = cx.theme().foreground;
-        let hover = crate::theme::current_palette().row_active;
-        let tip = tr(self.ui_language, "Dismiss alert", "Descartar aviso");
+        let pal = crate::theme::current_palette();
+        let hover = pal.row_active;
+        let tip = format!("{tag} · {}", tr(self.ui_language, "Dismiss alert", "Descartar aviso"));
+        let (icon, color) = attention_status_icon(kind, cx.theme().primary, pal);
 
-        let status = match alert_color {
-            Some(color) => div()
-                .pr(ui_px(4.))
-                .text_size(ui_px(11.))
-                .text_color(color)
-                .child(tag)
-                .into_any_element(),
-            None => h_flex()
-                .size(ui_px(ACTION_SIZE))
-                .items_center()
-                .justify_center()
-                .child(Icon::new(LucideIconName::Check).size(ui_px(12.)).text_color(cx.theme().primary))
-                .into_any_element(),
-        };
+        let status = h_flex()
+            .size(ui_px(ACTION_SIZE))
+            .items_center()
+            .justify_center()
+            .child(Icon::new(icon).size(ui_px(12.)).text_color(color));
 
         // Hide the status without removing its footprint when the close button appears.
         h_flex()
@@ -74,7 +68,7 @@ impl AgentCockpitApp {
                     .text_color(muted)
                     .hover(move |s| s.bg(hover).text_color(fg))
                     .cursor_pointer()
-                    .tooltip(move |w, cx| make_wrapped_tooltip(tip.into(), w, cx))
+                    .tooltip(move |w, cx| make_wrapped_tooltip(tip.clone(), w, cx))
                     .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
                     .on_click(cx.listener(move |this, _, _, cx| {
                         cx.stop_propagation();
@@ -164,5 +158,34 @@ impl AgentCockpitApp {
             )
             .child(menu)
             .into_any_element()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn attention_status_maps_every_kind_to_semantic_icon_and_color() {
+        let pal = crate::theme::current_palette();
+        let primary = gpui::rgb_to_hsla(pal.primary);
+
+        let (ready_icon, ready_col) = attention_status_icon(AttentionDotKind::Ready, primary, pal);
+        assert!(matches!(ready_icon, LucideIconName::Check));
+        assert_eq!(ready_col, primary);
+
+        let (err_icon, err_col) = attention_status_icon(AttentionDotKind::Error, primary, pal);
+        assert!(matches!(err_icon, LucideIconName::TriangleAlert));
+        assert_eq!(err_col, gpui::rgb_to_hsla(pal.err));
+
+        let (approve_icon, approve_col) =
+            attention_status_icon(AttentionDotKind::Approve, primary, pal);
+        assert!(matches!(approve_icon, LucideIconName::ShieldAlert));
+        assert_eq!(approve_col, gpui::rgb_to_hsla(pal.warn));
+
+        let (paused_icon, paused_col) =
+            attention_status_icon(AttentionDotKind::Paused, primary, pal);
+        assert!(matches!(paused_icon, LucideIconName::Pause));
+        assert_eq!(paused_col, gpui::rgb_to_hsla(pal.warn));
     }
 }

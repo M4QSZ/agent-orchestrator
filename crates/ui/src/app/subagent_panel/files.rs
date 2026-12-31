@@ -15,7 +15,7 @@ pub(super) fn render_file_list(
         let copy_all = files.join("\n");
             let row_hover = theme_pal.row_hover;
         let count_bg = theme_pal.pill_active_bg;
-        let ok_col = theme_pal.ok;
+        let ok_col = cx.theme().primary;
         v_flex()
             .w_full()
             .min_w_0()
@@ -41,7 +41,7 @@ pub(super) fn render_file_list(
                                 Icon::new(LucideIconName::FileText)
                                     .size(ui_px(12.))
                                     .flex_shrink_0()
-                                    .text_color(if is_modified { gpui::rgb_to_hsla(ok_col) } else { muted }),
+                                    .text_color(if is_modified { ok_col } else { muted }),
                             )
                             .child(
                                 div()

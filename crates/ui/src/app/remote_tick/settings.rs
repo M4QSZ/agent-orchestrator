@@ -109,6 +109,12 @@ impl AgentCockpitApp {
                 self.theme_glass_opacity_pct = crate::theme::clamp_glass_opacity_pct(v);
                 theme_dirty = true;
             }
+            if let Some(v) = patch.theme_warm_filter {
+                self.theme_warm_filter = v;
+            }
+            if let Some(v) = patch.theme_warm_filter_pct {
+                self.theme_warm_filter_pct = orchestrator_runtime::app_settings::clamp_warm_filter_pct(v);
+            }
             let mut sound_dirty = false;
             if let Some(v) = patch.sound_enabled {
                 self.sound_enabled = v;

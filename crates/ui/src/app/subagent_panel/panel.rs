@@ -40,7 +40,7 @@ impl AgentCockpitApp {
             .map(|(_, name)| name.clone())
             .unwrap_or_else(|| crate::i18n::t("Agent", "Agente").to_string());
         let theme_pal = crate::theme::current_palette();
-        let ok_col: gpui::Hsla = gpui::rgb_to_hsla(theme_pal.ok);
+        let ok_col: gpui::Hsla = primary;
         let row_hover = theme_pal.row_hover;
         let ws_root_norm = session
             .working_dir
@@ -764,6 +764,13 @@ impl AgentCockpitApp {
                                                                     gpui::rgb_to_hsla(status_fg),
                                                                     is_dark,
                                                                 ))
+                                                            })
+                                                            .when(!running && !is_error, |r| {
+                                                                r.child(
+                                                                    Icon::new(LucideIconName::Check)
+                                                                        .size(ui_px(9.5))
+                                                                        .text_color(ok_col),
+                                                                )
                                                             })
                                                             .child(
                                                                 div()

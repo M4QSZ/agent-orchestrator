@@ -547,6 +547,8 @@ impl AgentCockpitApp {
             theme_high_contrast: self.theme_high_contrast,
             theme_glass: self.theme_glass,
             theme_glass_opacity_pct: crate::theme::clamp_glass_opacity_pct(self.theme_glass_opacity_pct),
+            theme_warm_filter: self.theme_warm_filter,
+            theme_warm_filter_pct: orchestrator_runtime::app_settings::clamp_warm_filter_pct(self.theme_warm_filter_pct),
             sound_enabled: self.sound_enabled,
             sound_pack: self.sound_pack.id().to_string(),
             sound_volume_pct: orchestrator_runtime::ui_sounds::clamp_volume_pct(self.sound_volume_pct),
@@ -953,6 +955,8 @@ impl AgentCockpitApp {
             theme_high_contrast: self.theme_high_contrast,
             theme_glass: self.theme_glass,
             theme_glass_opacity_pct: crate::theme::clamp_glass_opacity_pct(self.theme_glass_opacity_pct),
+            theme_warm_filter: self.theme_warm_filter,
+            theme_warm_filter_pct: orchestrator_runtime::app_settings::clamp_warm_filter_pct(self.theme_warm_filter_pct),
             theme_gpu_blur: self.theme_gpu_blur,
             theme_wallpaper_path: self
                 .theme_wallpaper_path

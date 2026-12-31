@@ -3,7 +3,7 @@
 use crate::readability::ui_px;
 use crate::theme::controls::{HEADER_CTRL_SIZE as HEADER_SIZE, ROW_GAP};
 
-use super::super::sidebar::{ACTION_PAD, BODY_INSET, ICON_GAP, ICON_PAD, NAV_ICON, ROW_H, sidebar_action};
+use super::super::sidebar::{ACTION_PAD, ACTION_SIZE, BODY_INSET, ICON_GAP, ICON_PAD, NAV_ICON, ROW_H, sidebar_action};
 use super::super::*;
 use super::{AttentionDotKind, SidebarRowItem};
 
@@ -27,48 +27,48 @@ impl AgentCockpitApp {
                 self.attention_header(*total, is_dark, cx)
             }
             SidebarRowItem::AttentionPendingApproval { count } => {
-                let warn_col = gpui::rgb_to_hsla(pal.warn);
+                let (icon, warn_col) = super::attention::attention_status_icon(
+                    AttentionDotKind::Approve,
+                    cx.theme().primary,
+                    pal,
+                );
+                let tip = crate::i18n::tr(lang, "Approve", "Permiso");
                 h_flex()
                     .id("attn-pending-approval-row")
                     .h(ui_px(ROW_H))
-                    .px_3()
+                    .pl_3()
+                    .pr(ui_px(ACTION_PAD))
                     .rounded_full()
                     .items_center()
                     .justify_between()
                     .gap_1p5()
                     .cursor_pointer()
                     .hover(move |s| s.bg(row_hover_bg))
+                    .tooltip(move |w, cx| make_wrapped_tooltip(tip.into(), w, cx))
                     .on_click(cx.listener(|this, _, _, cx| {
                         this.active_modal = None;
                         cx.notify();
                     }))
                     .child(
-                        h_flex()
+                        div()
                             .flex_1()
                             .min_w_0()
-                            .items_center()
-                            .gap_2()
-                            .child(div().size(ui_px(6.)).rounded_full().flex_shrink_0().bg(warn_col))
-                            .child(
-                                div()
-                                    .flex_1()
-                                    .min_w_0()
-                                    .truncate()
-                                    .text_size(ui_px(12.))
-                                    .font_weight(gpui::FontWeight::MEDIUM)
-                                    .text_color(fg_col)
-                                    .child(format!(
-                                        "{} ({count})",
-                                        crate::i18n::tr(lang, "Pending approval", "Aprobación pendiente")
-                                    )),
-                            ),
+                            .truncate()
+                            .text_size(ui_px(12.))
+                            .font_weight(gpui::FontWeight::MEDIUM)
+                            .text_color(fg_col)
+                            .child(format!(
+                                "{} ({count})",
+                                crate::i18n::tr(lang, "Pending approval", "Aprobación pendiente")
+                            )),
                     )
                     .child(
-                        super::attention::badge(
-                            crate::i18n::tr(lang, "Approve", "Permiso"),
-                            warn_col,
-                            is_dark,
-                        ),
+                        h_flex()
+                            .flex_shrink_0()
+                            .size(ui_px(ACTION_SIZE))
+                            .items_center()
+                            .justify_center()
+                            .child(Icon::new(icon).size(ui_px(12.)).text_color(warn_col)),
                     )
                     .into_any_element()
             }
@@ -81,13 +81,6 @@ impl AgentCockpitApp {
             } => {
                 let tid = *thread_id;
                 let a_ix = *index;
-                let alert_color = match kind {
-                    AttentionDotKind::Error => Some(gpui::rgb_to_hsla(pal.err)),
-                    AttentionDotKind::Approve | AttentionDotKind::Paused => {
-                        Some(gpui::rgb_to_hsla(pal.warn))
-                    }
-                    AttentionDotKind::Ready => None,
-                };
                 let dismiss = format!(
                     "{} · {title} · {tag}",
                     crate::i18n::tr(lang, "Dismiss alert", "Descartar aviso")
@@ -116,7 +109,7 @@ impl AgentCockpitApp {
                             .text_color(fg_col)
                             .child(title.clone()),
                     )
-                    .child(self.attention_status(a_ix, tid, dismiss, tag, alert_color, cx))
+                    .child(self.attention_status(a_ix, tid, dismiss, tag, *kind, cx))
                     .into_any_element()
             }
             SidebarRowItem::PinnedHeader => div()

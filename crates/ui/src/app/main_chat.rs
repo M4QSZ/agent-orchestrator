@@ -1222,7 +1222,7 @@ impl AgentCockpitApp {
         let pal = crate::theme::current_palette();
         let fg = cx.theme().foreground;
         let muted = cx.theme().muted_foreground;
-        let ok_col = gpui::rgb_to_hsla(pal.ok);
+        let ok_col = cx.theme().primary;
         let row_hover = pal.row_hover;
         let tid_s = tid.to_string();
         let is_archived = self

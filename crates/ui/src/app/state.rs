@@ -210,6 +210,8 @@ pub struct AgentCockpitApp {
     pub(in crate::app) theme_high_contrast: bool,
     pub(in crate::app) theme_glass: bool,
     pub(in crate::app) theme_glass_opacity_pct: u8,
+    pub(in crate::app) theme_warm_filter: bool,
+    pub(in crate::app) theme_warm_filter_pct: u8,
     pub(in crate::app) sound_enabled: bool,
     pub(in crate::app) sound_pack: orchestrator_runtime::ui_sounds::SoundPack,
     pub(in crate::app) sound_volume_pct: u8,

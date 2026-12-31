@@ -251,6 +251,7 @@ impl AgentCockpitApp {
         let mono_now = self.theme_monochrome_accent;
         let hc_now = self.theme_high_contrast;
         let glass_now = self.theme_glass;
+        let warm_now = self.theme_warm_filter;
         let glass_pct = crate::theme::clamp_glass_opacity_pct(self.theme_glass_opacity_pct);
         let glass_paused_by_game = glass_now && self.game_mode;
         let lang = self.ui_language;
@@ -262,6 +263,7 @@ impl AgentCockpitApp {
         let glass_label = crate::i18n::tr(lang, "Glass", "Vidrio");
         let mono_label = crate::i18n::tr(lang, "Monochrome", "Monocromático");
         let hc_label = crate::i18n::tr(lang, "High contrast", "Alto contraste");
+        let warm_label = crate::i18n::tr(lang, "Warm light filter", "Filtro luz cálida");
         let glass_sub: Option<SharedString> = if glass_now && hc_now {
             Some(crate::i18n::tr(lang, "Paused by high contrast", "Pausado por alto contraste").into())
         } else if glass_paused_by_game {
@@ -510,8 +512,39 @@ impl AgentCockpitApp {
                             .into_any_element(),
                         fg,
                         muted,
+                    ))
+                    .child(settings_row(
+                        warm_label,
+                        None,
+                        settings_switch("theme-warm-filter-toggle", warm_now, warm_label, is_dark)
+                            .tooltip(move |w, cx| {
+                                make_wrapped_tooltip(
+                                    crate::i18n::tr(
+                                        lang,
+                                        "Soft amber/yellow filter across the entire app to reduce blue light.",
+                                        "Filtro suave de luz amarilla en toda la app para reducir la luz azul.",
+                                    )
+                                    .into(),
+                                    w,
+                                    cx,
+                                )
+                            })
+                            .on_click(cx.listener(|this, _, _, cx| {
+                                this.set_warm_filter(
+                                    !this.theme_warm_filter,
+                                    this.theme_warm_filter_pct,
+                                    cx,
+                                );
+                            }))
+                            .into_any_element(),
+                        fg,
+                        muted,
                     )),
             );
+
+        if warm_now {
+            controls_card = controls_card.child(self.render_warm_filter_controls(is_dark, cx));
+        }
 
         if glass_now && !hc_now {
             controls_card = controls_card.child(
