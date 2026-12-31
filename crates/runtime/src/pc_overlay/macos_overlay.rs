@@ -646,36 +646,42 @@ pub fn sync_macos_overlay_on_main_thread() -> bool {
             unsafe { msg1_id(panel, c"orderOut:", null_mut()) };
         }
 
-        // 3. Top-center sleek floating status pill (rebuilt only when label or theme changes).
-        let pill_w = 320.0f64;
-        let pill_h = 34.0f64;
-        let pill_key = (st.action_label.clone(), st.theme_accent_hex, st.theme_is_dark);
-        let pill_cg_x = (main_w - pill_w) * 0.5;
-        let pill_cg_y = 44.0; // Sits gracefully below the macOS menu bar & notch.
-        let (px, py, pw, ph) = cg_to_appkit_rect(pill_cg_x, pill_cg_y, pill_w, pill_h, main_h);
-        let pill_frame = CGRect::new(px, py, pw, ph);
-
-        unsafe {
-            let need_rebuild = ov.pill_panel.is_none() || ov.last_pill_key != pill_key;
-            if ov.pill_panel.is_none() {
-                ov.pill_panel = create_clickthrough_panel(pill_frame, 1001);
-            }
+        // 3. Top-center sleek floating status pill (suppressed in Dive In when Pet HUD is active).
+        if st.dive_in_pet_hud {
             if let Some(panel) = ov.pill_panel {
-                if need_rebuild {
-                    set_panel_frame(panel, pill_frame);
-                    if let Some(view) = create_hud_pill_view(
-                        pill_w,
-                        pill_h,
-                        &st.action_label,
-                        st.theme_accent_hex,
-                        st.theme_is_dark,
-                    ) {
-                        msg1_id(panel, c"setContentView:", view);
-                        msg0_void(view, c"release");
-                    }
-                    ov.last_pill_key = pill_key;
+                unsafe { msg1_id(panel, c"orderOut:", null_mut()) };
+            }
+        } else {
+            let pill_w = 320.0f64;
+            let pill_h = 34.0f64;
+            let pill_key = (st.action_label.clone(), st.theme_accent_hex, st.theme_is_dark);
+            let pill_cg_x = (main_w - pill_w) * 0.5;
+            let pill_cg_y = 44.0; // Sits gracefully below the macOS menu bar & notch.
+            let (px, py, pw, ph) = cg_to_appkit_rect(pill_cg_x, pill_cg_y, pill_w, pill_h, main_h);
+            let pill_frame = CGRect::new(px, py, pw, ph);
+
+            unsafe {
+                let need_rebuild = ov.pill_panel.is_none() || ov.last_pill_key != pill_key;
+                if ov.pill_panel.is_none() {
+                    ov.pill_panel = create_clickthrough_panel(pill_frame, 1001);
                 }
-                msg0_void(panel, c"orderFrontRegardless");
+                if let Some(panel) = ov.pill_panel {
+                    if need_rebuild {
+                        set_panel_frame(panel, pill_frame);
+                        if let Some(view) = create_hud_pill_view(
+                            pill_w,
+                            pill_h,
+                            &st.action_label,
+                            st.theme_accent_hex,
+                            st.theme_is_dark,
+                        ) {
+                            msg1_id(panel, c"setContentView:", view);
+                            msg0_void(view, c"release");
+                        }
+                        ov.last_pill_key = pill_key;
+                    }
+                    msg0_void(panel, c"orderFrontRegardless");
+                }
             }
         }
 

@@ -9,14 +9,14 @@ mod art;
 pub(super) mod chat_manager;
 #[cfg(any(test, target_os = "linux"))]
 pub(super) mod embedded;
-mod native;
+pub(super) mod native;
 pub(super) mod nest_view;
 mod placement;
 pub(super) mod portal;
 pub(super) mod presets;
 mod stage;
 pub(super) mod status;
-pub(super) use art::{beta_raster, has_art, icon, picker, simple, tracking_with_pose};
+pub(super) use art::{Playback as PetPlayback, beta_raster, clip as pet_clip, has_art, icon, picker, simple, tracking_with_pose};
 pub(super) use nest_view::{NestRenderConfig, render_pet_nest};
 pub(super) use status::live_state;
 

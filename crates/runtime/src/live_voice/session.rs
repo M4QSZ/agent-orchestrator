@@ -19,6 +19,7 @@ use super::tools::{RecentReflexCache, spawn_live_tool};
 use super::{
     LiveVoiceBackend, LiveVoiceCommand, LiveVoiceConfig, LiveVoiceContext, LiveVoiceEvent,
     LiveVoiceMode, LiveVoiceState, local_offline, openai_realtime, resolve_api_key,
+    tiny_asr_session,
 };
 
 static RUSTLS_INIT: Once = Once::new();
@@ -64,13 +65,16 @@ pub fn start_session(
         crate::pc_overlay::clear_pc_control_abort();
     }
 
-    let openai_key = if cfg.backend == LiveVoiceBackend::OpenAiRealtime {
+    let use_tiny_asr = cfg.backend == LiveVoiceBackend::TinyAsr
+        || (ctx.pc_control_enabled && cfg.dive_in_use_tiny_asr);
+
+    let openai_key = if !use_tiny_asr && cfg.backend == LiveVoiceBackend::OpenAiRealtime {
         Some(openai_realtime::resolve_openai_key(&cfg)?)
     } else {
         None
     };
 
-    let (byok_key, managed_lic) = if cfg.backend == LiveVoiceBackend::GeminiLive {
+    let (byok_key, managed_lic) = if !use_tiny_asr && cfg.backend == LiveVoiceBackend::GeminiLive {
         let byok = resolve_api_key(&cfg).ok().map(|(k, _)| k);
         let lic = crate::license::load_license();
         let managed = if lic.can_use_managed_voice() { Some(lic) } else { None };
@@ -100,6 +104,10 @@ pub fn start_session(
                 let _ = ev_tx.send(LiveVoiceEvent::StateChanged(LiveVoiceState::Error));
                 return;
             };
+            if use_tiny_asr {
+                rt.block_on(tiny_asr_session::run_tiny_asr_session(cfg, ctx, cmd_rx, ev_tx));
+                return;
+            }
             match cfg.backend {
                 LiveVoiceBackend::GeminiLive => {
                     rt.block_on(run_session_loop(cfg, byok_key, managed_lic, ctx, cmd_rx, ev_tx));
@@ -110,6 +118,9 @@ pub fn start_session(
                 }
                 LiveVoiceBackend::LocalOffline => {
                     rt.block_on(local_offline::run_local_offline_session(cfg, ctx, cmd_rx, ev_tx));
+                }
+                LiveVoiceBackend::TinyAsr => {
+                    rt.block_on(tiny_asr_session::run_tiny_asr_session(cfg, ctx, cmd_rx, ev_tx));
                 }
             }
         })
@@ -123,6 +134,7 @@ impl Drop for OverlayCleanupGuard {
     fn drop(&mut self) {
         crate::pc_overlay::set_voice_cursor_pulse(false);
         if self.0 {
+            crate::pc_overlay::set_dive_in_pet_hud(false);
             crate::pc_overlay::notify_stop_pc_control(false);
         }
     }
@@ -171,8 +183,16 @@ async fn run_session_loop(
     let (mic_tx, mic_rx) = flume::bounded::<Vec<u8>>(64);
     let initial_mic_on = initial_ctx.auto_open_mic || cfg.mode == LiveVoiceMode::Continuous;
     let initial_dive_silent = initial_ctx.pc_control_enabled && cfg.dive_in_silent;
+    if initial_ctx.pc_control_enabled {
+        crate::pc_overlay::set_dive_in_pet_hud(true);
+    }
     let _overlay_cleanup = OverlayCleanupGuard(initial_ctx.pc_control_enabled);
-    let audio = match AudioEngine::start(mic_tx, initial_mic_on, cfg.speaker_echo_guard) {
+    let audio = match AudioEngine::start_with_options(
+        mic_tx,
+        initial_mic_on,
+        cfg.speaker_echo_guard,
+        initial_dive_silent,
+    ) {
         Ok(engine) => {
             if initial_dive_silent {
                 engine.set_speaker_muted(true);

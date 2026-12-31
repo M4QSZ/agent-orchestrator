@@ -53,6 +53,8 @@ pub(super) async fn run_single_ws(
     let mut pending_route_deadline: Option<tokio::time::Instant> = None;
     let mut vision_tick = tokio::time::interval(Duration::from_millis(2200));
     vision_tick.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
+    let mut rms_tick = tokio::time::interval(Duration::from_millis(80));
+    rms_tick.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
     let vision_capture_in_flight = Arc::new(AtomicBool::new(false));
 
     loop {
@@ -306,6 +308,10 @@ pub(super) async fn run_single_ws(
                     }
                 }
             }
+            _ = rms_tick.tick(), if setup_complete => {
+                let level = if *mic_active { audio.rms_level() } else { 0.0 };
+                let _ = ev_tx.send(LiveVoiceEvent::AudioLevel(level));
+            }
             incoming = ws_rx.next() => {
                 let raw_text = match incoming {
                     Some(Ok(Message::Text(txt))) => txt.to_string(),
@@ -313,13 +319,28 @@ pub(super) async fn run_single_ws(
                     Some(Ok(Message::Ping(p))) => { let _ = ws_tx.send(Message::Pong(p)).await; continue; }
                     Some(Ok(Message::Close(f))) => {
                         let r = format_ws_close_frame(f.as_ref());
-                        return if resumption_handle.is_some() { ConnOutcome::Reconnect(r) } else { ConnOutcome::Fatal(format!("Sesión cerrada por Gemini Live: {r}")) };
+                        let is_auth_err = r.contains("API key") || r.contains("1008") && !setup_complete || r.contains("401") || r.contains("403");
+                        return if !is_auth_err && (setup_complete || resumption_handle.is_some()) {
+                            ConnOutcome::Reconnect(r)
+                        } else {
+                            ConnOutcome::Fatal(format!("Sesión cerrada por Gemini Live: {r}"))
+                        };
                     }
                     Some(Ok(_)) => continue,
                     Some(Err(e)) => {
-                        return if resumption_handle.is_some() { ConnOutcome::Reconnect(format!("red: {e}")) } else { ConnOutcome::Fatal(format!("Error WebSocket Gemini Live: {e}")) };
+                        return if setup_complete || resumption_handle.is_some() {
+                            ConnOutcome::Reconnect(format!("red: {e}"))
+                        } else {
+                            ConnOutcome::Fatal(format!("Error WebSocket Gemini Live: {e}"))
+                        };
                     }
-                    None => return if resumption_handle.is_some() { ConnOutcome::Reconnect("fin de stream".into()) } else { ConnOutcome::Stopped },
+                    None => {
+                        return if setup_complete || resumption_handle.is_some() {
+                            ConnOutcome::Reconnect("fin de stream".into())
+                        } else {
+                            ConnOutcome::Stopped
+                        };
+                    }
                 };
 
                 for dir in parse_server_message(&raw_text) {
@@ -401,22 +422,22 @@ pub(super) async fn run_single_ws(
                             let _ = ev_tx.send(LiveVoiceEvent::StateChanged(LiveVoiceState::Listening));
                         }
                         ServerDirective::TurnComplete => {
-                            if dive_in_at_setup && cfg.dive_in_delegate_to_agent {
-                                flush_pending_dive_route(
-                                    &current_turn_input,
-                                    &mut turn_agent_routed,
-                                    turn_reflex_fired,
-                                    cfg,
-                                    shared_ctx,
-                                    ev_tx,
-                                );
-                            }
-                            current_turn_input.clear();
-                            turn_reflex_fired = false;
-                            turn_agent_routed = false;
-                            pending_reflex_deadline = None;
-                            pending_route_deadline = None;
                             if active_tools == 0 {
+                                if dive_in_at_setup && cfg.dive_in_delegate_to_agent {
+                                    flush_pending_dive_route(
+                                        &current_turn_input,
+                                        &mut turn_agent_routed,
+                                        turn_reflex_fired,
+                                        cfg,
+                                        shared_ctx,
+                                        ev_tx,
+                                    );
+                                }
+                                current_turn_input.clear();
+                                turn_reflex_fired = false;
+                                turn_agent_routed = false;
+                                pending_reflex_deadline = None;
+                                pending_route_deadline = None;
                                 let _ = ev_tx.send(LiveVoiceEvent::StateChanged(LiveVoiceState::Listening));
                             }
                         }

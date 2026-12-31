@@ -26,6 +26,8 @@ pub mod suite_prefs;
 pub mod system_audio;
 pub mod ui_sounds;
 pub mod voice;
+pub mod voice_playback;
+pub mod tiny_asr;
 pub mod live_voice;
 pub mod license;
 pub mod workspace_state;

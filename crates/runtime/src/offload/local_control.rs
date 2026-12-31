@@ -61,6 +61,9 @@ pub struct LocalDispatchRequest {
     pub profile: Option<PermissionProfile>,
     #[serde(default)]
     pub focus: bool,
+    /// `true` para comandos de Modo Dive In iniciados localmente por el usuario (conserva acceso `pc_*`).
+    #[serde(default)]
+    pub dive_in: bool,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub owner_bot_thread: Option<AgentId>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -107,8 +110,20 @@ pub fn dispatch_local(
     profile: Option<PermissionProfile>,
     focus: bool,
 ) -> Result<Value, String> {
-    dispatch_local_with_owner(
-        prompt, project, thread_id, title, model, effort, profile, focus, None, None,
+    dispatch_local_inner(
+        prompt, project, thread_id, title, model, effort, profile, focus, false, None, None,
+    )
+}
+
+/// Encola un comando de Modo Dive In originado localmente por el usuario (sin marcar el turno como remoto).
+pub fn dispatch_local_dive_in(
+    prompt: &str,
+    project: Option<&str>,
+    thread_id: Option<&str>,
+    focus: bool,
+) -> Result<Value, String> {
+    dispatch_local_inner(
+        prompt, project, thread_id, None, None, None, None, focus, true, None, None,
     )
 }
 
@@ -124,6 +139,25 @@ pub fn dispatch_local_with_owner(
     effort: Option<&str>,
     profile: Option<PermissionProfile>,
     focus: bool,
+    owner_bot_thread: Option<AgentId>,
+    batch_id: Option<String>,
+) -> Result<Value, String> {
+    dispatch_local_inner(
+        prompt, project, thread_id, title, model, effort, profile, focus, false, owner_bot_thread, batch_id,
+    )
+}
+
+#[allow(clippy::too_many_arguments)]
+fn dispatch_local_inner(
+    prompt: &str,
+    project: Option<&str>,
+    thread_id: Option<&str>,
+    title: Option<&str>,
+    model: Option<&str>,
+    effort: Option<&str>,
+    profile: Option<PermissionProfile>,
+    focus: bool,
+    dive_in: bool,
     owner_bot_thread: Option<AgentId>,
     batch_id: Option<String>,
 ) -> Result<Value, String> {
@@ -145,8 +179,9 @@ pub fn dispatch_local_with_owner(
         title: clean_opt(title),
         model: clean_opt(model),
         effort: clean_opt(effort),
-        profile: profile.or(Some(PermissionProfile::AcceptEdits)),
+        profile: if dive_in { profile } else { profile.or(Some(PermissionProfile::AcceptEdits)) },
         focus,
+        dive_in,
         owner_bot_thread,
         batch_id: batch_id.clone(),
         created_at_ms: now_ms(),
@@ -233,6 +268,7 @@ pub fn steer_local(
         effort: None,
         profile: None,
         focus: false,
+        dive_in: false,
         owner_bot_thread,
         batch_id: None,
         created_at_ms: now_ms(),
@@ -266,6 +302,7 @@ pub fn stop_local(
         effort: None,
         profile: None,
         focus: false,
+        dive_in: false,
         owner_bot_thread,
         batch_id: None,
         created_at_ms: now_ms(),

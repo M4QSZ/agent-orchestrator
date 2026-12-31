@@ -9,9 +9,15 @@ pub(super) fn setup(window: &mut Window) {
     window.set_background_appearance(WindowBackgroundAppearance::Transparent);
     os::setup(window);
 }
+/// Configures a transparent always-on-top HUD window excluded from screen capture & focus theft.
+pub(in crate::app) fn setup_hud(window: &mut Window) {
+    window.set_background_appearance(WindowBackgroundAppearance::Transparent);
+    os::setup(window);
+    os::setup_hud_extra(window);
+}
 // Verify stacking on an existing pet clock, never make the pet key or
 // reorder it every frame. X11 delegates stacking to its EWMH window manager.
-pub(super) fn maintain(window: &Window) {
+pub(in crate::app) fn maintain(window: &Window) {
     os::maintain(window);
 }
 pub(super) fn place(window: &mut Window, rect: Bounds<Pixels>, cx: &gpui::App) {
@@ -102,6 +108,13 @@ mod os {
             send!(p,c"setCollectionBehavior:",(),1|64|256=>usize);
             let clear = send!(objc_getClass(c"NSColor".as_ptr()), c"clearColor", Id);
             send!(p,c"setBackgroundColor:",(),clear=>Id);
+        }
+    }
+    pub fn setup_hud_extra(w: &Window) {
+        let Some(p) = panel(w) else { return };
+        unsafe {
+            // NSWindowSharingNone = 0 -> exclude Dive In HUD from screenshots/ScreenCaptureKit.
+            send!(p, c"setSharingType:", (), 0usize => usize);
         }
     }
     pub fn maintain(w: &Window) {
@@ -231,6 +244,7 @@ mod os {
         fn GetWindowRect(h: isize, r: *mut Rect) -> i32;
         fn GetWindowLongW(h: isize, index: i32) -> i32;
         fn SetWindowLongW(h: isize, index: i32, value: i32) -> i32;
+        fn SetWindowDisplayAffinity(h: isize, affinity: u32) -> i32;
         fn SetWindowPos(
             h: isize,
             after: isize,
@@ -266,6 +280,16 @@ mod os {
             let style = GetWindowLongW(h, -16);
             SetWindowLongW(h, -16, (style & !0x00cf0000) | i32::MIN);
             SetWindowLongW(h, -20, (GetWindowLongW(h, -20) & !0x40000) | 0x80);
+            SetWindowPos(h, -1, 0, 0, 0, 0, 0x33);
+        }
+    }
+    pub fn setup_hud_extra(w: &Window) {
+        let Some(h) = hwnd(w) else { return };
+        unsafe {
+            // WS_EX_NOACTIVATE (0x0800_0000) prevents stealing focus; WDA_EXCLUDEFROMCAPTURE (0x11) hides from screenshots.
+            let ex = GetWindowLongW(h, -20);
+            SetWindowLongW(h, -20, ex | 0x0800_0000 | 0x80 | 0x8);
+            let _ = SetWindowDisplayAffinity(h, 0x0000_0011);
             SetWindowPos(h, -1, 0, 0, 0, 0, 0x33);
         }
     }
@@ -401,6 +425,8 @@ mod os {
     pub fn setup(w: &Window) {
         maintain(w);
     }
+
+    pub fn setup_hud_extra(_w: &Window) {}
 
     pub fn maintain(w: &Window) {
         use x11rb::{connection::Connection, protocol::xproto::*};

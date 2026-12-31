@@ -50,7 +50,8 @@ pub use state::{
     mark_synthetic_input_window, note_user_pointer_activity, notify_stop_pc_control,
     pause_pc_control_by_user, register_cockpit_window, resume_pc_control, sd_round_rect,
     set_annotation, set_cursor_preferences, set_cursor_target, set_guide_only, set_speed_preset,
-    set_theme_colors, set_voice_cursor_pulse, trigger_cursor_demo, wait_if_user_yielding,
+    set_theme_colors, set_voice_cursor_pulse, set_dive_in_pet_hud, trigger_cursor_demo,
+    wait_if_user_yielding,
 };
 
 /// Synchronizes the native desktop cursor/HUD overlay on the UI main thread (macOS & Linux).

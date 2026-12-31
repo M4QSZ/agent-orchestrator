@@ -85,6 +85,7 @@ fn local_dispatch_rejects_empty_prompt_and_serializes_request() {
         effort: Some("high".into()),
         profile: Some(orchestrator_core::PermissionProfile::AcceptEdits),
         focus: true,
+        dive_in: false,
         owner_bot_thread: Some(bot_id),
         batch_id: Some("batch-1".into()),
         created_at_ms: 12345,

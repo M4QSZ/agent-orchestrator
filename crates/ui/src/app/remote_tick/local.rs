@@ -147,7 +147,13 @@ impl AgentCockpitApp {
                 self.save_workspace_snapshot();
             } else {
                 let kind = model.kind;
-                self.remote_profile = req.profile.or(Some(PermissionProfile::AcceptEdits));
+                let hint = if req.dive_in {
+                    self.remote_profile = None;
+                    Some("Dive In · Voz".into())
+                } else {
+                    self.remote_profile = req.profile.or(Some(PermissionProfile::AcceptEdits));
+                    Some("Chat local (agente)".into())
+                };
                 self.dispatch_turn_in_thread(
                     Some(req.thread_id),
                     req.prompt,
@@ -156,7 +162,7 @@ impl AgentCockpitApp {
                     kind_slot(kind),
                     Vec::new(),
                     effort,
-                    Some("Chat local (agente)".into()),
+                    hint,
                     cx,
                 );
                 self.remote_profile = None;

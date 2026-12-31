@@ -96,7 +96,12 @@ unsafe fn update_and_show_cursor(phase: f32) {
 }
 
 unsafe fn update_and_show_pill(pill: isize, screen_w: i32, phase: f32, ensure_topmost: bool) {
+    let st = STATE_CACHE.with_borrow_mut(load_state_cached);
     unsafe {
+        if st.dive_in_pet_hud {
+            ShowWindow(pill, SW_HIDE);
+            return;
+        }
         let label = current_action_label();
         let hovered = PILL_HOVERED.load(Ordering::Acquire);
         PILL_SURFACE.with(|cell| {
@@ -213,13 +218,18 @@ unsafe extern "system" fn glow_wnd_proc(
                     });
                     let pill = PILL_HWND.load(Ordering::Acquire);
                     if pill != 0 {
-                        let label = current_action_label();
-                        let hovered = PILL_HOVERED.load(Ordering::Acquire);
-                        PILL_SURFACE.with(|cell| {
-                            if let Some(ps) = cell.borrow_mut().as_mut() {
-                                ps.paint_frame(pill, phase, hovered, &label);
-                            }
-                        });
+                        let st = STATE_CACHE.with_borrow_mut(load_state_cached);
+                        if st.dive_in_pet_hud {
+                            ShowWindow(pill, SW_HIDE);
+                        } else {
+                            let label = current_action_label();
+                            let hovered = PILL_HOVERED.load(Ordering::Acquire);
+                            PILL_SURFACE.with(|cell| {
+                                if let Some(ps) = cell.borrow_mut().as_mut() {
+                                    ps.paint_frame(pill, phase, hovered, &label);
+                                }
+                            });
+                        }
                     }
                     update_and_show_target(phase);
                     update_and_show_cursor(phase);

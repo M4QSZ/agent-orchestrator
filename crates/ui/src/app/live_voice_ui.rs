@@ -15,6 +15,20 @@ pub(in crate::app) const SPEAKER_ON_SVG: &[u8] = crate::duotone_icons::SPEAKER_O
 
 pub(in crate::app) const SPEAKER_OFF_SVG: &[u8] = crate::duotone_icons::SPEAKER_OFF_DUOTONE_SVG;
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(in crate::app) enum DiveFeedKind {
+    UserSpeech,
+    Dispatched,
+    Status,
+    Error,
+}
+
+#[derive(Debug, Clone)]
+pub(in crate::app) struct DiveFeedEntry {
+    pub kind: DiveFeedKind,
+    pub text: String,
+}
+
 pub(in crate::app) struct LiveVoiceUiState {
     pub config: LiveVoiceConfig,
     pub state: LiveVoiceState,
@@ -34,6 +48,10 @@ pub(in crate::app) struct LiveVoiceUiState {
     pub handle: Option<LiveVoiceHandle>,
     pub event_task: Option<Task<()>>,
     pub timer_task: Option<Task<()>>,
+    pub input_partial: String,
+    pub audio_level: f32,
+    pub dive_feed: std::collections::VecDeque<DiveFeedEntry>,
+    pub dive_hud_window: Option<gpui::AnyWindowHandle>,
     pub input_transcript: String,
     pub output_transcript: String,
     pub input_turn_done: bool,
@@ -113,6 +131,10 @@ impl LiveVoiceUiState {
             handle: None,
             event_task: None,
             timer_task: None,
+            input_partial: String::new(),
+            audio_level: 0.0,
+            dive_feed: std::collections::VecDeque::with_capacity(8),
+            dive_hud_window: None,
             input_transcript: String::new(),
             output_transcript: String::new(),
             input_turn_done: false,
@@ -127,6 +149,20 @@ impl LiveVoiceUiState {
             whisper_model_input,
             blackout_apps_input,
         }
+    }
+
+    pub fn push_dive_feed(&mut self, kind: DiveFeedKind, text: impl Into<String>) {
+        let clean = text.into().trim().to_string();
+        if clean.is_empty() {
+            return;
+        }
+        if self.dive_feed.back().is_some_and(|last| last.kind == kind && last.text == clean) {
+            return;
+        }
+        if self.dive_feed.len() >= 6 {
+            self.dive_feed.pop_front();
+        }
+        self.dive_feed.push_back(DiveFeedEntry { kind, text: clean });
     }
 
     pub fn is_active(&self) -> bool {
@@ -167,7 +203,7 @@ impl AgentCockpitApp {
             self.stop_live_voice(cx);
             return false;
         }
-        if !live_voice::has_voice_credentials(&self.live_voice.config) {
+        if !live_voice::has_dive_in_credentials(&self.live_voice.config) {
             let (en, es) = live_voice::missing_credentials_notice(&self.live_voice.config);
             self.live_voice.pending_dive_in = false;
             self.live_voice.pending_pinned_thread = pinned_thread;
@@ -192,7 +228,7 @@ impl AgentCockpitApp {
             self.stop_live_voice(cx);
             return false;
         }
-        if !live_voice::has_voice_credentials(&self.live_voice.config) {
+        if !live_voice::has_dive_in_credentials(&self.live_voice.config) {
             let (en, es) = live_voice::missing_credentials_notice(&self.live_voice.config);
             self.live_voice.pending_dive_in = true;
             self.live_voice.pending_pinned_thread = pinned_thread;
@@ -268,11 +304,18 @@ impl AgentCockpitApp {
                 if matches!(self.active_modal, Some(ActiveModal::LiveVoice | ActiveModal::ComputerControl)) {
                     self.active_modal = None;
                 }
+                self.live_voice.input_partial.clear();
+                self.live_voice.audio_level = 0.0;
+                self.live_voice.dive_feed.clear();
                 self.live_voice.input_transcript.clear();
                 self.live_voice.output_transcript.clear();
                 self.live_voice.input_turn_done = false;
                 self.live_voice.output_turn_done = false;
                 self.live_voice.handle = Some(handle);
+                if dive_in {
+                    orchestrator_runtime::pc_overlay::set_dive_in_pet_hud(true);
+                    self.open_dive_in_hud(cx);
+                }
                 orchestrator_runtime::ui_sounds::play(
                     orchestrator_runtime::ui_sounds::SoundCue::LiveVoiceStart,
                 );
@@ -332,6 +375,8 @@ impl AgentCockpitApp {
             h.stop();
         }
         if was_dive_in {
+            self.close_dive_in_hud(cx);
+            orchestrator_runtime::pc_overlay::set_dive_in_pet_hud(false);
             orchestrator_runtime::pc_overlay::notify_stop_pc_control(false);
         }
         orchestrator_runtime::ui_sounds::set_suppressed(false);
@@ -345,6 +390,9 @@ impl AgentCockpitApp {
         self.live_voice.started_at = None;
         self.live_voice.mic_active = false;
         self.live_voice.speaker_muted = false;
+        self.live_voice.input_partial.clear();
+        self.live_voice.audio_level = 0.0;
+        self.live_voice.dive_feed.clear();
         self.live_voice.input_turn_done = false;
         self.live_voice.output_turn_done = false;
         self.live_voice.state = LiveVoiceState::Disconnected;
@@ -376,6 +424,10 @@ impl AgentCockpitApp {
                 if matches!(st, LiveVoiceState::Disconnected) {
                     orchestrator_runtime::ui_sounds::set_suppressed(false);
                     self.live_voice.session_ended = self.live_voice.handle.is_some();
+                    if self.live_voice.dive_in_active {
+                        self.close_dive_in_hud(cx);
+                        orchestrator_runtime::pc_overlay::set_dive_in_pet_hud(false);
+                    }
                     self.live_voice.dive_in_active = false;
                     self.live_voice.pinned_thread = None;
                     self.live_voice.handle = None;
@@ -383,15 +435,37 @@ impl AgentCockpitApp {
                     self.live_voice.started_at = None;
                     self.live_voice.mic_active = false;
                     self.live_voice.speaker_muted = false;
+                    self.live_voice.input_partial.clear();
+                    self.live_voice.audio_level = 0.0;
+                }
+            }
+            LiveVoiceEvent::InputPartial(partial) => {
+                self.live_voice.input_partial = partial;
+            }
+            LiveVoiceEvent::AudioLevel(level) => {
+                if (self.live_voice.audio_level - level).abs() < 0.015 {
+                    return;
+                }
+                self.live_voice.audio_level = level;
+            }
+            LiveVoiceEvent::ModelDownloadProgress { file, pct } => {
+                let msg = format!("TinyASR · {file} ({pct}%)");
+                self.live_voice.notice = Some(msg.clone());
+                if pct == 0 || pct == 100 || pct % 25 == 0 {
+                    self.live_voice.push_dive_feed(DiveFeedKind::Status, msg);
                 }
             }
             LiveVoiceEvent::InputTranscript(txt) => {
+                self.live_voice.input_partial.clear();
                 if self.live_voice.input_turn_done {
                     self.live_voice.input_transcript.clear();
                     self.live_voice.input_turn_done = false;
                 }
                 self.live_voice.input_transcript =
                     append_live_transcript(&self.live_voice.input_transcript, &txt, 400);
+                if self.live_voice.dive_in_active {
+                    self.live_voice.push_dive_feed(DiveFeedKind::UserSpeech, txt);
+                }
             }
             LiveVoiceEvent::OutputTranscript(txt) => {
                 if self.live_voice.output_turn_done {
@@ -405,6 +479,7 @@ impl AgentCockpitApp {
                 if tool == "dive_in_agent" {
                     self.tick_local_dispatch(cx);
                     self.sync_live_voice_context(cx);
+                    self.live_voice.push_dive_feed(DiveFeedKind::Dispatched, summary.clone());
                     self.live_voice.notice = Some(crate::i18n::format_text!(
                         "Dive In → Agent: {summary}",
                         "Dive In → Agente: {summary}"
@@ -412,6 +487,7 @@ impl AgentCockpitApp {
                 } else if tool == "dispatch_to_cockpit" {
                     self.tick_local_dispatch(cx);
                     self.sync_live_voice_context(cx);
+                    self.live_voice.push_dive_feed(DiveFeedKind::Dispatched, summary.clone());
                     self.live_voice.notice = Some(crate::i18n::format_text!(
                         "Sent to chat: {summary}",
                         "Enviado al chat: {summary}"
@@ -422,15 +498,25 @@ impl AgentCockpitApp {
                         "Leyendo chat: {summary}"
                     ));
                 } else {
+                    self.live_voice.push_dive_feed(DiveFeedKind::Dispatched, summary.clone());
                     self.live_voice.notice = Some(crate::i18n::format_text!(
                         "Dive In: {summary}",
                         "Dive In: {summary}"
                     ));
                 }
             }
-            LiveVoiceEvent::Notice(msg) => self.live_voice.notice = Some(msg),
+            LiveVoiceEvent::Notice(msg) => {
+                if self.live_voice.dive_in_active {
+                    self.live_voice.push_dive_feed(DiveFeedKind::Status, msg.clone());
+                }
+                self.live_voice.notice = Some(msg);
+            }
             LiveVoiceEvent::Error(err) => {
                 orchestrator_runtime::ui_sounds::set_suppressed(false);
+                if self.live_voice.dive_in_active {
+                    self.close_dive_in_hud(cx);
+                    orchestrator_runtime::pc_overlay::set_dive_in_pet_hud(false);
+                }
                 self.live_voice.dive_in_active = false;
                 self.live_voice.pinned_thread = None;
                 self.live_voice.error = Some(err);
@@ -439,6 +525,8 @@ impl AgentCockpitApp {
                 self.live_voice.started_at = None;
                 self.live_voice.mic_active = false;
                 self.live_voice.speaker_muted = false;
+                self.live_voice.input_partial.clear();
+                self.live_voice.audio_level = 0.0;
                 self.live_voice.state = LiveVoiceState::Error;
             }
         }

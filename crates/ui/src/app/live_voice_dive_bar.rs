@@ -10,6 +10,7 @@ pub(super) fn backend_display_name(backend: LiveVoiceBackend, lang: crate::i18n:
         LiveVoiceBackend::GeminiLive => "Gemini Live",
         LiveVoiceBackend::OpenAiRealtime => "OpenAI Realtime",
         LiveVoiceBackend::LocalOffline => crate::i18n::tr(lang, "Local Offline", "Local Offline"),
+        LiveVoiceBackend::TinyAsr => "TinyASR (ES+EN $0)",
     }
 }
 

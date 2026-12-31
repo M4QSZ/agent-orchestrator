@@ -105,7 +105,7 @@ pub(crate) fn has_art(id: &str) -> bool {
     simple::Simple::parse(id).is_some() || beta_raster::BetaDesign::parse(id).is_some()
 }
 
-pub(super) fn clip(
+pub(in crate::app) fn clip(
     id: &str,
     action: &'static str,
     mono: bool,

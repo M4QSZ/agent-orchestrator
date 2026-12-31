@@ -30,8 +30,8 @@ pub use dispatch::{dispatch_to_peer, dispatch_to_peer_ex};
 pub use inspector::{digest_local_chats, inspect_local_chats, inspect_remote_chats, watch_chat};
 pub use local_control::{
     LocalBatchItem, LocalChatAction, LocalDispatchRequest, MAX_LOCAL_BATCH_ITEMS, dispatch_local,
-    dispatch_local_batch, dispatch_local_with_owner, drain_local_dispatches, local_dispatch_dir,
-    steer_local, stop_local,
+    dispatch_local_batch, dispatch_local_dive_in, dispatch_local_with_owner,
+    drain_local_dispatches, local_dispatch_dir, steer_local, stop_local,
 };
 
 const GAME_MODE_FILE: &str = "game_mode.json";

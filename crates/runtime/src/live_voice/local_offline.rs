@@ -51,7 +51,8 @@ pub fn encode_pcm16_16k_wav(pcm: &[u8]) -> Vec<u8> {
     wav
 }
 
-/// Runs local `whisper-cli` (whisper.cpp) on a temporary 16 kHz WAV file with zero console flash.
+/// Transcribe audio PCM 16 kHz local: usa TinyASR embebido por defecto (ES+EN `$0`) y
+/// recurre a `whisper-cli` solo si el usuario configuró un modelo `.bin` externo o TinyASR falló.
 pub fn transcribe_with_local_whisper(
     whisper_bin: &str,
     whisper_model: &str,
@@ -59,6 +60,15 @@ pub fn transcribe_with_local_whisper(
 ) -> Result<String, String> {
     if pcm16_16k.len() < 3_200 {
         return Ok(String::new());
+    }
+    if whisper_model.trim().is_empty()
+        && let Ok(text) = crate::tiny_asr::transcribe_pcm16_16k(
+            pcm16_16k,
+            crate::tiny_asr::TinyAsrLanguage::AutoEsEn,
+            true,
+        )
+    {
+        return Ok(text);
     }
     let bin = nonempty(whisper_bin, "whisper-cli");
     let tmp = tempfile::NamedTempFile::with_suffix(".wav").map_err(|e| e.to_string())?;
@@ -200,7 +210,20 @@ pub(super) async fn run_local_offline_session(
     let (mic_tx, mic_rx) = flume::bounded(64);
     let initial_mic_on = initial_ctx.auto_open_mic || cfg.mode == LiveVoiceMode::Continuous;
     let initial_dive = initial_ctx.pc_control_enabled;
-    let audio = AudioEngine::start(mic_tx, initial_mic_on, cfg.speaker_echo_guard).ok();
+    if initial_dive {
+        pc_overlay::set_dive_in_pet_hud(true);
+    }
+    let audio = match AudioEngine::start_with_options(mic_tx, initial_mic_on, cfg.speaker_echo_guard, true) {
+        Ok(a) => Some(a),
+        Err(err) => {
+            let _ = ev_tx.send(LiveVoiceEvent::Error(format!("Micrófono no disponible: {err}")));
+            let _ = ev_tx.send(LiveVoiceEvent::StateChanged(LiveVoiceState::Error));
+            if initial_dive {
+                pc_overlay::set_dive_in_pet_hud(false);
+            }
+            return;
+        }
+    };
     let shared_ctx = Arc::new(Mutex::new(initial_ctx));
     let cache = Arc::new(RecentReflexCache::new());
     let mut mic_active = initial_mic_on;
@@ -327,6 +350,7 @@ pub(super) async fn run_local_offline_session(
     }
     pc_overlay::set_voice_cursor_pulse(false);
     if initial_dive {
+        pc_overlay::set_dive_in_pet_hud(false);
         pc_overlay::notify_stop_pc_control(false);
     }
     let _ = ev_tx.send(LiveVoiceEvent::StateChanged(LiveVoiceState::Disconnected));

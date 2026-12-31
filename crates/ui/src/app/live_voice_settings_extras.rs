@@ -28,7 +28,7 @@ impl AgentCockpitApp {
             LiveVoiceBackend::OpenAiRealtime => {
                 live_voice::openai_realtime::resolve_openai_key(&self.live_voice.config).is_ok()
             }
-            LiveVoiceBackend::LocalOffline => true,
+            LiveVoiceBackend::LocalOffline | LiveVoiceBackend::TinyAsr => true,
         };
         let key_status = match cur_backend {
             LiveVoiceBackend::GeminiLive => match live_voice::resolve_api_key(&self.live_voice.config) {
@@ -67,11 +67,20 @@ impl AgentCockpitApp {
                 self.live_voice.config.ollama_model,
                 self.live_voice.config.ollama_url
             ),
+            LiveVoiceBackend::TinyAsr => {
+                let ready = orchestrator_runtime::tiny_asr::is_ready();
+                crate::i18n::tr(
+                    lang,
+                    if ready { "TinyASR ES+EN ready locally ($0 · Silero VAD + EOU)" } else { "TinyASR ES+EN auto-downloads once on start ($0 local)" },
+                    if ready { "TinyASR ES+EN listo en disco ($0 · Silero VAD + EOU)" } else { "TinyASR ES+EN se descarga automáticamente 1 sola vez ($0 local)" },
+                )
+                .to_string()
+            }
         };
         let has_saved = match cur_backend {
             LiveVoiceBackend::GeminiLive => !self.live_voice.config.api_key.trim().is_empty(),
             LiveVoiceBackend::OpenAiRealtime => !self.live_voice.config.openai_api_key.trim().is_empty(),
-            LiveVoiceBackend::LocalOffline => false,
+            LiveVoiceBackend::LocalOffline | LiveVoiceBackend::TinyAsr => false,
         };
 
         v_flex()
@@ -90,7 +99,8 @@ impl AgentCockpitApp {
                         match cur_backend {
                             LiveVoiceBackend::GeminiLive => "GEMINI_API_KEY (BYOK)",
                             LiveVoiceBackend::OpenAiRealtime => "OPENAI_API_KEY (BYOK)",
-                            LiveVoiceBackend::LocalOffline => "OLLAMA + WHISPER (LOCAL $0)",
+                            LiveVoiceBackend::LocalOffline => "OLLAMA + TINYASR (LOCAL $0)",
+                            LiveVoiceBackend::TinyAsr => "TINYASR ES+EN (TELEGRAM · LOCAL $0)",
                         },
                         muted,
                     ))
@@ -168,6 +178,16 @@ impl AgentCockpitApp {
                     )
                     .child(div().w_full().child(Input::new(&self.live_voice.whisper_model_input).small()))
                     .into_any_element(),
+                LiveVoiceBackend::TinyAsr => div()
+                    .w_full()
+                    .text_xs()
+                    .text_color(muted)
+                    .child(crate::i18n::tr(
+                        lang,
+                        "Pure-Rust Telegram TinyASR (ES + EN auto-detect, Silero VAD, zero API keys).",
+                        "TinyASR de Telegram en Rust puro (detección ES + EN, Silero VAD, sin API keys).",
+                    ))
+                    .into_any_element(),
             })
             .child(settings_status_text(
                 key_status,
@@ -222,6 +242,7 @@ impl AgentCockpitApp {
         let lang = self.ui_language;
         let cur_backend = self.live_voice.config.backend;
         let backend_btns = [
+            ("lv-backend-tinyasr", LiveVoiceBackend::TinyAsr, "TinyASR $0"),
             ("lv-backend-gemini", LiveVoiceBackend::GeminiLive, "Gemini"),
             ("lv-backend-openai", LiveVoiceBackend::OpenAiRealtime, "OpenAI"),
             ("lv-backend-local", LiveVoiceBackend::LocalOffline, "Local $0"),

@@ -225,8 +225,12 @@ pub(super) async fn run_openai_realtime_session(
 
         let (mic_tx, mic_rx) = flume::bounded(64);
         let initial_mic_on = initial_ctx.auto_open_mic || cfg.mode == LiveVoiceMode::Continuous;
-        let audio = AudioEngine::start(mic_tx, initial_mic_on, cfg.speaker_echo_guard)?;
-        if initial_ctx.pc_control_enabled && cfg.dive_in_silent {
+        let input_only = initial_ctx.pc_control_enabled && cfg.dive_in_silent;
+        if initial_ctx.pc_control_enabled {
+            pc_overlay::set_dive_in_pet_hud(true);
+        }
+        let audio = AudioEngine::start_with_options(mic_tx, initial_mic_on, cfg.speaker_echo_guard, input_only)?;
+        if input_only {
             audio.set_speaker_muted(true);
         }
         let (ws, _) = tokio_tungstenite::connect_async(req).await?;
@@ -252,7 +256,8 @@ pub(super) async fn run_openai_realtime_session(
                     Ok(LiveVoiceCommand::Stop) | Err(_) => break,
                     Ok(LiveVoiceCommand::SetMicActive(on)) => {
                         audio.set_mic_enabled(on);
-                        if mic_active && !on && cfg.mode == LiveVoiceMode::PushToTalk && buffered {
+                        // In Dive In, server_vad is always active so manual commit/response.create conflicts.
+                        if mic_active && !on && !dive_in_enabled && cfg.mode == LiveVoiceMode::PushToTalk && buffered {
                             sink.send(frame(json!({"type": "input_audio_buffer.commit"}))).await?;
                             sink.send(respond.clone()).await?;
                             buffered = false;
@@ -422,6 +427,7 @@ pub(super) async fn run_openai_realtime_session(
     }.await;
     pc_overlay::set_voice_cursor_pulse(false);
     if initial_dive {
+        pc_overlay::set_dive_in_pet_hud(false);
         pc_overlay::notify_stop_pc_control(false);
     }
     let state = match result {

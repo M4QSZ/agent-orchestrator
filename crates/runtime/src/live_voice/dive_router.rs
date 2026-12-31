@@ -120,14 +120,10 @@ pub fn dispatch_dive_in_command(
         .filter(|s| !s.is_empty());
     let thread_id = snapshot.as_ref().and_then(|c| c.thread_id.as_deref());
 
-    crate::offload::dispatch_local(
+    crate::offload::dispatch_local_dive_in(
         &prompt,
         project.as_deref(),
         thread_id,
-        None,
-        None, // Omit model so Cockpit uses the user's currently selected intelligent agent!
-        None,
-        None,
         true,
     )?;
 

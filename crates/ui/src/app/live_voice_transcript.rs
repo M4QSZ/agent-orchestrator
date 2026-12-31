@@ -19,7 +19,11 @@ impl AgentCockpitApp {
         let mic_on = self.live_voice.mic_active;
         let err_opt = self.live_voice.error.clone();
         let out_txt = self.live_voice.output_transcript.trim().to_string();
-        let in_txt = self.live_voice.input_transcript.trim().to_string();
+        let in_txt = if !self.live_voice.input_partial.trim().is_empty() {
+            self.live_voice.input_partial.trim().to_string()
+        } else {
+            self.live_voice.input_transcript.trim().to_string()
+        };
         let notice_opt = self.live_voice.notice.clone();
         let backend_name =
             super::live_voice_dive_bar::backend_display_name(self.live_voice.config.backend, lang);

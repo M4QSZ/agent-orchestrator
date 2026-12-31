@@ -182,6 +182,9 @@ pub struct PcControlState {
     pub confirm_destructive: bool,
     #[serde(default)]
     pub voice_active: bool,
+    /// Cuando `true`, el HUD flotante GPUI de mascota reemplaza la píldora oscura nativa en Modo Dive In.
+    #[serde(default)]
+    pub dive_in_pet_hud: bool,
 }
 
 impl Default for PcControlState {
@@ -214,6 +217,7 @@ impl Default for PcControlState {
             cursor_glow_enabled: true,
             confirm_destructive: true,
             voice_active: false,
+            dive_in_pet_hud: false,
         }
     }
 }
@@ -597,6 +601,18 @@ pub fn clear_annotation() {
             st.annotation_rect = None;
             st.annotation_label.clear();
             st.annotation_expires_ms = 0;
+            (true, ())
+        } else {
+            (false, ())
+        }
+    });
+}
+
+/// Activa/desactiva el modo HUD GPUI de mascota en Modo Dive In (suprime la píldora oscura nativa).
+pub fn set_dive_in_pet_hud(active: bool) {
+    update_state(|st| {
+        if st.dive_in_pet_hud != active {
+            st.dive_in_pet_hud = active;
             (true, ())
         } else {
             (false, ())

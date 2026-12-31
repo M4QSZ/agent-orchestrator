@@ -100,8 +100,13 @@ pub fn has_voice_credentials(cfg: &LiveVoiceConfig) -> bool {
             resolve_api_key(cfg).is_ok() || crate::license::load_license().can_use_managed_voice()
         }
         LiveVoiceBackend::OpenAiRealtime => openai_realtime::resolve_openai_key(cfg).is_ok(),
-        LiveVoiceBackend::LocalOffline => true,
+        LiveVoiceBackend::LocalOffline | LiveVoiceBackend::TinyAsr => true,
     }
+}
+
+/// True when Dive In Mode can start immediately (TinyASR local `$0` requires zero cloud keys).
+pub fn has_dive_in_credentials(cfg: &LiveVoiceConfig) -> bool {
+    cfg.dive_in_use_tiny_asr || has_voice_credentials(cfg)
 }
 
 /// Bilingual setup prompt shown when the active voice backend is missing credentials.
@@ -118,6 +123,10 @@ pub fn missing_credentials_notice(cfg: &LiveVoiceConfig) -> (&'static str, &'sta
         LiveVoiceBackend::LocalOffline => (
             "Local Offline voice needs no cloud key.",
             "La voz Local Offline no necesita clave en la nube.",
+        ),
+        LiveVoiceBackend::TinyAsr => (
+            "TinyASR runs 100% locally ($0, Spanish + English) with no API key required.",
+            "TinyASR corre 100% local ($0, Español + Inglés) sin necesidad de API key.",
         ),
     }
 }

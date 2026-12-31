@@ -121,6 +121,8 @@ mod import_modal;
 mod init;
 mod init_tasks;
 mod init_workspace;
+mod dive_in_hud;
+mod dive_in_hud_window;
 mod live_voice_banner;
 mod live_voice_dive_bar;
 mod live_voice_settings;

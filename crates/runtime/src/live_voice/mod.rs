@@ -15,6 +15,7 @@ pub mod protocol;
 pub mod resample;
 pub mod screen_stream;
 pub mod session;
+pub mod tiny_asr_session;
 pub mod tools;
 pub mod voice_reflex;
 
@@ -62,6 +63,7 @@ pub enum LiveVoiceBackend {
     GeminiLive,
     OpenAiRealtime,
     LocalOffline,
+    TinyAsr,
 }
 
 /// Preferencias persistidas de Voz en Vivo + multi-backend + privacidad/dry-run.
@@ -118,6 +120,9 @@ pub struct LiveVoiceConfig {
     /// en lugar de dejar que el modelo de voz improvise clics.
     #[serde(default = "default_true")]
     pub dive_in_delegate_to_agent: bool,
+    /// Usa TinyASR (Telegram local `$0` ES+EN con Silero VAD y EOU) como motor de oído por defecto en Modo Dive In.
+    #[serde(default = "default_true")]
+    pub dive_in_use_tiny_asr: bool,
     /// Apps o títulos de ventana adicionales a enmascarar en negro antes de capturar pantalla.
     #[serde(default)]
     pub privacy_blackout_apps: Vec<String>,
@@ -173,6 +178,7 @@ impl Default for LiveVoiceConfig {
             dry_run: false,
             dive_in_silent: true,
             dive_in_delegate_to_agent: true,
+            dive_in_use_tiny_asr: true,
             privacy_blackout_apps: Vec::new(),
         }
     }
@@ -182,8 +188,11 @@ impl Default for LiveVoiceConfig {
 #[derive(Debug, Clone)]
 pub enum LiveVoiceEvent {
     StateChanged(LiveVoiceState),
+    InputPartial(String),
     InputTranscript(String),
     OutputTranscript(String),
+    AudioLevel(f32),
+    ModelDownloadProgress { file: String, pct: u8 },
     ToolDispatched { tool: String, summary: String },
     Notice(String),
     Error(String),
@@ -239,7 +248,8 @@ pub struct LiveVoiceContext {
 }
 
 pub use config::{
-    config_path, has_voice_credentials, load_config, load_config_from, mask_api_key,
-    missing_credentials_notice, resolve_api_key, resolve_api_key_with, save_config, save_config_to,
+    config_path, has_dive_in_credentials, has_voice_credentials, load_config, load_config_from,
+    mask_api_key, missing_credentials_notice, resolve_api_key, resolve_api_key_with, save_config,
+    save_config_to,
 };
 pub use session::{LiveVoiceHandle, start_session};
