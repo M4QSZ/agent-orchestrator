@@ -2,6 +2,10 @@
 
 All notable changes to **Cockpit (`agent-orchestrator`)** will be documented in this file.
 
+## 0.2.280 (2026-12-31)
+
+- **Android:** Coalesce nullable headRead Int? in CockpitWallpaper.
+
 ## 0.2.279 (2026-12-31)
 
 - **Wallpaper:** Support animated GIF and looping video wallpapers across desktop, remote, Android, and iOS.
