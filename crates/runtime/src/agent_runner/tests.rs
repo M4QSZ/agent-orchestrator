@@ -256,6 +256,8 @@ fn antigravity_readonly_settings_allow_mcp_and_deny_mutations() {
     assert!(deny.iter().any(|v| v.as_str() == Some("unsandboxed(regex:.*>.*)")));
     assert!(allow.iter().any(|v| v.as_str() == Some("command(rg)")));
     assert!(allow.iter().any(|v| v.as_str() == Some("command(git status)")));
+    assert!(allow.iter().any(|v| v.as_str() == Some("command(gh run view)")));
+    assert!(allow.iter().any(|v| v.as_str() == Some("unsandboxed(gh run view)")));
     assert!(deny.iter().any(|v| v.as_str() == Some("command(Remove-Item)")));
     assert!(deny.iter().any(|v| v.as_str() == Some("mcp(cockpit/fs_patch)")));
     assert!(deny.iter().any(|v| v.as_str() == Some("mcp(roblox-studio/save_place)")));
@@ -786,11 +788,19 @@ fn permission_profiles_produce_distinct_flags_across_agy_claude_and_codex() {
     assert!(edit_allow.iter().any(|v| v.as_str() == Some("mcp(cockpit/*)")));
     assert!(edit_allow.iter().any(|v| v.as_str() == Some("read_file(*)")));
     assert!(edit_allow.iter().any(|v| v.as_str() == Some("write_file(*)")));
+    assert!(edit_allow.iter().any(|v| v.as_str() == Some("command(*)")));
+    assert!(edit_allow.iter().any(|v| v.as_str() == Some("unsandboxed(*)")));
+    assert!(edit_allow.iter().any(|v| v.as_str() == Some("command(regex:[\\s\\S]+)")));
+    assert!(edit_allow.iter().any(|v| v.as_str() == Some("unsandboxed(regex:[\\s\\S]+)")));
     assert!(edit_allow.iter().any(|v| v.as_str() == Some("command(cargo)")));
     assert!(edit_allow.iter().any(|v| v.as_str() == Some("command(git)")));
+    assert!(edit_allow.iter().any(|v| v.as_str() == Some("command(gh)")));
     let edit_deny = edit_payload["permissions"]["deny"].as_array().unwrap();
     assert!(edit_deny.iter().any(|v| v.as_str() == Some("command(rm -rf)")));
+    assert!(edit_deny.iter().any(|v| v.as_str() == Some("unsandboxed(rm -rf)")));
     assert!(edit_deny.iter().any(|v| v.as_str() == Some("command(sudo)")));
+    assert!(edit_deny.iter().any(|v| v.as_str() == Some("unsandboxed(sudo)")));
+    assert!(edit_deny.iter().any(|v| v.as_str() == Some("unsandboxed(git push --force)")));
     assert!(edit_deny.iter().any(|v| v.as_str() == Some("write_file(/etc)")));
     assert!(edit_deny.iter().any(|v| v.as_str() == Some("read_file(/Users/demo/.ssh)")));
     assert!(edit_deny.iter().any(|v| v.as_str() == Some("write_file(/Users/demo/.ssh)")));
