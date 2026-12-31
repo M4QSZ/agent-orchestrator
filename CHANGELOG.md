@@ -2,6 +2,10 @@
 
 All notable changes to **Cockpit (`agent-orchestrator`)** will be documented in this file.
 
+## 0.2.270 (2026-12-31)
+
+- **UI:** Iconify sidebar attention, align theme checks, and ship warm filter.
+
 ## 0.2.269 (2026-12-31)
 
 - **Runtime:** Bound osascript timeouts, Canva schema guard, LoopGuard read-only loops, graceful delegate_steer, and Gemini 429 image fallback.
