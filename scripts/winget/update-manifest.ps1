@@ -1,5 +1,5 @@
 param(
-    [string]$Version = "0.2.268",
+    [string]$Version = "0.2.269",
     [string]$Repo = "M4QSZ/agent-orchestrator"
 )
 

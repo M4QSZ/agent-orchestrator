@@ -2,6 +2,10 @@
 
 All notable changes to **Cockpit (`agent-orchestrator`)** will be documented in this file.
 
+## 0.2.269 (2026-12-31)
+
+- **Runtime:** Bound osascript timeouts, Canva schema guard, LoopGuard read-only loops, graceful delegate_steer, and Gemini 429 image fallback.
+
 ## 0.2.268 (2026-12-31)
 
 - **UI:** Polish right drawer glass, subagents, scrollbar, and inline quota timer.
