@@ -2,6 +2,10 @@
 
 All notable changes to **Cockpit (`agent-orchestrator`)** will be documented in this file.
 
+## 0.2.275 (2026-12-31)
+
+- **Dive In:** Defer HUD window open/close/maintain outside GPUI entity borrows to prevent re-entrant crash.
+
 ## 0.2.274 (2026-12-31)
 
 - **Voice & Diagnostics:** Live streaming dictation, Stop-only recording UI, and filter 7 Cockpit bug false positives.
