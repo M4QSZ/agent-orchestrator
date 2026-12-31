@@ -2,6 +2,10 @@
 
 All notable changes to **Cockpit (`agent-orchestrator`)** will be documented in this file.
 
+## 0.2.278 (2026-12-31)
+
+- **Storage:** Auto-prune stale Cargo incremental/deps/staging across Cockpit Suite.
+
 ## 0.2.277 (2026-12-31)
 
 - **Pc Overlay:** Keep read-only window/UI queries silent and label non-Dive-In pill Control PC.
