@@ -2,6 +2,10 @@
 
 All notable changes to **Cockpit (`agent-orchestrator`)** will be documented in this file.
 
+## 0.2.282 (2026-12-31)
+
+- **Dive In:** Instant live-steer routing, zero duplicate launches, fast probes and Skydive cursor.
+
 ## 0.2.281 (2026-12-31)
 
 - **Dive In:** CDP browser tabs, ES/EN lexicon, live cursor/pet animations, and in-process PRA worker.
