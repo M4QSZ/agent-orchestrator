@@ -39,6 +39,8 @@ const K_CG_EVENT_FLAG_MASK_COMMAND: u64 = 1 << 20;
 
 #[link(name = "CoreGraphics", kind = "framework")]
 unsafe extern "C" {
+    fn CGEventCreate(source: CGEventSourceRef) -> CGEventRef;
+    fn CGEventGetLocation(event: CGEventRef) -> CGPoint;
     fn CGEventCreateMouseEvent(
         source: CGEventSourceRef,
         mouse_type: u32,
@@ -96,6 +98,19 @@ unsafe fn post_mouse(ev_type: u32, x: f64, y: f64, button: u32, click_count: i64
     }
 }
 
+/// Returns the current physical cursor position on macOS without moving it.
+pub fn cursor_position_native() -> Option<(i32, i32)> {
+    unsafe {
+        let ev = CGEventCreate(null_mut());
+        if ev.is_null() {
+            return None;
+        }
+        let pt = CGEventGetLocation(ev);
+        CFRelease(ev);
+        Some((pt.x.round() as i32, pt.y.round() as i32))
+    }
+}
+
 /// Posts native macOS CoreGraphics mouse events (<10ms latency) and updates Cockpit's glowing cursor.
 pub fn mouse_action_native(
     action: MouseAction,
@@ -111,6 +126,8 @@ pub fn mouse_action_native(
                 .into(),
         );
     }
+    let orig = cursor_position_native();
+    crate::pc_overlay::mark_synthetic_input_window(120);
     let fx = x as f64;
     let fy = y as f64;
     unsafe {
@@ -177,6 +194,13 @@ pub fn mouse_action_native(
                 CGEventPost(K_CG_HID_EVENT_TAP, ev);
                 CFRelease(ev);
             }
+        }
+        if !matches!(action, MouseAction::Move)
+            && let Some((ox, oy)) = orig
+        {
+            std::thread::sleep(std::time::Duration::from_millis(20));
+            crate::pc_overlay::mark_synthetic_input_window(120);
+            let _ = post_mouse(K_CG_EVENT_MOUSE_MOVED, ox as f64, oy as f64, K_CG_MOUSE_BUTTON_LEFT, 0);
         }
     }
     Ok(())

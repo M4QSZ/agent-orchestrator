@@ -186,6 +186,17 @@ fn credentials_follow_the_selected_voice_backend() {
     cfg.openai_api_key.clear();
     cfg.backend = LiveVoiceBackend::LocalOffline;
     assert!(has_voice_credentials(&cfg));
+
+    // TinyASR is Dive In's automatic local ear ($0), never a conversational voice backend.
+    cfg.backend = LiveVoiceBackend::TinyAsr;
+    assert_eq!(super::effective_conversational_backend(&cfg), LiveVoiceBackend::GeminiLive);
+    assert!(super::has_dive_in_credentials(&cfg));
+    let bare_cfg = LiveVoiceConfig {
+        backend: LiveVoiceBackend::GeminiLive,
+        dive_in_use_tiny_asr: false,
+        ..Default::default()
+    };
+    assert!(super::has_dive_in_credentials(&bare_cfg));
 }
 
 #[test]

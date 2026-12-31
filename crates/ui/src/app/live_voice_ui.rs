@@ -1,5 +1,6 @@
-//! Integración GPUI de Voz en Vivo (Gemini Live 1 · OpenAI Realtime · Local $0) y Modo Dive In.
-// cockpit-size: Live voice state, session lifecycle, event bridge, and action button share tightly coupled GPUI entity handles.
+//! Integración GPUI de Voz en Vivo conversacional (Gemini Live · OpenAI Realtime · Local Offline).
+// cockpit-size: Conversational live voice state, GPUI inputs, event loop, and composer button share entity handles.
+//! Modo Dive In vive completamente separado en `dive_in_ui.rs` + `dive_in_hud.rs`.
 
 use super::*;
 use orchestrator_runtime::live_voice::{
@@ -15,30 +16,14 @@ pub(in crate::app) const SPEAKER_ON_SVG: &[u8] = crate::duotone_icons::SPEAKER_O
 
 pub(in crate::app) const SPEAKER_OFF_SVG: &[u8] = crate::duotone_icons::SPEAKER_OFF_DUOTONE_SVG;
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(in crate::app) enum DiveFeedKind {
-    UserSpeech,
-    Dispatched,
-    Status,
-    Error,
-}
-
-#[derive(Debug, Clone)]
-pub(in crate::app) struct DiveFeedEntry {
-    pub kind: DiveFeedKind,
-    pub text: String,
-}
-
 pub(in crate::app) struct LiveVoiceUiState {
     pub config: LiveVoiceConfig,
     pub state: LiveVoiceState,
     // Disconnected also describes startup and dismissing an error without a session.
     pub(super) session_ended: bool,
-    pub dive_in_active: bool,
     /// Only `Some(tid)` when pinned to a specific thread (e.g. Desktop Pet).
     /// When `None`, Live Voice automatically follows `self.active_thread` across chat switches.
     pub pinned_thread: Option<ThreadId>,
-    pub pending_dive_in: bool,
     pub pending_pinned_thread: Option<ThreadId>,
     pub last_context_sig: u64,
     pub mic_active: bool,
@@ -49,9 +34,6 @@ pub(in crate::app) struct LiveVoiceUiState {
     pub event_task: Option<Task<()>>,
     pub timer_task: Option<Task<()>>,
     pub input_partial: String,
-    pub audio_level: f32,
-    pub dive_feed: std::collections::VecDeque<DiveFeedEntry>,
-    pub dive_hud_window: Option<gpui::AnyWindowHandle>,
     pub input_transcript: String,
     pub output_transcript: String,
     pub input_turn_done: bool,
@@ -119,9 +101,7 @@ impl LiveVoiceUiState {
             config,
             state: LiveVoiceState::Disconnected,
             session_ended: false,
-            dive_in_active: false,
             pinned_thread: None,
-            pending_dive_in: false,
             pending_pinned_thread: None,
             last_context_sig: 0,
             mic_active: false,
@@ -132,9 +112,6 @@ impl LiveVoiceUiState {
             event_task: None,
             timer_task: None,
             input_partial: String::new(),
-            audio_level: 0.0,
-            dive_feed: std::collections::VecDeque::with_capacity(8),
-            dive_hud_window: None,
             input_transcript: String::new(),
             output_transcript: String::new(),
             input_turn_done: false,
@@ -149,20 +126,6 @@ impl LiveVoiceUiState {
             whisper_model_input,
             blackout_apps_input,
         }
-    }
-
-    pub fn push_dive_feed(&mut self, kind: DiveFeedKind, text: impl Into<String>) {
-        let clean = text.into().trim().to_string();
-        if clean.is_empty() {
-            return;
-        }
-        if self.dive_feed.back().is_some_and(|last| last.kind == kind && last.text == clean) {
-            return;
-        }
-        if self.dive_feed.len() >= 6 {
-            self.dive_feed.pop_front();
-        }
-        self.dive_feed.push_back(DiveFeedEntry { kind, text: clean });
     }
 
     pub fn is_active(&self) -> bool {
@@ -191,7 +154,7 @@ impl AgentCockpitApp {
         let _ = self.toggle_live_voice_for_thread(None, cx);
     }
 
-    /// Toggles clean conversational Live Voice (chat read + dispatch, no desktop takeover).
+    /// Toggles clean conversational Live Voice (two-way spoken chat, never launches Dive In HUD).
     /// Pass `Some(tid)` to pin to a Desktop Pet thread, or `None` to follow `self.active_thread`.
     /// Returns `true` if the setup modal was opened for missing credentials.
     pub(in crate::app) fn toggle_live_voice_for_thread(
@@ -203,119 +166,63 @@ impl AgentCockpitApp {
             self.stop_live_voice(cx);
             return false;
         }
-        if !live_voice::has_dive_in_credentials(&self.live_voice.config) {
+        if !live_voice::has_voice_credentials(&self.live_voice.config) {
             let (en, es) = live_voice::missing_credentials_notice(&self.live_voice.config);
-            self.live_voice.pending_dive_in = false;
             self.live_voice.pending_pinned_thread = pinned_thread;
             self.live_voice.error = None;
             self.live_voice.notice = Some(crate::i18n::tr(self.ui_language, en, es).into());
             self.open_live_voice_modal(cx);
             return true;
         }
-        self.start_live_voice_session(pinned_thread, false, true, cx);
-        false
-    }
-
-    /// Toggles full Dive In Mode (desktop/browser control + chat read/dispatch + mic open immediately).
-    /// Pass `Some(tid)` to pin to a Desktop Pet thread, or `None` to follow `self.active_thread`.
-    /// Returns `true` if the setup modal was opened for missing credentials.
-    pub(in crate::app) fn toggle_dive_in_for_thread(
-        &mut self,
-        pinned_thread: Option<ThreadId>,
-        cx: &mut Context<Self>,
-    ) -> bool {
-        if self.live_voice.handle.is_some() && self.live_voice.dive_in_active {
-            self.stop_live_voice(cx);
-            return false;
-        }
-        if !live_voice::has_dive_in_credentials(&self.live_voice.config) {
-            let (en, es) = live_voice::missing_credentials_notice(&self.live_voice.config);
-            self.live_voice.pending_dive_in = true;
-            self.live_voice.pending_pinned_thread = pinned_thread;
-            self.live_voice.error = None;
-            self.live_voice.notice = Some(crate::i18n::tr(self.ui_language, en, es).into());
-            self.open_live_voice_modal(cx);
-            return true;
-        }
-        if !self.pc_control {
-            self.pc_control = true;
-            self.persist_bridges();
-            self.save_workspace_snapshot();
-        }
-        if !self.live_voice.config.voice_computer_control {
-            self.live_voice.config.voice_computer_control = true;
-            let _ = live_voice::save_config(&self.live_voice.config);
-        }
-        self.start_live_voice_session(pinned_thread, true, true, cx);
+        self.start_live_voice_session(pinned_thread, true, cx);
         false
     }
 
     pub(in crate::app) fn start_live_voice(&mut self, cx: &mut Context<Self>) {
-        let want_dive = self.live_voice.pending_dive_in || self.live_voice.dive_in_active;
         let pinned = self
             .live_voice
             .pending_pinned_thread
             .take()
             .or(self.live_voice.pinned_thread);
-        self.live_voice.pending_dive_in = false;
-        if want_dive {
-            if !self.pc_control {
-                self.pc_control = true;
-                self.persist_bridges();
-                self.save_workspace_snapshot();
-            }
-            if !self.live_voice.config.voice_computer_control {
-                self.live_voice.config.voice_computer_control = true;
-                let _ = live_voice::save_config(&self.live_voice.config);
-            }
-        }
-        self.start_live_voice_session(pinned, want_dive, true, cx);
+        self.start_live_voice_session(pinned, true, cx);
     }
 
     pub(in crate::app) fn start_live_voice_session(
         &mut self,
         pinned_thread: Option<ThreadId>,
-        dive_in: bool,
         auto_open_mic: bool,
         cx: &mut Context<Self>,
     ) {
         self.stop_live_voice(cx);
+        if self.dive_in.handle.is_some() {
+            self.stop_dive_in(cx);
+        }
         self.live_voice.session_ended = false;
-        self.live_voice.dive_in_active = dive_in;
         self.live_voice.pinned_thread = pinned_thread;
-        self.live_voice.pending_dive_in = false;
         self.live_voice.pending_pinned_thread = None;
-        let ctx = self.build_live_voice_context(pinned_thread, dive_in, auto_open_mic, cx);
-        self.live_voice.last_context_sig = self.live_voice_context_signature(cx);
+        let ctx = self.build_live_voice_context(pinned_thread, false, auto_open_mic, cx);
+        self.live_voice.last_context_sig = self.live_voice_context_signature(pinned_thread, cx);
         let cfg = self.live_voice.config.clone();
-        orchestrator_runtime::pc_overlay::set_guide_only(cfg.guide_only);
-        orchestrator_runtime::pc_overlay::set_dry_run(cfg.dry_run);
         match live_voice::start_session(cfg.clone(), ctx) {
             Ok(handle) => {
                 let rx = handle.events.clone();
                 self.live_voice.mic_active = auto_open_mic || cfg.mode == LiveVoiceMode::Continuous;
-                self.live_voice.speaker_muted = dive_in && cfg.dive_in_silent;
+                self.live_voice.speaker_muted = false;
                 self.live_voice.collapsed = false;
                 self.live_voice.started_at = Some(std::time::Instant::now());
                 self.live_voice.state = LiveVoiceState::Connecting;
                 self.live_voice.error = None;
                 self.live_voice.notice = None;
                 self.live_voice.show_settings = false;
-                if matches!(self.active_modal, Some(ActiveModal::LiveVoice | ActiveModal::ComputerControl)) {
+                if matches!(self.active_modal, Some(ActiveModal::LiveVoice)) {
                     self.active_modal = None;
                 }
                 self.live_voice.input_partial.clear();
-                self.live_voice.audio_level = 0.0;
-                self.live_voice.dive_feed.clear();
                 self.live_voice.input_transcript.clear();
                 self.live_voice.output_transcript.clear();
                 self.live_voice.input_turn_done = false;
                 self.live_voice.output_turn_done = false;
                 self.live_voice.handle = Some(handle);
-                if dive_in {
-                    orchestrator_runtime::pc_overlay::set_dive_in_pet_hud(true);
-                    self.open_dive_in_hud(cx);
-                }
                 orchestrator_runtime::ui_sounds::play(
                     orchestrator_runtime::ui_sounds::SoundCue::LiveVoiceStart,
                 );
@@ -336,7 +243,10 @@ impl AgentCockpitApp {
                         let keep = weak
                             .update(cx, |this, cx| {
                                 if this.live_voice.handle.is_some() {
-                                    let sig = this.live_voice_context_signature(cx);
+                                    let sig = this.live_voice_context_signature(
+                                        this.live_voice.pinned_thread,
+                                        cx,
+                                    );
                                     if sig != this.live_voice.last_context_sig {
                                         this.live_voice.last_context_sig = sig;
                                         this.sync_live_voice_context(cx);
@@ -356,7 +266,6 @@ impl AgentCockpitApp {
                 cx.notify();
             }
             Err(err) => {
-                self.live_voice.dive_in_active = false;
                 self.live_voice.pinned_thread = None;
                 self.live_voice.state = LiveVoiceState::Error;
                 self.live_voice.error = Some(err);
@@ -367,17 +276,10 @@ impl AgentCockpitApp {
 
     pub(in crate::app) fn stop_live_voice(&mut self, cx: &mut Context<Self>) {
         let was_active = self.live_voice.handle.is_some();
-        let was_dive_in = self.live_voice.dive_in_active;
         self.live_voice.session_ended = was_active;
-        self.live_voice.dive_in_active = false;
         self.live_voice.pinned_thread = None;
         if let Some(h) = self.live_voice.handle.take() {
             h.stop();
-        }
-        if was_dive_in {
-            self.close_dive_in_hud(cx);
-            orchestrator_runtime::pc_overlay::set_dive_in_pet_hud(false);
-            orchestrator_runtime::pc_overlay::notify_stop_pc_control(false);
         }
         orchestrator_runtime::ui_sounds::set_suppressed(false);
         if was_active {
@@ -391,23 +293,9 @@ impl AgentCockpitApp {
         self.live_voice.mic_active = false;
         self.live_voice.speaker_muted = false;
         self.live_voice.input_partial.clear();
-        self.live_voice.audio_level = 0.0;
-        self.live_voice.dive_feed.clear();
         self.live_voice.input_turn_done = false;
         self.live_voice.output_turn_done = false;
         self.live_voice.state = LiveVoiceState::Disconnected;
-        cx.notify();
-    }
-
-    pub(in crate::app) fn resume_dive_in_after_pause(&mut self, cx: &mut Context<Self>) {
-        orchestrator_runtime::pc_overlay::clear_pc_control_abort();
-        orchestrator_runtime::pc_overlay::resume_pc_control();
-        if let Some(ref h) = self.live_voice.handle {
-            h.send(LiveVoiceCommand::ResumePcControl);
-        }
-        self.live_voice.notice = Some(
-            crate::i18n::tr(self.ui_language, "Dive In resumed.", "Modo Dive In reanudado.").into(),
-        );
         cx.notify();
     }
 
@@ -424,11 +312,6 @@ impl AgentCockpitApp {
                 if matches!(st, LiveVoiceState::Disconnected) {
                     orchestrator_runtime::ui_sounds::set_suppressed(false);
                     self.live_voice.session_ended = self.live_voice.handle.is_some();
-                    if self.live_voice.dive_in_active {
-                        self.close_dive_in_hud(cx);
-                        orchestrator_runtime::pc_overlay::set_dive_in_pet_hud(false);
-                    }
-                    self.live_voice.dive_in_active = false;
                     self.live_voice.pinned_thread = None;
                     self.live_voice.handle = None;
                     self.live_voice.timer_task = None;
@@ -436,24 +319,14 @@ impl AgentCockpitApp {
                     self.live_voice.mic_active = false;
                     self.live_voice.speaker_muted = false;
                     self.live_voice.input_partial.clear();
-                    self.live_voice.audio_level = 0.0;
                 }
             }
             LiveVoiceEvent::InputPartial(partial) => {
                 self.live_voice.input_partial = partial;
             }
-            LiveVoiceEvent::AudioLevel(level) => {
-                if (self.live_voice.audio_level - level).abs() < 0.015 {
-                    return;
-                }
-                self.live_voice.audio_level = level;
-            }
+            LiveVoiceEvent::AudioLevel(_) => return,
             LiveVoiceEvent::ModelDownloadProgress { file, pct } => {
-                let msg = format!("TinyASR · {file} ({pct}%)");
-                self.live_voice.notice = Some(msg.clone());
-                if pct == 0 || pct == 100 || pct % 25 == 0 {
-                    self.live_voice.push_dive_feed(DiveFeedKind::Status, msg);
-                }
+                self.live_voice.notice = Some(format!("{file} ({pct}%)"));
             }
             LiveVoiceEvent::InputTranscript(txt) => {
                 self.live_voice.input_partial.clear();
@@ -463,9 +336,6 @@ impl AgentCockpitApp {
                 }
                 self.live_voice.input_transcript =
                     append_live_transcript(&self.live_voice.input_transcript, &txt, 400);
-                if self.live_voice.dive_in_active {
-                    self.live_voice.push_dive_feed(DiveFeedKind::UserSpeech, txt);
-                }
             }
             LiveVoiceEvent::OutputTranscript(txt) => {
                 if self.live_voice.output_turn_done {
@@ -476,18 +346,9 @@ impl AgentCockpitApp {
                     append_live_transcript(&self.live_voice.output_transcript, &txt, 2400);
             }
             LiveVoiceEvent::ToolDispatched { tool, summary } => {
-                if tool == "dive_in_agent" {
+                if tool == "dispatch_to_cockpit" {
                     self.tick_local_dispatch(cx);
                     self.sync_live_voice_context(cx);
-                    self.live_voice.push_dive_feed(DiveFeedKind::Dispatched, summary.clone());
-                    self.live_voice.notice = Some(crate::i18n::format_text!(
-                        "Dive In → Agent: {summary}",
-                        "Dive In → Agente: {summary}"
-                    ));
-                } else if tool == "dispatch_to_cockpit" {
-                    self.tick_local_dispatch(cx);
-                    self.sync_live_voice_context(cx);
-                    self.live_voice.push_dive_feed(DiveFeedKind::Dispatched, summary.clone());
                     self.live_voice.notice = Some(crate::i18n::format_text!(
                         "Sent to chat: {summary}",
                         "Enviado al chat: {summary}"
@@ -498,26 +359,14 @@ impl AgentCockpitApp {
                         "Leyendo chat: {summary}"
                     ));
                 } else {
-                    self.live_voice.push_dive_feed(DiveFeedKind::Dispatched, summary.clone());
-                    self.live_voice.notice = Some(crate::i18n::format_text!(
-                        "Dive In: {summary}",
-                        "Dive In: {summary}"
-                    ));
+                    self.live_voice.notice = Some(summary);
                 }
             }
             LiveVoiceEvent::Notice(msg) => {
-                if self.live_voice.dive_in_active {
-                    self.live_voice.push_dive_feed(DiveFeedKind::Status, msg.clone());
-                }
                 self.live_voice.notice = Some(msg);
             }
             LiveVoiceEvent::Error(err) => {
                 orchestrator_runtime::ui_sounds::set_suppressed(false);
-                if self.live_voice.dive_in_active {
-                    self.close_dive_in_hud(cx);
-                    orchestrator_runtime::pc_overlay::set_dive_in_pet_hud(false);
-                }
-                self.live_voice.dive_in_active = false;
                 self.live_voice.pinned_thread = None;
                 self.live_voice.error = Some(err);
                 self.live_voice.handle = None;
@@ -526,7 +375,6 @@ impl AgentCockpitApp {
                 self.live_voice.mic_active = false;
                 self.live_voice.speaker_muted = false;
                 self.live_voice.input_partial.clear();
-                self.live_voice.audio_level = 0.0;
                 self.live_voice.state = LiveVoiceState::Error;
             }
         }
@@ -545,16 +393,8 @@ impl AgentCockpitApp {
     pub(in crate::app) fn toggle_live_voice_speaker(&mut self, cx: &mut Context<Self>) {
         let next = !self.live_voice.speaker_muted;
         self.live_voice.speaker_muted = next;
-        if self.live_voice.dive_in_active {
-            self.live_voice.config.dive_in_silent = next;
-            let _ = live_voice::save_config(&self.live_voice.config);
-        }
         if let Some(ref h) = self.live_voice.handle {
-            if self.live_voice.dive_in_active {
-                h.send(LiveVoiceCommand::SetDiveInSilent(next));
-            } else {
-                h.send(LiveVoiceCommand::SetSpeakerMuted(next));
-            }
+            h.send(LiveVoiceCommand::SetSpeakerMuted(next));
         }
         cx.notify();
     }
@@ -582,12 +422,13 @@ impl AgentCockpitApp {
         if let Some(ref h) = self.live_voice.handle {
             let ctx = self.build_live_voice_context(
                 self.live_voice.pinned_thread,
-                self.live_voice.dive_in_active,
+                false,
                 self.live_voice.mic_active,
                 cx,
             );
             h.send(LiveVoiceCommand::UpdateContext(Box::new(ctx)));
         }
+        self.sync_dive_in_context(cx);
     }
 
     /// Botón unificado circular perfecto (26x26) en el composer cuando el input está vacío (inicia/cuelga Voz en Vivo).

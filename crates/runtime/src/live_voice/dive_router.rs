@@ -135,6 +135,19 @@ pub fn dispatch_dive_in_command(
     Ok(preview)
 }
 
+/// Limpia el parcial en vivo y emite la transcripción finalizada al feed de Dive In.
+pub(super) fn commit_dive_transcript(
+    buf: &mut String,
+    ev_tx: &flume::Sender<LiveVoiceEvent>,
+) -> String {
+    let text = std::mem::take(buf).trim().to_string();
+    let _ = ev_tx.send(LiveVoiceEvent::InputPartial(String::new()));
+    if !text.is_empty() {
+        let _ = ev_tx.send(LiveVoiceEvent::InputTranscript(text.clone()));
+    }
+    text
+}
+
 /// Lanza el enrutado al agente Cockpit en `spawn_blocking` reportando errores como `Notice`.
 pub(super) fn spawn_dive_in_route(
     utterance: String,
@@ -172,12 +185,15 @@ pub(super) fn try_fire_reflex_or_route(
     {
         reflex_cache.record(&reflex);
         let ev_c = ev_tx.clone();
-        tokio::task::spawn_blocking(move || {
-            if let Ok(msg) = super::voice_reflex::execute_voice_reflex(&reflex) {
+        tokio::task::spawn_blocking(move || match super::voice_reflex::execute_voice_reflex(&reflex) {
+            Ok(msg) => {
                 let _ = ev_c.send(LiveVoiceEvent::ToolDispatched {
                     tool: "voice_reflex".into(),
                     summary: msg,
                 });
+            }
+            Err(err) => {
+                let _ = ev_c.send(LiveVoiceEvent::Notice(err));
             }
         });
         return true;

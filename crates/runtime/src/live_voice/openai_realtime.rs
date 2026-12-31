@@ -244,6 +244,7 @@ pub(super) async fn run_openai_realtime_session(
         let respond = frame(json!({"type": "response.create"}));
         let mut refresh = true;
         let mut buffered = false;
+        let mut partial_input = String::new();
         loop {
             if refresh {
                 let update = build_openai_session_update(&cfg, dive_in_enabled);
@@ -366,6 +367,14 @@ pub(super) async fn run_openai_realtime_session(
                         Message::Close(_) => break,
                         _ => continue,
                     };
+                    if let Ok(raw_v) = serde_json::from_str::<Value>(&txt)
+                        && raw_v["type"].as_str() == Some("conversation.item.input_audio_transcription.delta")
+                        && let Some(delta) = raw_v["delta"].as_str()
+                    {
+                        partial_input.push_str(delta);
+                        let _ = ev_tx.send(LiveVoiceEvent::InputPartial(partial_input.trim().to_string()));
+                        continue;
+                    }
                     for dir in parse_openai_event(&txt) {
                         let event = match dir {
                             ServerDirective::InteractionStatus(err) => LiveVoiceEvent::Error(err),
@@ -381,6 +390,8 @@ pub(super) async fn run_openai_realtime_session(
                                 LiveVoiceEvent::StateChanged(LiveVoiceState::Listening)
                             }
                             ServerDirective::InputTranscript(t) => {
+                                partial_input.clear();
+                                let _ = ev_tx.send(LiveVoiceEvent::InputPartial(String::new()));
                                 let fired = start_reflex(&t, &cfg, dive_in_enabled, &reflex_cache, &ev_tx);
                                 if !fired
                                     && dive_in_enabled

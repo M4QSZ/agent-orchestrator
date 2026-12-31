@@ -79,12 +79,13 @@ pub(super) async fn run_tiny_asr_session(
     };
 
     // 2. Open unified cpal input-only microphone stream (never fails if speakers are absent).
+    // Dive In always starts with mic open immediately and silent (no TTS/voice replies).
     let (mic_tx, mic_rx) = flume::bounded::<Vec<u8>>(96);
-    let initial_mic_on = initial_ctx.auto_open_mic || cfg.mode == LiveVoiceMode::Continuous;
+    let initial_mic_on = true;
     let audio = match AudioEngine::start_with_options(
         mic_tx,
         initial_mic_on,
-        cfg.speaker_echo_guard,
+        false,
         true,
     ) {
         Ok(a) => a,

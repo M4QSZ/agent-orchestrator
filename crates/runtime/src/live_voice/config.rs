@@ -93,25 +93,35 @@ pub fn mask_api_key(key: &str) -> String {
     format!("{prefix}••••{suffix}")
 }
 
-/// True when the currently selected voice backend has valid credentials (or needs none).
-pub fn has_voice_credentials(cfg: &LiveVoiceConfig) -> bool {
+/// Resolves the conversational voice backend (TinyASR is STT-only for Dive In & dictation,
+/// never a conversational voice assistant that speaks back).
+pub fn effective_conversational_backend(cfg: &LiveVoiceConfig) -> LiveVoiceBackend {
     match cfg.backend {
+        LiveVoiceBackend::TinyAsr => LiveVoiceBackend::GeminiLive,
+        other => other,
+    }
+}
+
+/// True when the currently selected conversational voice backend has valid credentials.
+pub fn has_voice_credentials(cfg: &LiveVoiceConfig) -> bool {
+    match effective_conversational_backend(cfg) {
         LiveVoiceBackend::GeminiLive => {
             resolve_api_key(cfg).is_ok() || crate::license::load_license().can_use_managed_voice()
         }
         LiveVoiceBackend::OpenAiRealtime => openai_realtime::resolve_openai_key(cfg).is_ok(),
-        LiveVoiceBackend::LocalOffline | LiveVoiceBackend::TinyAsr => true,
+        LiveVoiceBackend::LocalOffline => true,
+        LiveVoiceBackend::TinyAsr => false,
     }
 }
 
-/// True when Dive In Mode can start immediately (TinyASR local `$0` requires zero cloud keys).
-pub fn has_dive_in_credentials(cfg: &LiveVoiceConfig) -> bool {
-    cfg.dive_in_use_tiny_asr || has_voice_credentials(cfg)
+/// Dive In Mode always runs locally on TinyASR ES+EN ($0) with zero cloud API keys required.
+pub fn has_dive_in_credentials(_cfg: &LiveVoiceConfig) -> bool {
+    true
 }
 
-/// Bilingual setup prompt shown when the active voice backend is missing credentials.
+/// Bilingual setup prompt shown when the active conversational voice backend is missing credentials.
 pub fn missing_credentials_notice(cfg: &LiveVoiceConfig) -> (&'static str, &'static str) {
-    match cfg.backend {
+    match effective_conversational_backend(cfg) {
         LiveVoiceBackend::GeminiLive => (
             "Paste a BYOK GEMINI_API_KEY or activate a Cockpit Cloud/Pro license in Profile to start Live Voice.",
             "Pega tu GEMINI_API_KEY (BYOK) o activa tu clave Cockpit Cloud/Pro en Perfil para hablar en vivo.",

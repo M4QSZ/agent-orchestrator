@@ -65,16 +65,18 @@ pub fn start_session(
         crate::pc_overlay::clear_pc_control_abort();
     }
 
-    let use_tiny_asr = cfg.backend == LiveVoiceBackend::TinyAsr
-        || (ctx.pc_control_enabled && cfg.dive_in_use_tiny_asr);
+    // Dive In Mode always uses local TinyASR ($0, ES+EN, silent, zero cloud API keys).
+    // Conversational Live Voice never runs TinyASR and always uses a conversational voice backend.
+    let is_dive_in = ctx.pc_control_enabled;
+    let conv_backend = super::effective_conversational_backend(&cfg);
 
-    let openai_key = if !use_tiny_asr && cfg.backend == LiveVoiceBackend::OpenAiRealtime {
+    let openai_key = if !is_dive_in && conv_backend == LiveVoiceBackend::OpenAiRealtime {
         Some(openai_realtime::resolve_openai_key(&cfg)?)
     } else {
         None
     };
 
-    let (byok_key, managed_lic) = if !use_tiny_asr && cfg.backend == LiveVoiceBackend::GeminiLive {
+    let (byok_key, managed_lic) = if !is_dive_in && conv_backend == LiveVoiceBackend::GeminiLive {
         let byok = resolve_api_key(&cfg).ok().map(|(k, _)| k);
         let lic = crate::license::load_license();
         let managed = if lic.can_use_managed_voice() { Some(lic) } else { None };
@@ -94,7 +96,11 @@ pub fn start_session(
     let (ev_tx, ev_rx) = flume::unbounded::<LiveVoiceEvent>();
 
     std::thread::Builder::new()
-        .name("cockpit-live-voice".into())
+        .name(if is_dive_in {
+            "cockpit-dive-in".into()
+        } else {
+            "cockpit-live-voice".into()
+        })
         .spawn(move || {
             let Ok(rt) = tokio::runtime::Builder::new_current_thread()
                 .enable_all()
@@ -104,12 +110,12 @@ pub fn start_session(
                 let _ = ev_tx.send(LiveVoiceEvent::StateChanged(LiveVoiceState::Error));
                 return;
             };
-            if use_tiny_asr {
+            if is_dive_in {
                 rt.block_on(tiny_asr_session::run_tiny_asr_session(cfg, ctx, cmd_rx, ev_tx));
                 return;
             }
-            match cfg.backend {
-                LiveVoiceBackend::GeminiLive => {
+            match conv_backend {
+                LiveVoiceBackend::GeminiLive | LiveVoiceBackend::TinyAsr => {
                     rt.block_on(run_session_loop(cfg, byok_key, managed_lic, ctx, cmd_rx, ev_tx));
                 }
                 LiveVoiceBackend::OpenAiRealtime => {
@@ -118,9 +124,6 @@ pub fn start_session(
                 }
                 LiveVoiceBackend::LocalOffline => {
                     rt.block_on(local_offline::run_local_offline_session(cfg, ctx, cmd_rx, ev_tx));
-                }
-                LiveVoiceBackend::TinyAsr => {
-                    rt.block_on(tiny_asr_session::run_tiny_asr_session(cfg, ctx, cmd_rx, ev_tx));
                 }
             }
         })

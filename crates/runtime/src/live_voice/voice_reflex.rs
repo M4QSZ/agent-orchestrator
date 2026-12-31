@@ -2,14 +2,21 @@
 //!
 //! Dive In Mode fast-action vs. deep-planning split (macOS, Windows & Linux desktop):
 //! - Emergency stops ("stop", "abort", "para", "detente") fire immediately on incoming transcript.
-//! - Simple mechanical voice commands (scroll, hotkeys, open app, switch window, click `#id`/label,
-//!   type text) execute locally in milliseconds without waiting for a cloud LLM round-trip.
+//! - Pre-recorded local commands (Opensky / Skydive parity in EN & ES): scroll + follow-up,
+//!   browser/tab/edit/navigation/media hotkeys, open apps & folders, switch window, click cursor
+//!   or `#id`/label, overlay label, screenshot, and type text without a cloud LLM round-trip.
 
 use crate::pc_control::{self, MouseAction};
 
 mod apps;
+mod natural;
+mod shortcuts;
+#[cfg(test)]
+mod tests;
 
 use apps::normalize_app_target;
+use natural::{canonicalize_similar_phrase, normalize_enclitic_prefix, strip_natural_fillers};
+use shortcuts::{parse_hotkey_reflex, parse_scroll_reflex, record_scroll_direction};
 
 /// A deterministic local desktop/browser action parsed directly from speech.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -20,6 +27,9 @@ pub enum VoiceReflex {
     LaunchApp { target: String },
     FocusWindow { query: String },
     ClickTarget { target: String },
+    MouseAtCursor { action: MouseAction, label: String },
+    AnnotateLabel { text: String },
+    Screenshot,
     TypeText { text: String },
 }
 
@@ -48,10 +58,6 @@ pub(super) fn fold_latin_diacritics(raw: &str) -> String {
         .collect()
 }
 
-fn primary_mod() -> &'static str {
-    if cfg!(target_os = "macos") { "cmd" } else { "ctrl" }
-}
-
 /// Parses an emergency stop utterance (`"stop"`, `"para"`, `"abort"`, `"detente"`).
 pub fn is_emergency_stop_utterance(raw: &str) -> bool {
     let low = fold_latin_diacritics(&clean_utterance(raw));
@@ -60,6 +66,7 @@ pub fn is_emergency_stop_utterance(raw: &str) -> bool {
         "stop"
             | "stop it"
             | "stop now"
+            | "stop listening"
             | "abort"
             | "cancel"
             | "cancel that"
@@ -69,6 +76,8 @@ pub fn is_emergency_stop_utterance(raw: &str) -> bool {
             | "detente"
             | "deten"
             | "detener"
+            | "deja de escuchar"
+            | "dejar de escuchar"
             | "alto"
             | "cancela"
             | "cancelar"
@@ -88,90 +97,110 @@ fn strip_folded_prefix(cleaned: &str, low: &str, prefix: &str) -> Option<String>
 }
 
 fn looks_compound_instruction(folded: &str) -> bool {
-    [" and ", " y ", " then ", " luego ", " despues ", " para "]
+    [" and ", " y ", " then ", " luego ", " despues ", " para ", " pero ", " porque "]
         .iter()
         .any(|sep| folded.contains(sep))
+}
+
+fn strip_command_punctuation(raw: &str) -> String {
+    raw.chars()
+        .map(|c| {
+            if matches!(c, '.' | ',' | '!' | '?' | ';' | ':' | '"' | '\'' | '¡' | '¿') {
+                ' '
+            } else {
+                c
+            }
+        })
+        .collect::<String>()
+        .split_whitespace()
+        .collect::<Vec<_>>()
+        .join(" ")
 }
 
 /// Attempts to map a short spoken command into an instant zero-LLM-latency [`VoiceReflex`].
 /// Returns `None` for complex multi-step or conversational utterances so the reasoning model handles them.
 pub fn parse_voice_reflex(raw: &str) -> Option<VoiceReflex> {
-    let cleaned = clean_utterance(raw);
-    if cleaned.is_empty() || cleaned.len() > 120 {
+    let raw_cleaned = clean_utterance(raw);
+    if raw_cleaned.is_empty() || raw_cleaned.len() > 120 {
         return None;
     }
-    if is_emergency_stop_utterance(&cleaned) {
+    if is_emergency_stop_utterance(&raw_cleaned) {
         return Some(VoiceReflex::Abort);
     }
 
-    let low = fold_latin_diacritics(&cleaned);
-    let m = primary_mod();
-
-    // 1. Scroll reflexes.
-    match low.as_str() {
-        "scroll down" | "page down" | "baja" | "bajar" | "pagina abajo" | "desplaza hacia abajo" | "scroll hacia abajo" => {
-            return Some(VoiceReflex::Scroll { delta: -6 });
+    // Preserve literal typing & overlay labels before stripping punctuation/fillers.
+    let raw_low = fold_latin_diacritics(&raw_cleaned);
+    for prefix in ["type ", "write ", "escribe ", "escribir ", "dicta "] {
+        if let Some(text) = strip_folded_prefix(&raw_cleaned, &raw_low, prefix)
+            && !text.is_empty()
+        {
+            return Some(VoiceReflex::TypeText { text });
         }
-        "scroll up" | "page up" | "sube" | "subir" | "pagina arriba" | "desplaza hacia arriba" | "scroll hacia arriba" => {
-            return Some(VoiceReflex::Scroll { delta: 6 });
+    }
+    for prefix in ["label ", "etiqueta "] {
+        if let Some(text) = strip_folded_prefix(&raw_cleaned, &raw_low, prefix)
+            && !text.is_empty()
+        {
+            return Some(VoiceReflex::AnnotateLabel { text });
+        }
+    }
+
+    // Strip internal ASR punctuation ("Abre, Chrome.", "Sube, un poco.") so pre-recorded
+    // local commands never fall through to the AI because of TinyASR punctuation passes.
+    let depunct = strip_command_punctuation(&raw_cleaned);
+    if depunct.is_empty() {
+        return None;
+    }
+    let cleaned_raw = normalize_enclitic_prefix(&strip_natural_fillers(&depunct));
+    let raw_folded = fold_latin_diacritics(&cleaned_raw);
+    let (cleaned, low) = if let Some(canon) = canonicalize_similar_phrase(&raw_folded) {
+        (canon.to_string(), canon.to_string())
+    } else {
+        (cleaned_raw, raw_folded)
+    };
+
+    // 1. Scroll & follow-up scroll (EN + ES).
+    if let Some(scroll) = parse_scroll_reflex(&low) {
+        return Some(scroll);
+    }
+
+    // 2. Screenshot & direct cursor clicks (EN + ES).
+    match low.as_str() {
+        "screenshot"
+        | "take a screenshot"
+        | "copy a screenshot"
+        | "captura"
+        | "captura de pantalla"
+        | "toma una captura"
+        | "tomar captura"
+        | "hacer captura" => return Some(VoiceReflex::Screenshot),
+        "click" | "clic" | "haz clic" => {
+            return Some(VoiceReflex::MouseAtCursor {
+                action: MouseAction::Click,
+                label: "Click".into(),
+            });
+        }
+        "double click" | "double-click" | "doble clic" | "haz doble clic" => {
+            return Some(VoiceReflex::MouseAtCursor {
+                action: MouseAction::DoubleClick,
+                label: "Double Click".into(),
+            });
+        }
+        "right click" | "right-click" | "clic derecho" | "haz clic derecho" => {
+            return Some(VoiceReflex::MouseAtCursor {
+                action: MouseAction::RightClick,
+                label: "Right Click".into(),
+            });
         }
         _ => {}
     }
 
-    // 2. Deterministic OS/Browser hotkeys (EN + ES, accent-insensitive).
-    let hotkey = match low.as_str() {
-        "copy" | "copy that" | "copia" | "copiar" => Some((format!("{m}+c"), "Copy")),
-        "paste" | "paste that" | "pega" | "pegar" => Some((format!("{m}+v"), "Paste")),
-        "cut" | "corta" | "cortar" => Some((format!("{m}+x"), "Cut")),
-        "undo" | "undo that" | "deshaz" | "deshacer" => Some((format!("{m}+z"), "Undo")),
-        "redo" | "rehaz" | "rehacer" => Some((format!("{m}+shift+z"), "Redo")),
-        "save" | "save file" | "guarda" | "guardar" => Some((format!("{m}+s"), "Save")),
-        "select all" | "selecciona todo" | "seleccionar todo" => Some((format!("{m}+a"), "Select All")),
-        "new tab" | "nueva pestana" | "abre pestana" => Some((format!("{m}+t"), "New Tab")),
-        "close tab" | "cierra pestana" | "cerrar pestana" => Some((format!("{m}+w"), "Close Tab")),
-        "reopen tab" | "reabrir pestana" => Some((format!("{m}+shift+t"), "Reopen Tab")),
-        "new window" | "nueva ventana" => Some((format!("{m}+n"), "New Window")),
-        "find" | "buscar" => Some((format!("{m}+f"), "Find")),
-        "zoom in" | "acercar" | "mas grande" => Some((format!("{m}+="), "Zoom In")),
-        "zoom out" | "alejar" | "mas pequeno" => Some((format!("{m}+-"), "Zoom Out")),
-        "reset zoom" | "zoom normal" => Some((format!("{m}+0"), "Reset Zoom")),
-        "reload" | "refresh" | "reload page" | "actualiza" | "recarga" | "recargar" => Some((format!("{m}+r"), "Reload")),
-        "go back" | "back" | "atras" | "volver" => {
-            let k = if cfg!(target_os = "macos") { "cmd+[" } else { "alt+left" };
-            Some((k.to_string(), "Back"))
-        }
-        "go forward" | "forward" | "adelante" => {
-            let k = if cfg!(target_os = "macos") { "cmd+]" } else { "alt+right" };
-            Some((k.to_string(), "Forward"))
-        }
-        "press enter" | "hit enter" | "enter" | "pulsa enter" => Some(("enter".into(), "Enter")),
-        "press escape" | "escape" | "pulsa escape" => Some(("escape".into(), "Escape")),
-        "next window" | "switch window" | "siguiente ventana" => {
-            let k = if cfg!(target_os = "macos") { "cmd+tab" } else { "alt+tab" };
-            Some((k.to_string(), "Switch Window"))
-        }
-        "close window" | "cerrar ventana" | "cierra ventana" => {
-            let k = if cfg!(target_os = "macos") { "cmd+q" } else { "alt+f4" };
-            Some((k.to_string(), "Close Window"))
-        }
-        "minimize" | "minimizar" => {
-            let k = if cfg!(target_os = "macos") { "cmd+m" } else if cfg!(target_os = "windows") { "win+down" } else { "alt+f9" };
-            Some((k.to_string(), "Minimize"))
-        }
-        "maximize" | "maximizar" => {
-            let k = if cfg!(target_os = "macos") { "ctrl+cmd+f" } else if cfg!(target_os = "windows") { "win+up" } else { "alt+f10" };
-            Some((k.to_string(), "Maximize"))
-        }
-        _ => None,
-    };
-    if let Some((keys, label)) = hotkey {
-        return Some(VoiceReflex::Hotkey {
-            keys,
-            label: label.into(),
-        });
+    // 3. Deterministic OS/Browser/Edit/Media hotkeys & chords (EN + ES).
+    if let Some(hotkey) = parse_hotkey_reflex(&low) {
+        return Some(hotkey);
     }
 
-    // 3. Direct app launch ("open <app>" / "abre <app>" — max 4 words so we don't catch essays).
+    // 4. Direct app or folder launch ("open <app/folder>" / "abre el navegador" / "abrir descargas").
     for prefix in ["open ", "launch ", "abre ", "abrir "] {
         if let Some(rest) = low.strip_prefix(prefix)
             && let Some(target_raw) = strip_folded_prefix(&cleaned, &low, prefix)
@@ -181,7 +210,6 @@ pub fn parse_voice_reflex(raw: &str) -> Option<VoiceReflex> {
                 && words <= 4
                 && !looks_compound_instruction(rest)
                 && !rest.starts_with("a ")
-                && !rest.starts_with("the ")
                 && !rest.starts_with("un ")
                 && !rest.starts_with("una ")
             {
@@ -192,7 +220,7 @@ pub fn parse_voice_reflex(raw: &str) -> Option<VoiceReflex> {
         }
     }
 
-    // 4. Direct window focus ("switch to <app>" / "focus <app>" / "cambia a <app>").
+    // 5. Direct window focus ("switch to <app>" / "focus <app>" / "cambia a <app>").
     for prefix in ["switch to ", "focus ", "go to ", "cambia a ", "cambiar a ", "ve a "] {
         if let Some(rest) = low.strip_prefix(prefix)
             && let Some(query) = strip_folded_prefix(&cleaned, &low, prefix)
@@ -206,7 +234,7 @@ pub fn parse_voice_reflex(raw: &str) -> Option<VoiceReflex> {
         }
     }
 
-    // 5. Direct UI element click ("click <target>" / "haz clic en <target>" / "clic en <target>").
+    // 6. Direct UI element click ("click <target>" / "haz clic en <target>" / "clic en <target>").
     for prefix in [
         "click on ",
         "click ",
@@ -227,15 +255,6 @@ pub fn parse_voice_reflex(raw: &str) -> Option<VoiceReflex> {
         }
     }
 
-    // 6. Direct typing ("type <text>" / "escribe <text>").
-    for prefix in ["type ", "write ", "escribe ", "escribir "] {
-        if let Some(text) = strip_folded_prefix(&cleaned, &low, prefix)
-            && !text.is_empty()
-        {
-            return Some(VoiceReflex::TypeText { text });
-        }
-    }
-
     None
 }
 
@@ -251,14 +270,10 @@ pub fn execute_voice_reflex(reflex: &VoiceReflex) -> Result<String, String> {
         }
         VoiceReflex::Scroll { delta } => {
             let (sx, sy, sw, sh) = pc_control::screen_bounds();
-            let cx = sx + sw / 2;
-            let cy = sy + sh / 2;
+            let (cx, cy) = pc_control::cursor_position().unwrap_or((sx + sw / 2, sy + sh / 2));
             pc_control::mouse_action(MouseAction::Scroll, cx, cy, None, None, *delta)?;
-            Ok(if *delta < 0 {
-                "Scrolled down.".into()
-            } else {
-                "Scrolled up.".into()
-            })
+            record_scroll_direction(*delta);
+            Ok(if *delta < 0 { "Scrolled down.".into() } else { "Scrolled up.".into() })
         }
         VoiceReflex::Hotkey { keys, label } => {
             pc_control::keyboard_action(None, Some(keys))?;
@@ -267,12 +282,12 @@ pub fn execute_voice_reflex(reflex: &VoiceReflex) -> Result<String, String> {
         VoiceReflex::LaunchApp { target } => {
             #[cfg(target_os = "macos")]
             {
-                let res = std::process::Command::new("open")
-                    .args(["-a", target])
-                    .spawn();
-                if res.is_ok() {
-                    let _ = crate::pc_overlay::begin_pc_action(&format!("Abriendo {target}"));
-                    return Ok(format!("Opened `{target}`."));
+                if !target.starts_with("http") && !target.starts_with('/') {
+                    let res = std::process::Command::new("open").args(["-a", target]).spawn();
+                    if res.is_ok() {
+                        let _ = crate::pc_overlay::begin_pc_action(&format!("Abriendo {target}"));
+                        return Ok(format!("Opened `{target}`."));
+                    }
                 }
             }
             pc_control::launch_app(target)?;
@@ -281,6 +296,22 @@ pub fn execute_voice_reflex(reflex: &VoiceReflex) -> Result<String, String> {
         VoiceReflex::FocusWindow { query } => pc_control::focus_window(query),
         VoiceReflex::ClickTarget { target } => {
             pc_control::act_on_ui_control(None, target, None, "click", None)
+        }
+        VoiceReflex::MouseAtCursor { action, label } => {
+            let (sx, sy, sw, sh) = pc_control::screen_bounds();
+            let (cx, cy) = pc_control::cursor_position().unwrap_or((sx + sw / 2, sy + sh / 2));
+            pc_control::mouse_action(*action, cx, cy, None, None, 0)?;
+            Ok(format!("Executed `{label}` at cursor ({cx}, {cy})."))
+        }
+        VoiceReflex::AnnotateLabel { text } => {
+            let (sx, sy, sw, sh) = pc_control::screen_bounds();
+            let rect = [sx + sw / 2 - 120, sy + sh / 2 - 24, 240, 48];
+            crate::pc_overlay::set_annotation(rect, text, 4000);
+            Ok(format!("Displayed label `{text}`."))
+        }
+        VoiceReflex::Screenshot => {
+            let cap = pc_control::capture_screen(1280)?;
+            Ok(format!("Captured screenshot ({}x{}).", cap.screen_width, cap.screen_height))
         }
         VoiceReflex::TypeText { text } => {
             pc_control::keyboard_action(Some(text), None)?;

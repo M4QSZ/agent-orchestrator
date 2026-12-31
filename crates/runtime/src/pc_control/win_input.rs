@@ -20,6 +20,10 @@ fn save_physical_cursor() -> Option<Point> {
     }
 }
 
+pub(super) fn current_cursor_position() -> Option<(i32, i32)> {
+    save_physical_cursor().map(|pt| (pt.x, pt.y))
+}
+
 fn restore_physical_cursor(orig: Option<Point>) {
     if let Some(pt) = orig {
         std::thread::sleep(std::time::Duration::from_millis(20));

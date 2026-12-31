@@ -248,8 +248,8 @@ pub struct LiveVoiceContext {
 }
 
 pub use config::{
-    config_path, has_dive_in_credentials, has_voice_credentials, load_config, load_config_from,
-    mask_api_key, missing_credentials_notice, resolve_api_key, resolve_api_key_with, save_config,
-    save_config_to,
+    config_path, effective_conversational_backend, has_dive_in_credentials, has_voice_credentials,
+    load_config, load_config_from, mask_api_key, missing_credentials_notice, resolve_api_key,
+    resolve_api_key_with, save_config, save_config_to,
 };
 pub use session::{LiveVoiceHandle, start_session};

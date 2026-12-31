@@ -1520,6 +1520,7 @@ impl AgentCockpitApp {
             voice_busy: false,
             voice_error: None,
             live_voice: live_voice_ui::LiveVoiceUiState::new(window, cx),
+            dive_in: dive_in_ui::DiveInUiState::new(),
             bug_logs: Vec::new(),
             bug_copied: false,
             bug_copied_id: None,

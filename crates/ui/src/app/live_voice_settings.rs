@@ -157,8 +157,8 @@ impl AgentCockpitApp {
                             .text_color(muted)
                             .child(crate::i18n::tr(
                                 lang,
-                                "Desktop cursor, silent Skydive actions & privacy blackout live in Dive In.",
-                                "Cursor propio, acciones silenciosas y privacidad están en Ajustes de Dive In.",
+                                "Dive In (automatic TinyASR $0 local, floating mascot HUD & desktop cursor) lives separately.",
+                                "Modo Dive In (TinyASR $0 local automático, mascota flotante y cursor) funciona aparte.",
                             )),
                     )
                     .child(

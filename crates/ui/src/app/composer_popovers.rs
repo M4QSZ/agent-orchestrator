@@ -61,7 +61,7 @@ impl AgentCockpitApp {
         use crate::i18n::t;
         let lang = self.ui_language;
         let view = cx.entity().clone();
-        let dive_in_on = self.live_voice.is_active() && self.live_voice.dive_in_active;
+        let dive_in_on = self.dive_in.is_active();
         let tip = t("AI tools", "Herramientas de IA");
         style_menu_popover(
             Popover::new("chat-actions").anchor(Anchor::BottomLeft),

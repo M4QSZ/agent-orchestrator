@@ -1,6 +1,5 @@
-//! HUD flotante superior-centro exclusivo de Modo Dive In:
-//! muestra arriba tu **mascota principal animada** (reactiva a voz/estado) y abajito un
-//! **feed ascendente ultra limpio** donde sube lo que dices y lo que se despacha (sin caja de texto).
+//! HUD flotante superior-centro exclusivo de **Modo Dive In** (estilo Cockpit pulido):
+//! mascota principal animada arriba con halo reactivo al audio y pills traslúcidas ascendentes abajo.
 
 use std::time::Duration;
 
@@ -10,8 +9,9 @@ use gpui::{
     ParentElement as _, Render, StatefulInteractiveElement as _, Styled as _, Task, WeakEntity,
     Window, canvas, div, px,
 };
+use gpui_kit::assets::IconName as LucideIconName;
 use gpui_kit::component::{
-    ActiveTheme as _, Sizable as _,
+    ActiveTheme as _, Icon, Sizable as _,
     button::{Button, ButtonVariants as _},
     h_flex, v_flex,
 };
@@ -19,12 +19,13 @@ use orchestrator_runtime::live_voice::LiveVoiceState;
 
 use super::AgentCockpitApp;
 use super::desktop_pet::{self, PetPlayback};
-use super::live_voice_ui::{DiveFeedEntry, DiveFeedKind};
+use super::dive_in_ui::{DiveFeedEntry, DiveFeedKind};
+use super::ui_primitives::floating_palette;
 use crate::readability::ui_px;
 
 pub(super) const HUD_WIDTH: f32 = 368.0;
-pub(super) const HUD_HEIGHT: f32 = 212.0;
-const PET_SIZE: f32 = 72.0;
+pub(super) const HUD_HEIGHT: f32 = 216.0;
+const PET_SIZE: f32 = 70.0;
 
 pub(super) struct DiveInHudView {
     owner: WeakEntity<AgentCockpitApp>,
@@ -56,7 +57,7 @@ impl DiveInHudView {
                     .read_with(cx, |this, cx| {
                         this.owner
                             .upgrade()
-                            .is_some_and(|app| app.read(cx).live_voice.dive_in_active)
+                            .is_some_and(|app| app.read(cx).dive_in.is_hud_alive())
                     })
                     .unwrap_or(false);
                 if !alive {
@@ -114,48 +115,60 @@ impl Render for DiveInHudView {
         let app = owner.read(cx);
         let lang = app.ui_language;
         let is_dark = cx.theme().is_dark();
+        let fpal = floating_palette(is_dark);
         let pal = crate::theme::current_palette();
         let primary = cx.theme().primary;
         let fg = cx.theme().foreground;
         let muted = cx.theme().muted_foreground;
+        let err_hsla = gpui::rgb_to_hsla(pal.err);
+        let warn_hsla = gpui::rgb_to_hsla(pal.warn);
 
         let pet_id = desktop_pet::effective_pet_id(&app.assistant_bots.primary);
-        let state = app.live_voice.state;
-        let mic_active = app.live_voice.mic_active;
-        let audio_level = app.live_voice.audio_level;
-        let partial = app.live_voice.input_partial.trim().to_string();
+        let state = app.dive_in.state;
+        let mic_active = app.dive_in.mic_active;
+        let audio_level = app.dive_in.audio_level;
+        let partial = app.dive_in.input_partial.trim().to_string();
         let has_partial = !partial.is_empty();
-        let feed: Vec<DiveFeedEntry> = app.live_voice.dive_feed.iter().cloned().collect();
+        let feed: Vec<DiveFeedEntry> = app.dive_in.feed.iter().cloned().collect();
         let pending_gate = orchestrator_runtime::pc_overlay::pending_confirmation();
         let ov_state = orchestrator_runtime::pc_overlay::load_state();
         let paused_or_confirm = pending_gate.is_some() || ov_state.paused_by_user || ov_state.aborted;
 
-        let action = Self::choose_pet_action(state, mic_active, audio_level, !partial.is_empty(), paused_or_confirm);
+        let action = Self::choose_pet_action(state, mic_active, audio_level, has_partial, paused_or_confirm);
         let pet_el = self.render_pet_canvas(&pet_id, action, pal.monochrome, cx.reduce_motion());
 
         let halo_alpha = if !mic_active || paused_or_confirm {
-            0.08
-        } else if !partial.is_empty() || audio_level > 0.08 {
-            (0.18 + audio_level * 0.42).clamp(0.18, 0.62)
+            0.10
+        } else if has_partial || audio_level > 0.08 {
+            (0.20 + audio_level * 0.42).clamp(0.20, 0.62)
         } else {
-            0.12
+            0.14
         };
         let halo_color = if paused_or_confirm {
-            gpui::rgb_to_hsla(pal.warn)
+            warn_hsla
         } else if state == LiveVoiceState::Error {
-            gpui::rgb_to_hsla(pal.err)
+            err_hsla
         } else {
             primary
         };
-        let halo_expand = if mic_active && !paused_or_confirm { (audio_level * 10.0).clamp(0.0, 10.0) } else { 0.0 };
+        let halo_expand = if mic_active && !paused_or_confirm {
+            (audio_level * 10.0).clamp(0.0, 10.0)
+        } else {
+            0.0
+        };
 
-        let pill_bg = if is_dark { gpui::rgba(0x111217d8) } else { gpui::rgba(0xfafafce6) };
-        let pill_border = if is_dark { gpui::rgba(0xffffff22) } else { gpui::rgba(0x1112171e) };
-        let ctrl_bg = if is_dark { gpui::rgba(0x181a21e6) } else { gpui::rgba(0xffffffeb) };
+        let glass_bg = gpui::rgb_to_hsla(pal.glass_composer_bg());
+        let glass_border = gpui::rgb_to_hsla(pal.glass_composer_border());
+        let hover_bg = gpui::rgb_to_hsla(fpal.row_hover);
+        let muted_bg = gpui::Hsla {
+            alpha: if is_dark { 0.22 } else { 0.14 },
+            ..err_hsla
+        };
+        let show_ctrls = self.hovered || !mic_active || state == LiveVoiceState::Error;
 
-        let visible_feed: Vec<&DiveFeedEntry> = feed.iter().rev().take(3).collect::<Vec<_>>().into_iter().rev().collect();
+        let visible_feed: Vec<&DiveFeedEntry> =
+            feed.iter().rev().take(3).collect::<Vec<_>>().into_iter().rev().collect();
         let feed_len = visible_feed.len();
-        let hovered = self.hovered;
         let (owner_mic, owner_stop, owner_resume) = (self.owner.clone(), self.owner.clone(), self.owner.clone());
 
         v_flex()
@@ -164,8 +177,8 @@ impl Render for DiveInHudView {
             .h_full()
             .items_center()
             .justify_start()
-            .pt(px(2.))
-            .gap(px(4.))
+            .pt(px(4.))
+            .gap(px(5.))
             .on_hover(cx.listener(|this, over, _, cx| {
                 if this.hovered != *over {
                     this.hovered = *over;
@@ -177,12 +190,22 @@ impl Render for DiveInHudView {
                     .items_center()
                     .justify_center()
                     .gap(px(8.))
-                    .child(hud_circle_btn("dive-hud-mic", ctrl_bg, pill_border, if hovered || !mic_active { 0.94 } else { 0.0 }, if mic_active { primary } else { muted }, if mic_active { "🎙" } else { "🔇" })
+                    .child(
+                        hud_icon_btn(
+                            "dive-hud-mic",
+                            if mic_active { glass_bg } else { muted_bg },
+                            if mic_active { glass_border } else { err_hsla.opacity(0.45) },
+                            hover_bg,
+                            if show_ctrls { 0.96 } else { 0.0 },
+                            if mic_active { fg } else { err_hsla },
+                            if mic_active { LucideIconName::Mic } else { LucideIconName::MicOff },
+                        )
                         .on_click(move |_, _, cx| {
                             if let Some(app) = owner_mic.upgrade() {
-                                app.update(cx, |this, cx| this.toggle_live_voice_mic(cx));
+                                app.update(cx, |this, cx| this.toggle_dive_in_mic(cx));
                             }
-                        }))
+                        }),
+                    )
                     .child(
                         div()
                             .relative()
@@ -195,24 +218,34 @@ impl Render for DiveInHudView {
                                     .absolute()
                                     .size(ui_px(PET_SIZE - 6.0 + halo_expand))
                                     .rounded_full()
-                                    .bg(halo_color.opacity(halo_alpha * 0.45))
+                                    .bg(halo_color.opacity(halo_alpha * 0.40))
                                     .border_1()
                                     .border_color(halo_color.opacity(halo_alpha)),
                             )
                             .child(pet_el),
                     )
-                    .child(hud_circle_btn("dive-hud-close", ctrl_bg, pill_border, if hovered { 0.94 } else { 0.0 }, muted, "✕")
+                    .child(
+                        hud_icon_btn(
+                            "dive-hud-close",
+                            glass_bg,
+                            glass_border,
+                            hover_bg,
+                            if show_ctrls { 0.96 } else { 0.0 },
+                            muted,
+                            LucideIconName::Close,
+                        )
                         .on_click(move |_, _, cx| {
                             if let Some(app) = owner_stop.upgrade() {
-                                app.update(cx, |this, cx| this.stop_live_voice(cx));
+                                app.update(cx, |this, cx| this.stop_dive_in(cx));
                             }
-                        })),
+                        }),
+                    ),
             )
             .child(
                 v_flex()
                     .w(ui_px(HUD_WIDTH - 20.0))
                     .items_center()
-                    .gap(px(3.))
+                    .gap(px(4.))
                     .children(visible_feed.into_iter().enumerate().map(|(ix, entry)| {
                         let depth = feed_len.saturating_sub(1).saturating_sub(ix);
                         let op = match depth {
@@ -221,20 +254,20 @@ impl Render for DiveInHudView {
                             1 => 0.56,
                             _ => 0.36,
                         };
-                        let (prefix, col) = match entry.kind {
-                            DiveFeedKind::UserSpeech => ("", fg),
-                            DiveFeedKind::Dispatched => ("→ ", primary),
-                            DiveFeedKind::Status => ("· ", muted),
-                            DiveFeedKind::Error => ("! ", gpui::rgb_to_hsla(pal.err)),
+                        let (prefix, col, bdr) = match entry.kind {
+                            DiveFeedKind::UserSpeech => ("", fg, glass_border),
+                            DiveFeedKind::Dispatched => ("→ ", primary, primary.opacity(0.32)),
+                            DiveFeedKind::Status => ("· ", muted, glass_border),
+                            DiveFeedKind::Error => ("", err_hsla, err_hsla.opacity(0.45)),
                         };
                         div()
                             .max_w_full()
-                            .px(ui_px(10.))
-                            .py(ui_px(3.5))
+                            .px(ui_px(11.))
+                            .py(ui_px(4.))
                             .rounded_full()
-                            .bg(pill_bg)
+                            .bg(glass_bg)
                             .border_1()
-                            .border_color(pill_border)
+                            .border_color(bdr)
                             .opacity(op)
                             .truncate()
                             .text_size(ui_px(11.5))
@@ -246,16 +279,24 @@ impl Render for DiveInHudView {
                         col.child(
                             h_flex()
                                 .max_w_full()
-                                .px(ui_px(11.))
-                                .py(ui_px(4.))
+                                .px(ui_px(12.))
+                                .py(ui_px(4.5))
                                 .gap(ui_px(6.))
                                 .items_center()
                                 .rounded_full()
-                                .bg(pill_bg)
+                                .bg(glass_bg)
                                 .border_1()
-                                .border_color(primary.opacity(0.45))
+                                .border_color(primary.opacity(0.48))
                                 .child(div().size(ui_px(6.)).rounded_full().bg(primary))
-                                .child(div().min_w_0().truncate().text_size(ui_px(12.)).font_weight(gpui::FontWeight::MEDIUM).text_color(fg).child(partial.clone())),
+                                .child(
+                                    div()
+                                        .min_w_0()
+                                        .truncate()
+                                        .text_size(ui_px(12.))
+                                        .font_weight(gpui::FontWeight::MEDIUM)
+                                        .text_color(fg)
+                                        .child(partial.clone()),
+                                ),
                         )
                     })
                     .when(feed_len == 0 && !has_partial && !paused_or_confirm, |col| {
@@ -266,7 +307,19 @@ impl Render for DiveInHudView {
                         } else {
                             crate::i18n::tr(lang, "Listening…", "Escuchando…")
                         };
-                        col.child(div().px(ui_px(10.)).py(ui_px(3.)).rounded_full().bg(pill_bg).border_1().border_color(pill_border).opacity(0.76).text_size(ui_px(11.)).text_color(muted).child(hint))
+                        col.child(
+                            div()
+                                .px(ui_px(11.))
+                                .py(ui_px(3.5))
+                                .rounded_full()
+                                .bg(glass_bg)
+                                .border_1()
+                                .border_color(glass_border)
+                                .opacity(0.84)
+                                .text_size(ui_px(11.))
+                                .text_color(muted)
+                                .child(hint),
+                        )
                     }),
             )
             .when_some(pending_gate, |col, gate| {
@@ -278,12 +331,28 @@ impl Render for DiveInHudView {
                         .gap(ui_px(6.))
                         .items_center()
                         .rounded_full()
-                        .bg(pill_bg)
+                        .bg(glass_bg)
                         .border_1()
-                        .border_color(gpui::rgb_to_hsla(pal.warn).opacity(0.55))
+                        .border_color(warn_hsla.opacity(0.55))
                         .child(div().max_w(ui_px(170.)).truncate().text_size(ui_px(11.)).text_color(fg).child(gate.summary))
-                        .child(Button::new("dive-hud-approve").xsmall().primary().label(crate::i18n::tr(lang, "Approve", "Aprobar")).on_click(|_, _, _| { orchestrator_runtime::pc_overlay::approve_pending_confirmation(); }))
-                        .child(Button::new("dive-hud-deny").xsmall().ghost().label(crate::i18n::tr(lang, "Deny", "No")).on_click(|_, _, _| { orchestrator_runtime::pc_overlay::deny_pending_confirmation(); })),
+                        .child(
+                            Button::new("dive-hud-approve")
+                                .xsmall()
+                                .primary()
+                                .label(crate::i18n::tr(lang, "Approve", "Aprobar"))
+                                .on_click(|_, _, _| {
+                                    orchestrator_runtime::pc_overlay::approve_pending_confirmation();
+                                }),
+                        )
+                        .child(
+                            Button::new("dive-hud-deny")
+                                .xsmall()
+                                .ghost()
+                                .label(crate::i18n::tr(lang, "Deny", "No"))
+                                .on_click(|_, _, _| {
+                                    orchestrator_runtime::pc_overlay::deny_pending_confirmation();
+                                }),
+                        ),
                 )
             })
             .when(
@@ -298,15 +367,21 @@ impl Render for DiveInHudView {
                             .gap(ui_px(6.))
                             .items_center()
                             .rounded_full()
-                            .bg(pill_bg)
+                            .bg(glass_bg)
                             .border_1()
-                            .border_color(gpui::rgb_to_hsla(pal.warn).opacity(0.5))
+                            .border_color(warn_hsla.opacity(0.5))
                             .child(div().text_size(ui_px(11.)).text_color(fg).child(crate::i18n::tr(lang, "Paused", "Pausado")))
-                            .child(Button::new("dive-hud-resume").xsmall().primary().label(crate::i18n::tr(lang, "Resume", "Reanudar")).on_click(move |_, _, cx| {
-                                if let Some(app) = owner_resume.upgrade() {
-                                    app.update(cx, |this, cx| this.resume_dive_in_after_pause(cx));
-                                }
-                            })),
+                            .child(
+                                Button::new("dive-hud-resume")
+                                    .xsmall()
+                                    .primary()
+                                    .label(crate::i18n::tr(lang, "Resume", "Reanudar"))
+                                    .on_click(move |_, _, cx| {
+                                        if let Some(app) = owner_resume.upgrade() {
+                                            app.update(cx, |this, cx| this.resume_dive_in_after_pause(cx));
+                                        }
+                                    }),
+                            ),
                     )
                 },
             )
@@ -314,17 +389,18 @@ impl Render for DiveInHudView {
     }
 }
 
-fn hud_circle_btn(
+fn hud_icon_btn(
     id: &'static str,
-    bg: gpui::Rgba,
-    border: gpui::Rgba,
+    bg: gpui::Hsla,
+    border: gpui::Hsla,
+    hover_bg: gpui::Hsla,
     opacity: f32,
     fg: gpui::Hsla,
-    glyph: &'static str,
+    icon: LucideIconName,
 ) -> gpui::Stateful<gpui::Div> {
     div()
         .id(id)
-        .size(ui_px(24.))
+        .size(ui_px(26.))
         .rounded_full()
         .bg(bg)
         .border_1()
@@ -334,7 +410,6 @@ fn hud_circle_btn(
         .justify_center()
         .cursor_pointer()
         .opacity(opacity)
-        .text_size(ui_px(11.))
-        .text_color(fg)
-        .child(glyph)
+        .hover(move |s| s.bg(hover_bg))
+        .child(Icon::new(icon).size(ui_px(12.5)).text_color(fg))
 }

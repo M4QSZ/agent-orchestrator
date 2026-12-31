@@ -177,11 +177,8 @@ impl AgentCockpitApp {
         let glow_on = ov.cursor_glow_enabled;
         let confirm_dest_on = ov.confirm_destructive;
         let speed_preset = ov.speed_preset;
-        let voice_pc_on = self.live_voice.config.voice_computer_control;
-        let voice_reflex_on = self.live_voice.config.voice_fast_reflexes;
-        let vision_on = self.live_voice.config.screen_vision_enabled;
         let guide_on = self.live_voice.config.guide_only || ov.guide_only;
-        let live_voice_on = self.live_voice.is_active();
+        let dive_in_on = self.dive_in.is_active();
         let boxes_on = sec.show_bounding_boxes;
         let pause_auth_on = sec.pause_on_auth_or_payment;
         let prefer_cdp = sec.prefer_chrome_cdp;
@@ -461,7 +458,7 @@ impl AgentCockpitApp {
                                     this.live_voice.config.guide_only = next;
                                     let _ = live_voice::save_config(&this.live_voice.config);
                                     pc_overlay::set_guide_only(next);
-                                    if let Some(ref h) = this.live_voice.handle {
+                                    if let Some(ref h) = this.dive_in.handle {
                                         h.send(LiveVoiceCommand::SetGuideOnly(next));
                                     }
                                     cx.notify();
@@ -471,11 +468,11 @@ impl AgentCockpitApp {
                                 muted,
                             )),
                     )
-                    // Fast Voice Dive In Control
+                    // Automatic Dive In Control (TinyASR $0 local, silent, zero cloud keys)
                     .child(
                         v_flex()
                             .p_3()
-                            .gap_1()
+                            .gap_2()
                             .rounded(crate::theme::radius::surface())
                             .when(!cfg!(target_os = "windows"), |d| d.rounded_smoothing_ios())
                             .map(|group| settings_section(group, tile_bg, pal.hairline))
@@ -485,142 +482,46 @@ impl AgentCockpitApp {
                                     .items_center()
                                     .justify_between()
                                     .gap_2()
-                                    .pb_1()
                                     .child(modal_section_label(
                                         crate::i18n::tr(
                                             lang,
-                                            "FAST VOICE CONTROL · DIVE IN",
-                                            "CONTROL POR VOZ · DIVE IN",
+                                            "DIVE IN · AUTOMATIC ($0 LOCAL)",
+                                            "DIVE IN · AUTOMÁTICO ($0 LOCAL)",
                                         ),
                                         muted,
                                     ))
-                                    .child(
-                                        h_flex()
-                                            .items_center()
-                                            .gap_1p5()
-                                            .child(if live_voice_on && self.live_voice.dive_in_active {
-                                                settings_danger_button(
-                                                    "cc-start-voice",
-                                                    crate::i18n::tr(
-                                                        lang,
-                                                        "Stop Dive In",
-                                                        "Detener Dive In",
-                                                    ),
-                                                    is_dark,
-                                                )
-                                                .on_click(cx.listener(|this, _, _, cx| {
-                                                    let _ = this.toggle_dive_in_for_thread(None, cx);
-                                                }))
-                                                .into_any_element()
-                                            } else {
-                                                Button::new("cc-start-voice")
-                                                    .small()
-                                                    .h(ui_px(28.))
-                                                    .rounded_full()
-                                                    .primary()
-                                                    .icon(LucideIconName::Mic)
-                                                    .label(crate::i18n::tr(
-                                                        lang,
-                                                        "Start Dive In",
-                                                        "Iniciar Dive In",
-                                                    ))
-                                                    .on_click(cx.listener(|this, _, _, cx| {
-                                                        let _ = this.toggle_dive_in_for_thread(None, cx);
-                                                    }))
-                                                    .into_any_element()
-                                            })
-                                            .child(
-                                                settings_soft_button(
-                                                    "cc-open-voice-cfg",
-                                                    crate::i18n::tr(
-                                                        lang,
-                                                        "Voice Settings",
-                                                        "Ajustes Voz",
-                                                    ),
-                                                    is_dark,
-                                                    fg,
-                                                )
-                                                .on_click(cx.listener(|this, _, _, cx| {
-                                                    this.open_live_voice_modal(cx);
-                                                })),
+                                    .child(if dive_in_on {
+                                        settings_danger_button(
+                                            "cc-start-voice",
+                                            crate::i18n::tr(
+                                                lang,
+                                                "Stop Dive In",
+                                                "Detener Dive In",
                                             ),
-                                    ),
+                                            is_dark,
+                                        )
+                                        .on_click(cx.listener(|this, _, _, cx| {
+                                            let _ = this.toggle_dive_in_for_thread(None, cx);
+                                        }))
+                                        .into_any_element()
+                                    } else {
+                                        Button::new("cc-start-voice")
+                                            .small()
+                                            .h(ui_px(28.))
+                                            .rounded_full()
+                                            .primary()
+                                            .icon(LucideIconName::Mic)
+                                            .label(crate::i18n::tr(
+                                                lang,
+                                                "Start Dive In",
+                                                "Iniciar Dive In",
+                                            ))
+                                            .on_click(cx.listener(|this, _, _, cx| {
+                                                let _ = this.toggle_dive_in_for_thread(None, cx);
+                                            }))
+                                            .into_any_element()
+                                    }),
                             )
-                            .child(settings_row(
-                                crate::i18n::tr(lang, "Direct Voice Tools", "Herramientas PC por voz"),
-                                Some(
-                                    crate::i18n::tr(
-                                        lang,
-                                        "Click, open apps, scroll, and steer Browser by voice.",
-                                        "Clicar, abrir apps, desplazarse y controlar el navegador por voz.",
-                                    )
-                                    .into(),
-                                ),
-                                settings_switch(
-                                    "cc-voice-pc-toggle",
-                                    voice_pc_on,
-                                    crate::i18n::tr(lang, "Direct Voice Tools", "Herramientas PC por voz"),
-                                    is_dark,
-                                )
-                                .on_click(cx.listener(|this, _, _, cx| {
-                                    let next = !this.live_voice.config.voice_computer_control;
-                                    this.live_voice.config.voice_computer_control = next;
-                                    let _ = live_voice::save_config(&this.live_voice.config);
-                                    if let Some(ref h) = this.live_voice.handle {
-                                        h.send(LiveVoiceCommand::SetComputerControl(
-                                            next && this.pc_control && this.live_voice.dive_in_active,
-                                        ));
-                                    }
-                                    cx.notify();
-                                }))
-                                .into_any_element(),
-                                fg,
-                                muted,
-                            ))
-                            .child(settings_row(
-                                crate::i18n::tr(lang, "Instant Reflexes (<10ms)", "Reflejos instantáneos (<10ms)"),
-                                None,
-                                settings_switch(
-                                    "cc-voice-reflex-toggle",
-                                    voice_reflex_on,
-                                    crate::i18n::tr(lang, "Instant Reflexes", "Reflejos instantáneos"),
-                                    is_dark,
-                                )
-                                .on_click(cx.listener(|this, _, _, cx| {
-                                    let next = !this.live_voice.config.voice_fast_reflexes;
-                                    this.live_voice.config.voice_fast_reflexes = next;
-                                    let _ = live_voice::save_config(&this.live_voice.config);
-                                    if let Some(ref h) = this.live_voice.handle {
-                                        h.send(LiveVoiceCommand::SetFastReflexes(next));
-                                    }
-                                    cx.notify();
-                                }))
-                                .into_any_element(),
-                                fg,
-                                muted,
-                            ))
-                            .child(settings_row(
-                                crate::i18n::tr(lang, "Adaptive Screen Vision", "Visión adaptativa"),
-                                None,
-                                settings_switch(
-                                    "cc-voice-vision-toggle",
-                                    vision_on,
-                                    crate::i18n::tr(lang, "Adaptive Screen Vision", "Visión adaptativa"),
-                                    is_dark,
-                                )
-                                .on_click(cx.listener(|this, _, _, cx| {
-                                    let next = !this.live_voice.config.screen_vision_enabled;
-                                    this.live_voice.config.screen_vision_enabled = next;
-                                    let _ = live_voice::save_config(&this.live_voice.config);
-                                    if let Some(ref h) = this.live_voice.handle {
-                                        h.send(LiveVoiceCommand::SetScreenVision(next));
-                                    }
-                                    cx.notify();
-                                }))
-                                .into_any_element(),
-                                fg,
-                                muted,
-                            ))
                             .child(self.render_dive_in_extra_rows(fg, muted, is_dark, cx)),
                     )
                     .into_any_element(),

@@ -39,22 +39,6 @@ impl AgentCockpitApp {
                 "Pulsa el micrófono para hablar…",
             )
             .into()
-        } else if self.live_voice.dive_in_active {
-            if self.live_voice.config.dive_in_silent {
-                crate::i18n::tr(
-                    lang,
-                    "Dive In active (silent) · Say what to do on screen…",
-                    "Dive In activo (silencioso) · Di qué hacer en pantalla…",
-                )
-                .into()
-            } else {
-                crate::i18n::tr(
-                    lang,
-                    "Dive In active · Speak an action…",
-                    "Dive In activo · Dicta una acción…",
-                )
-                .into()
-            }
         } else {
             crate::i18n::tr(
                 lang,

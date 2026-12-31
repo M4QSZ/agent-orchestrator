@@ -20,7 +20,7 @@ impl AgentCockpitApp {
         let lang = self.ui_language;
         let theme_pal = crate::theme::current_palette();
         let managed_ready = self.license_state.can_use_managed_voice();
-        let cur_backend = self.live_voice.config.backend;
+        let cur_backend = live_voice::effective_conversational_backend(&self.live_voice.config);
         let key_ready = match cur_backend {
             LiveVoiceBackend::GeminiLive => {
                 live_voice::resolve_api_key(&self.live_voice.config).is_ok() || managed_ready
@@ -228,7 +228,7 @@ impl AgentCockpitApp {
             .collect();
         self.live_voice.config.privacy_blackout_apps = blackout.clone();
         orchestrator_runtime::live_voice::screen_stream::set_custom_blackout_apps(blackout.clone());
-        if let Some(ref h) = self.live_voice.handle {
+        if let Some(ref h) = self.dive_in.handle {
             h.send(LiveVoiceCommand::SetBlackoutApps(blackout));
         }
     }
@@ -240,9 +240,8 @@ impl AgentCockpitApp {
         cx: &mut Context<Self>,
     ) -> impl IntoElement {
         let lang = self.ui_language;
-        let cur_backend = self.live_voice.config.backend;
+        let cur_backend = live_voice::effective_conversational_backend(&self.live_voice.config);
         let backend_btns = [
-            ("lv-backend-tinyasr", LiveVoiceBackend::TinyAsr, "TinyASR $0"),
             ("lv-backend-gemini", LiveVoiceBackend::GeminiLive, "Gemini"),
             ("lv-backend-openai", LiveVoiceBackend::OpenAiRealtime, "OpenAI"),
             ("lv-backend-local", LiveVoiceBackend::LocalOffline, "Local $0"),
@@ -278,8 +277,8 @@ impl AgentCockpitApp {
         )
     }
 
-    /// Controles exclusivos de Dive In (Ejecución silenciosa Skydive, Cerebro Agente real,
-    /// Dry-Run, privacidad blackout y puerta de confirmación), mostrados en el modal Dive In.
+    /// Controles pulidos de Modo Dive In (el motor TinyASR $0 + silencioso + reflejos <10ms + agente
+    /// funcionan automáticamente sin claves de nube ni toggles redundantes).
     pub(in crate::app) fn render_dive_in_extra_rows(
         &self,
         fg: gpui::Hsla,
@@ -288,77 +287,34 @@ impl AgentCockpitApp {
         cx: &mut Context<Self>,
     ) -> impl IntoElement {
         let lang = self.ui_language;
-        let silent_on = self.live_voice.config.dive_in_silent;
-        let delegate_on = self.live_voice.config.dive_in_delegate_to_agent;
         let dry_run_on = self.live_voice.config.dry_run;
         let pending_gate = orchestrator_runtime::pc_overlay::pending_confirmation();
+        let tiny_ready = orchestrator_runtime::tiny_asr::is_ready();
 
         v_flex()
             .w_full()
             .gap_2()
-            .child(settings_row(
-                crate::i18n::tr(lang, "Silent Action Mode (Skydive)", "Ejecución silenciosa (Skydive)"),
-                Some(
-                    crate::i18n::tr(
-                        lang,
-                        "Execute actions visually without the AI talking back over speakers.",
-                        "Actúa en pantalla en silencio sin que la IA responda hablando encima.",
-                    )
-                    .into(),
-                ),
-                settings_switch(
-                    "cc-dive-silent",
-                    silent_on,
-                    crate::i18n::tr(lang, "Silent Action Mode", "Ejecución silenciosa"),
-                    is_dark,
-                )
-                .on_click(cx.listener(|this, _, _, cx| {
-                    let next = !this.live_voice.config.dive_in_silent;
-                    this.live_voice.config.dive_in_silent = next;
-                    let _ = live_voice::save_config(&this.live_voice.config);
-                    if this.live_voice.dive_in_active {
-                        this.live_voice.speaker_muted = next;
-                        if let Some(ref h) = this.live_voice.handle {
-                            h.send(LiveVoiceCommand::SetDiveInSilent(next));
-                        }
-                    }
-                    cx.notify();
-                }))
-                .into_any_element(),
-                fg,
-                muted,
-            ))
-            .child(settings_row(
-                crate::i18n::tr(lang, "Brain: Active Chat Agent", "Cerebro: Agente del chat activo"),
-                Some(
-                    crate::i18n::tr(
-                        lang,
-                        "Route voice orders to your real AI (Claude/Codex/Gemini) with UIA context instead of Gemini Live.",
-                        "Enruta órdenes de voz a tu IA real (Claude/Codex/Gemini) con contexto UIA en lugar de Gemini Live.",
-                    )
-                    .into(),
-                ),
-                settings_switch(
-                    "cc-dive-delegate",
-                    delegate_on,
-                    crate::i18n::tr(lang, "Brain: Active Chat Agent", "Cerebro: Agente del chat activo"),
-                    is_dark,
-                )
-                .on_click(cx.listener(|this, _, _, cx| {
-                    let next = !this.live_voice.config.dive_in_delegate_to_agent;
-                    this.live_voice.config.dive_in_delegate_to_agent = next;
-                    let _ = live_voice::save_config(&this.live_voice.config);
-                    if this.live_voice.dive_in_active
-                        && let Some(ref h) = this.live_voice.handle
-                    {
-                        h.send(LiveVoiceCommand::SetDiveInDelegateToAgent(next));
-                    }
-                    cx.notify();
-                }))
-                .into_any_element(),
-                fg,
-                muted,
-            ))
+            .child(
+                div()
+                    .w_full()
+                    .text_size(ui_px(11.5))
+                    .line_height(ui_px(16.5))
+                    .text_color(muted)
+                    .whitespace_normal()
+                    .child(if tiny_ready {
+                        crate::i18n::tr(
+                            lang,
+                            "Automatic · TinyASR ES+EN ready ($0 local, no API key) · Silent · <10ms reflexes · Active chat agent.",
+                            "Automático · TinyASR ES+EN listo ($0 local, sin API key) · Silencioso · Reflejos <10ms · Agente del chat.",
+                        )
+                    } else {
+                        crate::i18n::tr(
+                            lang,
+                            "Automatic · TinyASR ES+EN ($0 local, auto-downloads once) · Silent · <10ms reflexes · Active chat agent.",
+                            "Automático · TinyASR ES+EN ($0 local, descarga automática 1 vez) · Silencioso · Reflejos <10ms · Agente del chat.",
+                        )
+                    }),
+            )
             .child(settings_row(
                 crate::i18n::tr(lang, "Dry-Run Preview", "Simulación Dry-Run"),
                 Some(
@@ -380,7 +336,7 @@ impl AgentCockpitApp {
                     this.live_voice.config.dry_run = next;
                     let _ = live_voice::save_config(&this.live_voice.config);
                     orchestrator_runtime::pc_overlay::set_dry_run(next);
-                    if let Some(ref h) = this.live_voice.handle {
+                    if let Some(ref h) = this.dive_in.handle {
                         h.send(LiveVoiceCommand::SetDryRun(next));
                     }
                     cx.notify();

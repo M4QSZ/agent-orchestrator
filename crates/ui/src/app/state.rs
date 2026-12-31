@@ -541,6 +541,7 @@ pub struct AgentCockpitApp {
     pub(in crate::app) voice_busy: bool,
     pub(in crate::app) voice_error: Option<String>,
     pub(in crate::app) live_voice: live_voice_ui::LiveVoiceUiState,
+    pub(in crate::app) dive_in: dive_in_ui::DiveInUiState,
 
     // Captured non-billing errors + per-model usage tracking
     pub(in crate::app) inbox: super::incident_inbox::Inbox,

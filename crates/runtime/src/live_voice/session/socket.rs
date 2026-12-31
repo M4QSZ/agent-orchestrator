@@ -236,6 +236,7 @@ pub(super) async fn run_single_ws(
                 {
                     turn_reflex_fired = true;
                     pending_route_deadline = None;
+                    let _ = super::super::dive_router::commit_dive_transcript(&mut current_turn_input, ev_tx);
                     reflex_cache.record(&reflex);
                     let ev_tx_clone = ev_tx.clone();
                     tokio::task::spawn_blocking(move || {
@@ -267,7 +268,7 @@ pub(super) async fn run_single_ws(
                     && super::super::dive_router::should_route_to_agent(&current_turn_input)
                 {
                     turn_agent_routed = true;
-                    let utterance = std::mem::take(&mut current_turn_input);
+                    let utterance = super::super::dive_router::commit_dive_transcript(&mut current_turn_input, ev_tx);
                     spawn_dive_in_route(
                         utterance,
                         Arc::clone(shared_ctx),
@@ -390,7 +391,12 @@ pub(super) async fn run_single_ws(
                                     }
                                 }
                             }
-                            let _ = ev_tx.send(LiveVoiceEvent::InputTranscript(txt));
+                            let ev = if dive_in_at_setup {
+                                LiveVoiceEvent::InputPartial(current_turn_input.trim().to_string())
+                            } else {
+                                LiveVoiceEvent::InputTranscript(txt)
+                            };
+                            let _ = ev_tx.send(ev);
                         }
                         ServerDirective::OutputTranscript(txt) => {
                             if dive_in_at_setup && cfg.dive_in_delegate_to_agent {

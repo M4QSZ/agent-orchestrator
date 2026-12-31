@@ -28,7 +28,7 @@ impl AgentCockpitApp {
         let owner = cx.entity();
         cx.spawn(async move |weak, cx| {
             let Ok((active, existing)) = weak.read_with(cx, |app, _| {
-                (app.live_voice.dive_in_active, app.live_voice.dive_hud_window)
+                (app.dive_in.is_hud_alive(), app.dive_in.hud_window)
             }) else {
                 return;
             };
@@ -40,8 +40,8 @@ impl AgentCockpitApp {
                     return;
                 }
                 let _ = weak.update(cx, |app, _| {
-                    if app.live_voice.dive_hud_window == Some(handle) {
-                        app.live_voice.dive_hud_window = None;
+                    if app.dive_in.hud_window == Some(handle) {
+                        app.dive_in.hud_window = None;
                     }
                 });
             }
@@ -86,8 +86,8 @@ impl AgentCockpitApp {
             if let Some(handle) = opened {
                 let still_active = weak
                     .update(cx, |app, _| {
-                        if app.live_voice.dive_in_active {
-                            app.live_voice.dive_hud_window = Some(handle);
+                        if app.dive_in.is_hud_alive() {
+                            app.dive_in.hud_window = Some(handle);
                             true
                         } else {
                             false
@@ -104,7 +104,7 @@ impl AgentCockpitApp {
 
     /// Cierra inmediatamente el HUD flotante de Mascota al salir de Modo Dive In.
     pub(in crate::app) fn close_dive_in_hud(&mut self, cx: &mut Context<Self>) {
-        if let Some(handle) = self.live_voice.dive_hud_window.take() {
+        if let Some(handle) = self.dive_in.hud_window.take() {
             cx.spawn(async move |_, cx| {
                 let _ = cx.update_window(handle, |_, window, _| {
                     window.remove_window();

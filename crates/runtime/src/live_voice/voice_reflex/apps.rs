@@ -1,11 +1,100 @@
+use std::path::PathBuf;
+
 use super::{clean_utterance, fold_latin_diacritics};
 
-/// Normalizes spoken app names ("chrome", "safari", "vs code", "finder", "ajustes") into launchable targets.
+fn user_home_dir() -> Option<PathBuf> {
+    std::env::var_os("USERPROFILE")
+        .or_else(|| std::env::var_os("HOME"))
+        .map(PathBuf::from)
+}
+
+fn user_folder(sub: &str) -> String {
+    user_home_dir()
+        .map(|h| h.join(sub).to_string_lossy().into_owned())
+        .unwrap_or_else(|| sub.to_string())
+}
+
+/// Strips optional EN/ES articles ("the", "my", "el", "la", "mis") and trailing "app"/"folder"/"carpeta"
+/// from an `open <target>` phrase so "abre el navegador" or "open my downloads folder" resolve cleanly.
+pub(super) fn strip_open_wrappers(raw: &str) -> String {
+    let mut s = clean_utterance(raw);
+    for _ in 0..2 {
+        let low = fold_latin_diacritics(&s);
+        let stripped = [
+            "up ",
+            "the ",
+            "my ",
+            "el ",
+            "la ",
+            "los ",
+            "las ",
+            "mi ",
+            "mis ",
+            "carpeta de ",
+            "carpeta ",
+        ]
+        .iter()
+        .find_map(|p| {
+            low.starts_with(p).then(|| {
+                s.chars().skip(p.chars().count()).collect::<String>().trim().to_string()
+            })
+        });
+        match stripped {
+            Some(next) if !next.is_empty() => s = next,
+            _ => break,
+        }
+    }
+    let low = fold_latin_diacritics(&s);
+    for suffix in [" app", " aplicacion", " folder", " carpeta"] {
+        if low.ends_with(suffix) {
+            let keep = s.chars().count().saturating_sub(suffix.chars().count());
+            let trimmed: String = s.chars().take(keep).collect();
+            if !trimmed.trim().is_empty() {
+                s = trimmed.trim().to_string();
+                break;
+            }
+        }
+    }
+    s
+}
+
+/// Normalizes spoken app & folder names ("browser", "navegador", "downloads", "descargas",
+/// "chrome", "vs code", "ajustes", etc.) into launchable OS targets.
 pub(super) fn normalize_app_target(raw: &str) -> String {
-    let clean = clean_utterance(raw);
+    let clean = strip_open_wrappers(raw);
     let low = fold_latin_diacritics(&clean);
     match low.as_str() {
-        "chrome" | "google chrome" => {
+        // Default browser (Opensky/Skydive parity: "open browser" / "abrir el navegador")
+        "browser" | "web browser" | "default browser" | "navegador" | "navegador web" | "internet" => {
+            if cfg!(target_os = "macos") {
+                "Safari".into()
+            } else {
+                "https://www.google.com".into()
+            }
+        }
+        // Standard user folders (EN + ES)
+        "downloads" | "download" | "descargas" => user_folder("Downloads"),
+        "desktop" | "escritorio" => user_folder("Desktop"),
+        "documents" | "documentos" => user_folder("Documents"),
+        "pictures" | "photos" | "imagenes" | "fotos" => user_folder("Pictures"),
+        "videos" | "movies" | "peliculas" => user_folder("Videos"),
+        "home" | "carpeta personal" => user_home_dir()
+            .map(|h| h.to_string_lossy().into_owned())
+            .unwrap_or(clean),
+        // Browsers (include common ES/EN TinyASR phonetic variants so "abrir crome/come" stays local)
+        "chrome"
+        | "google chrome"
+        | "crome"
+        | "crom"
+        | "chrom"
+        | "chome"
+        | "krome"
+        | "kromo"
+        | "come"
+        | "google crome"
+        | "gugol chrome"
+        | "gugol crome"
+        | "gugol crom" => {
             if cfg!(target_os = "macos") {
                 "Google Chrome".into()
             } else if cfg!(target_os = "windows") {
@@ -14,29 +103,28 @@ pub(super) fn normalize_app_target(raw: &str) -> String {
                 "google-chrome".into()
             }
         }
-        "edge" | "microsoft edge" => {
+        "google" | "gugol" => "https://www.google.com".into(),
+        "youtube" | "yutub" | "yutu" | "you tube" => "https://www.youtube.com".into(),
+        "edge" | "microsoft edge" | "ech" | "edg" => {
             if cfg!(target_os = "windows") {
                 "msedge".into()
             } else {
                 "Microsoft Edge".into()
             }
         }
-        "firefox" => {
-            if cfg!(target_os = "macos") {
-                "Firefox".into()
-            } else {
-                "firefox".into()
-            }
+        "firefox" | "fairfox" | "fire fox" => {
+            if cfg!(target_os = "macos") { "Firefox".into() } else { "firefox".into() }
         }
-        "vs code" | "vscode" | "visual studio code" => {
-            if cfg!(target_os = "macos") {
-                "Visual Studio Code".into()
-            } else {
-                "code".into()
-            }
+        "brave" => {
+            if cfg!(target_os = "macos") { "Brave Browser".into() } else { "brave".into() }
         }
         "safari" => "Safari".into(),
-        "finder" | "files" | "explorer" | "archivos" => {
+        // Dev & productivity
+        "vs code" | "vscode" | "visual studio code" => {
+            if cfg!(target_os = "macos") { "Visual Studio Code".into() } else { "code".into() }
+        }
+        "finder" | "files" | "explorer" | "file explorer" | "archivos" | "explorador"
+        | "explorador de archivos" => {
             if cfg!(target_os = "macos") {
                 "Finder".into()
             } else if cfg!(target_os = "windows") {
@@ -45,7 +133,7 @@ pub(super) fn normalize_app_target(raw: &str) -> String {
                 "nautilus".into()
             }
         }
-        "terminal" => {
+        "terminal" | "consola" => {
             if cfg!(target_os = "macos") {
                 "Terminal".into()
             } else if cfg!(target_os = "windows") {
@@ -54,16 +142,48 @@ pub(super) fn normalize_app_target(raw: &str) -> String {
                 "x-terminal-emulator".into()
             }
         }
-        "notepad" | "bloc de notas" => {
+        "notepad" | "textedit" | "bloc de notas" | "editor de texto" => {
             if cfg!(target_os = "windows") {
                 "notepad".into()
+            } else if cfg!(target_os = "macos") {
+                "TextEdit".into()
             } else {
                 clean
             }
         }
-        "notes" | "notas" => "Notes".into(),
-        "calendar" | "calendario" => "Calendar".into(),
-        "mail" | "correo" => "Mail".into(),
+        "notes" | "notas" => {
+            if cfg!(target_os = "windows") { "notepad".into() } else { "Notes".into() }
+        }
+        "calendar" | "calendario" => {
+            if cfg!(target_os = "windows") { "outlookcal:".into() } else { "Calendar".into() }
+        }
+        "mail" | "correo" => {
+            if cfg!(target_os = "windows") { "mailto:".into() } else { "Mail".into() }
+        }
+        "camera" | "camara" | "photo booth" => {
+            if cfg!(target_os = "windows") {
+                "microsoft.windows.camera:".into()
+            } else if cfg!(target_os = "macos") {
+                "Photo Booth".into()
+            } else {
+                "cheese".into()
+            }
+        }
+        "music" | "musica" | "apple music" => {
+            if cfg!(target_os = "macos") { "Music".into() } else { "spotify:".into() }
+        }
+        "word" | "microsoft word" => {
+            if cfg!(target_os = "windows") { "winword".into() } else { "Microsoft Word".into() }
+        }
+        "excel" | "microsoft excel" => {
+            if cfg!(target_os = "windows") { "excel".into() } else { "Microsoft Excel".into() }
+        }
+        "powerpoint" | "microsoft powerpoint" => {
+            if cfg!(target_os = "windows") { "powerpnt".into() } else { "Microsoft PowerPoint".into() }
+        }
+        "teams" | "microsoft teams" => {
+            if cfg!(target_os = "windows") { "msteams:".into() } else { "Microsoft Teams".into() }
+        }
         "slack" => "Slack".into(),
         "spotify" => "Spotify".into(),
         "figma" => "Figma".into(),
@@ -79,9 +199,14 @@ pub(super) fn normalize_app_target(raw: &str) -> String {
                 "gnome-calculator".into()
             }
         }
-        "whatsapp" => "WhatsApp".into(),
-        "telegram" => "Telegram".into(),
-        "settings" | "system settings" | "ajustes" | "configuracion" => {
+        "whatsapp" | "wasap" | "wasa" | "whatsap" | "guatsap" => {
+            if cfg!(target_os = "windows") { "whatsapp:".into() } else { "WhatsApp".into() }
+        }
+        "telegram" => {
+            if cfg!(target_os = "windows") { "tg:".into() } else { "Telegram".into() }
+        }
+        "settings" | "system settings" | "system preferences" | "ajustes" | "configuracion"
+        | "preferencias" | "preferencias del sistema" => {
             if cfg!(target_os = "macos") {
                 "System Settings".into()
             } else if cfg!(target_os = "windows") {

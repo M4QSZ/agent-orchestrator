@@ -85,6 +85,9 @@ impl RecentReflexCache {
             VoiceReflex::LaunchApp { target } => ("pc_launch_app", target.trim().to_ascii_lowercase()),
             VoiceReflex::FocusWindow { query } => ("pc_focus_window", query.trim().to_ascii_lowercase()),
             VoiceReflex::ClickTarget { target } => ("pc_act", target.trim().to_ascii_lowercase()),
+            VoiceReflex::MouseAtCursor { label, .. } => ("pc_mouse", label.trim().to_ascii_lowercase()),
+            VoiceReflex::AnnotateLabel { text } => ("pc_annotate", text.trim().to_ascii_lowercase()),
+            VoiceReflex::Screenshot => ("pc_screenshot", String::new()),
         };
         if let Ok(mut g) = self.last.lock() {
             *g = Some((kind, detail, Instant::now()));

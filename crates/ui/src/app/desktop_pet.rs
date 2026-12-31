@@ -883,7 +883,13 @@ impl DesktopPet {
     }
 
     pub(super) fn toggle_live_voice_mic(&mut self, cx: &mut Context<Self>) {
-        let _ = self.owner.update(cx, |app, cx| app.toggle_live_voice_mic(cx));
+        let _ = self.owner.update(cx, |app, cx| {
+            if app.dive_in.is_active() {
+                app.toggle_dive_in_mic(cx);
+            } else {
+                app.toggle_live_voice_mic(cx);
+            }
+        });
         cx.notify();
     }
 
@@ -1076,7 +1082,7 @@ impl Render for DesktopPet {
             self.reviewing = None;
         }
         let global = !app.pending_approvals.is_empty();
-        let dive_in_on = app.live_voice.is_active() && app.live_voice.dive_in_active;
+        let dive_in_on = app.dive_in.is_active();
         let (pending_confirm, paused_by_user) = if dive_in_on {
             // Avoid synchronous `pc_control_state.json` disk reads on every 60 FPS frame.
             thread_local! {
@@ -1101,16 +1107,31 @@ impl Render for DesktopPet {
         } else {
             (None, false)
         };
-        let live_voice = PetLiveVoiceSnap {
-            active: app.live_voice.is_active(),
-            dive_in: app.live_voice.dive_in_active,
-            state: app.live_voice.state,
-            mic_active: app.live_voice.mic_active,
-            output_transcript: app.live_voice.output_transcript.clone(),
-            notice: app.live_voice.notice.clone(),
-            error: app.live_voice.error.clone(),
-            pending_confirm,
-            paused_by_user,
+        let dive_active = app.dive_in.is_active();
+        let live_voice = if dive_active {
+            PetLiveVoiceSnap {
+                active: true,
+                dive_in: true,
+                state: app.dive_in.state,
+                mic_active: app.dive_in.mic_active,
+                output_transcript: String::new(),
+                notice: app.dive_in.notice.clone(),
+                error: app.dive_in.error.clone(),
+                pending_confirm,
+                paused_by_user,
+            }
+        } else {
+            PetLiveVoiceSnap {
+                active: app.live_voice.is_active(),
+                dive_in: false,
+                state: app.live_voice.state,
+                mic_active: app.live_voice.mic_active,
+                output_transcript: app.live_voice.output_transcript.clone(),
+                notice: app.live_voice.notice.clone(),
+                error: app.live_voice.error.clone(),
+                pending_confirm,
+                paused_by_user,
+            }
         };
         self.last_live_voice = (
             live_voice.active,

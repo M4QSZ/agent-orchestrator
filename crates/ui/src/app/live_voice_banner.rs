@@ -99,8 +99,6 @@ impl AgentCockpitApp {
         let speaker_muted = self.live_voice.speaker_muted;
         let collapsed = self.live_voice.collapsed;
         let elapsed = self.live_voice.elapsed_label();
-        let dive_badge = self.render_dive_in_badge(cx);
-        let dive_inline_gate = self.render_dive_in_inline_gates(cx);
 
         let (status_suffix, dot_hsla, animate_dots) = match st {
             LiveVoiceState::Connecting => (
@@ -345,13 +343,8 @@ impl AgentCockpitApp {
                                     .line_height(ui_px(16.))
                                     .font_weight(gpui::FontWeight::MEDIUM)
                                     .text_color(fg)
-                                    .child(if self.live_voice.dive_in_active {
-                                        "Dive In"
-                                    } else {
-                                        crate::i18n::tr(lang, "Live Voice", "Voz en Vivo")
-                                    }),
+                                    .child(crate::i18n::tr(lang, "Live Voice", "Voz en Vivo")),
                             )
-                            .when_some(dive_badge, |row, badge| row.child(badge))
                             .when_some(elapsed, |row, clk| {
                                 row.child(
                                     div()
@@ -493,12 +486,8 @@ impl AgentCockpitApp {
                                     .cursor_pointer()
                                     .hover(move |s| s.bg(row_hover))
                                     .tooltip(move |w, cx| make_wrapped_tooltip(settings_tip.clone(), w, cx))
-                                    .on_click(cx.listener(|this, _, window, cx| {
-                                        if this.live_voice.dive_in_active {
-                                            this.open_computer_control_modal(window, cx);
-                                        } else {
-                                            this.open_live_voice_modal(cx);
-                                        }
+                                    .on_click(cx.listener(|this, _, _, cx| {
+                                        this.open_live_voice_modal(cx);
                                     }))
                                     .child(
                                         Icon::new(LucideIconName::SlidersHorizontal)
@@ -582,7 +571,6 @@ impl AgentCockpitApp {
                             ),
                     ),
             )
-            .when_some(dive_inline_gate, |drawer, bar| drawer.child(bar))
             .when(!collapsed, |drawer| {
                 drawer.child(self.render_live_voice_transcript_drawer(
                     fg,

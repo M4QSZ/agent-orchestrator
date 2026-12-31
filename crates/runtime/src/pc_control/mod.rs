@@ -28,6 +28,8 @@ mod win_windows;
 pub(crate) mod macos_native;
 #[cfg(not(target_os = "windows"))]
 mod unix_desktop;
+#[cfg(not(target_os = "windows"))]
+mod unix_input_extra;
 
 #[cfg(target_os = "macos")]
 pub(crate) use unix_desktop::macos_preflight_screen_capture;
@@ -275,7 +277,12 @@ pub fn mouse_action(
     }
     #[cfg(not(target_os = "windows"))]
     {
-        unix_desktop::mouse_action(action, x, y, end_x, end_y, scroll_delta)
+        let orig = (!matches!(action, MouseAction::Move)).then(unix_input_extra::cursor_position).flatten();
+        let res = unix_desktop::mouse_action(action, x, y, end_x, end_y, scroll_delta);
+        if res.is_ok() {
+            unix_input_extra::restore_linux_cursor(orig);
+        }
+        res
     }
 }
 
@@ -302,7 +309,19 @@ pub fn keyboard_action(text: Option<&str>, keys: Option<&str>) -> Result<(), Str
     }
     #[cfg(not(target_os = "windows"))]
     {
-        unix_desktop::keyboard_action(text, keys)
+        if text.is_none()
+            && let Some(k) = keys
+            && let Some(res) = unix_input_extra::try_unix_media_hotkey(k)
+        {
+            return res;
+        }
+        #[cfg(not(target_os = "macos"))]
+        let normalized_keys = keys.map(unix_input_extra::normalize_linux_combo);
+        #[cfg(not(target_os = "macos"))]
+        let keys_ref = normalized_keys.as_deref();
+        #[cfg(target_os = "macos")]
+        let keys_ref = keys;
+        unix_desktop::keyboard_action(text, keys_ref)
     }
 }
 
@@ -366,6 +385,18 @@ pub fn allow_external_console_pid(pid: u32) {
     #[cfg(not(target_os = "windows"))]
     {
         let _ = pid;
+    }
+}
+
+/// Devuelve la posición actual del cursor físico en píxeles de pantalla si el SO la expone.
+pub fn cursor_position() -> Option<(i32, i32)> {
+    #[cfg(target_os = "windows")]
+    {
+        win_input::current_cursor_position()
+    }
+    #[cfg(not(target_os = "windows"))]
+    {
+        unix_input_extra::cursor_position()
     }
 }
 

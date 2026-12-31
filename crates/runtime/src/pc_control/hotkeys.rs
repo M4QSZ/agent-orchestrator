@@ -38,6 +38,20 @@ pub fn parse_hotkey_vks(combo: &str) -> Result<Vec<u16>, String> {
             "f10" => 0x79,
             "f11" => 0x7A,
             "f12" => 0x7B,
+            "printscreen" | "prtsc" => 0x2C,
+            "=" | "equal" | "equals" | "plus" => 0xBB,
+            "-" | "minus" | "dash" | "hyphen" => 0xBD,
+            "," | "comma" => 0xBC,
+            "." | "period" | "dot" => 0xBE,
+            "/" | "slash" | "forwardslash" => 0xBF,
+            "[" | "bracketleft" | "leftbracket" => 0xDB,
+            "]" | "bracketright" | "rightbracket" => 0xDD,
+            "volumemute" | "mute" => 0xAD,
+            "volumedown" => 0xAE,
+            "volumeup" => 0xAF,
+            "medianext" => 0xB0,
+            "mediaprev" => 0xB1,
+            "mediaplaypause" => 0xB3,
             other if other.len() == 1 => {
                 let b = other.as_bytes()[0];
                 if b.is_ascii_lowercase() {
