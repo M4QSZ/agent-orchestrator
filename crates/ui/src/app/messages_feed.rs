@@ -192,7 +192,6 @@ impl AgentCockpitApp {
                                 && turn.show_raw
                                 && !turn.ansi_lines.is_empty();
                             let open_table_link = Self::chat_link_opener(cx);
-                            let has_ansi = !turn.ansi_lines.is_empty();
                             let is_active = turn.status.is_active();
                             let dir_differs = turn.working_dir != thread.working_dir;
                             let dir_full = if dir_differs || analyzed_count > 0 {
@@ -285,8 +284,6 @@ impl AgentCockpitApp {
                                     has_thought,
                                     show_thinking,
                                     show_analyzed,
-                                    show_raw,
-                                    has_ansi,
                                     is_active,
                                     dir_differs,
                                     dir_full,
@@ -449,7 +446,19 @@ impl AgentCockpitApp {
                                     ))
                                 })
                                 .when_some(turn.error_text.as_deref(), |col, error| {
-                                    col.child(self.render_failure_card(turn, error, cx))
+                                    let is_latest_assistant = thread
+                                        .turns
+                                        .iter()
+                                        .rposition(|t| !t.is_user)
+                                        == Some(turn_ix);
+                                    col.child(self.render_failure_card(
+                                        thread_id,
+                                        turn,
+                                        is_latest_assistant,
+                                        thread.auto_resume_at,
+                                        error,
+                                        cx,
+                                    ))
                                 })
                                 .when(!is_active && !turn.markdown_text.trim().is_empty(), |col| {
                                     col.child(self.render_copy_bar(turn, cx))

@@ -97,6 +97,9 @@ fn full_cached_style() -> StyleRefinement {
 }
 
 pub(in crate::app) struct ViewIslands {
+    // A reused panel skips prepaint. Keep its most recent card bounds across root frames.
+    pub(super) right_card_bounds: super::preview_panel::LiveGlassBounds,
+    pub(super) native_panels: Rc<Cell<Option<crate::macos_glass::GlassPanelLayout>>>,
     sidebar: IslandSlot<SidebarIsland, SidebarIslandProps>,
     sidebar_footer: IslandSlot<SidebarFooterIsland, SidebarFooterIslandProps>,
     header: IslandSlot<HeaderIsland, HeaderIslandProps>,
@@ -110,6 +113,8 @@ pub(in crate::app) struct ViewIslands {
 impl ViewIslands {
     pub(in crate::app) fn new(cx: &mut Context<AgentCockpitApp>) -> Self {
         Self {
+            right_card_bounds: Rc::default(),
+            native_panels: Rc::default(),
             sidebar: IslandSlot::new(cx, SidebarIsland::new),
             sidebar_footer: IslandSlot::new(cx, SidebarFooterIsland::new),
             header: IslandSlot::new(cx, HeaderIsland::new),

@@ -3,7 +3,10 @@
 use crate::readability::ui_px;
 use super::*;
 
+mod files;
 mod labels;
+mod names;
+pub(in crate::app) use names::activity_id as subagent_activity_id;
 mod panel;
 mod retention;
 #[cfg(test)]

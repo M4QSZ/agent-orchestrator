@@ -90,20 +90,56 @@ fn parse_clock_reset_utc(text: &str, now_local: DateTime<Local>) -> Option<i64> 
     let lower = text.to_ascii_lowercase();
     let idx = lower.find("resets ")?;
     let tail = lower[idx + 7..].trim();
-    let token: String = tail
-        .chars()
-        .take_while(|c| c.is_ascii_alphanumeric() || *c == ':' || *c == '/' || *c == ' ')
-        .collect();
-    let first = token.split_whitespace().next().unwrap_or("");
-    let is_pm = first.ends_with("pm");
-    let is_am = first.ends_with("am");
-    let clean = first.trim_end_matches("pm").trim_end_matches("am");
+    let mut parts = tail.split_whitespace();
+    let first = parts.next()?;
+    let t = parse_12h_or_24h_time(first, parts.next())?;
+    let mut local_dt = Local
+        .from_local_datetime(&NaiveDateTime::new(now_local.date_naive(), t))
+        .earliest()?;
+    if local_dt <= now_local {
+        let tomorrow = now_local.date_naive().succ_opt()?;
+        local_dt = Local
+            .from_local_datetime(&NaiveDateTime::new(tomorrow, t))
+            .earliest()?;
+    }
+    Some(local_dt.with_timezone(&Utc).timestamp())
+}
+
+fn parse_month_name(token: &str) -> Option<u32> {
+    match token {
+        "jan" | "january" => Some(1),
+        "feb" | "february" => Some(2),
+        "mar" | "march" => Some(3),
+        "apr" | "april" => Some(4),
+        "may" => Some(5),
+        "jun" | "june" => Some(6),
+        "jul" | "july" => Some(7),
+        "aug" | "august" => Some(8),
+        "sep" | "sept" | "september" => Some(9),
+        "oct" | "october" => Some(10),
+        "nov" | "november" => Some(11),
+        "dec" | "december" => Some(12),
+        _ => None,
+    }
+}
+
+fn parse_12h_or_24h_time(time_tok: &str, meridiem: Option<&str>) -> Option<NaiveTime> {
+    let raw = time_tok.trim_end_matches(|c: char| matches!(c, '.' | ',' | ';' | ')' | '!'));
+    let (clean, is_am, is_pm) = match meridiem.map(|m| m.trim_end_matches(|c: char| matches!(c, '.' | ',' | ';' | ')' | '!'))) {
+        Some("am") => (raw, true, false),
+        Some("pm") => (raw, false, true),
+        _ => (
+            raw.trim_end_matches("am").trim_end_matches("pm"),
+            raw.ends_with("am"),
+            raw.ends_with("pm"),
+        ),
+    };
     if clean.is_empty() {
         return None;
     }
     let (mut h, m) = if let Some((hs, ms)) = clean.split_once(':') {
         (hs.parse::<u32>().ok()?, ms.parse::<u32>().ok()?)
-    } else if is_pm || is_am {
+    } else if is_am || is_pm {
         (clean.parse::<u32>().ok()?, 0u32)
     } else {
         return None;
@@ -113,22 +149,54 @@ fn parse_clock_reset_utc(text: &str, now_local: DateTime<Local>) -> Option<i64> 
     } else if is_am && h == 12 {
         h = 0;
     }
-    let t = NaiveTime::from_hms_opt(h, m, 0)?;
+    NaiveTime::from_hms_opt(h, m, 0)
+}
+
+fn parse_try_again_at_utc(text: &str, now_local: DateTime<Local>) -> Option<i64> {
+    let lower = text.to_ascii_lowercase();
+    let markers = ["try again at ", "retry at ", "available at ", "reintentar a las "];
+    let tail = markers
+        .iter()
+        .find_map(|m| lower.find(m).map(|idx| lower[idx + m.len()..].trim()))?;
+    let words: Vec<&str> = tail.split_whitespace().take(6).collect();
+    if words.is_empty() {
+        return None;
+    }
+    // Format: "Dec 31st, 2026 12:16 AM" or "Dec 31, 12:16 AM"
+    if let Some(month) = parse_month_name(words[0].trim_end_matches('.')) {
+        let day_str = words.get(1)?.trim_end_matches(',');
+        let day_digits: String = day_str.chars().take_while(|c| c.is_ascii_digit()).collect();
+        let day: u32 = day_digits.parse().ok()?;
+        let (year, time_ix) = match words.get(2).and_then(|w| w.trim_end_matches(',').parse::<i32>().ok()) {
+            Some(y) if (2020..=2100).contains(&y) => (Some(y), 3usize),
+            _ => (None, 2usize),
+        };
+        let t = parse_12h_or_24h_time(words.get(time_ix)?, words.get(time_ix + 1).copied())?;
+        let y = year.unwrap_or_else(|| now_local.date_naive().year());
+        let d = NaiveDate::from_ymd_opt(y, month, day)?;
+        let mut local_dt = Local.from_local_datetime(&NaiveDateTime::new(d, t)).earliest()?;
+        if year.is_none() && local_dt <= now_local {
+            let d_next = NaiveDate::from_ymd_opt(y + 1, month, day)?;
+            local_dt = Local.from_local_datetime(&NaiveDateTime::new(d_next, t)).earliest()?;
+        }
+        return Some(local_dt.with_timezone(&Utc).timestamp());
+    }
+    // Format: "try again at 12:16 AM" or "try again at 14:30"
+    let t = parse_12h_or_24h_time(words[0], words.get(1).copied())?;
     let mut local_dt = Local
         .from_local_datetime(&NaiveDateTime::new(now_local.date_naive(), t))
-        .single()?;
+        .earliest()?;
     if local_dt <= now_local {
         let tomorrow = now_local.date_naive().succ_opt()?;
         local_dt = Local
             .from_local_datetime(&NaiveDateTime::new(tomorrow, t))
-            .single()?;
+            .earliest()?;
     }
     Some(local_dt.with_timezone(&Utc).timestamp())
 }
 
-/// Detecta un límite temporal recuperable de cuota/rate-limit y devuelve el timestamp UTC
-/// de reanudación (`hora_de_reinicio + 60s` de margen) junto con una etiqueta legible.
-pub fn parse_rate_limit_resume_utc_at(
+/// Extrae una marca explícita de reinicio de cuota (sin aplicar el fallback genérico de 65s).
+pub fn parse_explicit_rate_limit_reset_utc_at(
     err_text: &str,
     windows: &[PlanQuotaWindow],
     now_utc: DateTime<Utc>,
@@ -158,6 +226,9 @@ pub fn parse_rate_limit_resume_utc_at(
     }
 
     let now_local = now_utc.with_timezone(&Local);
+    if let Some(ts) = parse_try_again_at_utc(err_text, now_local) {
+        return Some((ts + 60, "Reinicio programado + 60s".into()));
+    }
     if let Some(ts) = parse_clock_reset_utc(err_text, now_local) {
         return Some((ts + 60, "Reinicio horario + 60s".into()));
     }
@@ -169,6 +240,32 @@ pub fn parse_rate_limit_resume_utc_at(
         {
             return Some((ts + 60, format!("{} ({lbl}) + 60s", w.label)));
         }
+    }
+
+    None
+}
+
+/// Variante de [`parse_explicit_rate_limit_reset_utc_at`] usando la hora UTC actual.
+pub fn parse_explicit_rate_limit_reset_utc(
+    err_text: &str,
+    windows: &[PlanQuotaWindow],
+) -> Option<(i64, String)> {
+    parse_explicit_rate_limit_reset_utc_at(err_text, windows, Utc::now())
+}
+
+/// Detecta un límite temporal recuperable de cuota/rate-limit y devuelve el timestamp UTC
+/// de reanudación (`hora_de_reinicio + 60s` de margen) junto con una etiqueta legible.
+pub fn parse_rate_limit_resume_utc_at(
+    err_text: &str,
+    windows: &[PlanQuotaWindow],
+    now_utc: DateTime<Utc>,
+) -> Option<(i64, String)> {
+    use crate::diagnostics::{FailureKind, classify_failure};
+    if classify_failure(err_text) != FailureKind::Quota {
+        return None;
+    }
+    if let Some(found) = parse_explicit_rate_limit_reset_utc_at(err_text, windows, now_utc) {
+        return Some(found);
     }
 
     // Límite transitorio RPM/TPM/429 sin marca explícita: esperar 1m05s.
@@ -184,4 +281,28 @@ pub fn parse_rate_limit_resume_utc(
     windows: &[PlanQuotaWindow],
 ) -> Option<(i64, String)> {
     parse_rate_limit_resume_utc_at(err_text, windows, Utc::now())
+}
+
+#[cfg(test)]
+mod rate_limit_tests {
+    use super::*;
+
+    #[test]
+    fn parses_chatgpt_try_again_at_month_day_year_clock() {
+        let now_local = Local
+            .with_ymd_and_hms(2026, 12, 30, 19, 50, 0)
+            .earliest()
+            .unwrap();
+        let now_utc = now_local.with_timezone(&Utc);
+        let msg = "You've hit your usage limit. Upgrade to Pro (https://chatgpt.com/explore/pro), visit https://chatgpt.com/settings/usage to purchase more credits or try again at Dec 31st, 2026 12:16 AM.";
+        let (ts, _) = parse_explicit_rate_limit_reset_utc_at(msg, &[], now_utc).expect("parsed");
+        let expected = Local
+            .with_ymd_and_hms(2026, 12, 31, 0, 16, 0)
+            .earliest()
+            .unwrap()
+            .with_timezone(&Utc)
+            .timestamp()
+            + 60;
+        assert_eq!(ts, expected);
+    }
 }

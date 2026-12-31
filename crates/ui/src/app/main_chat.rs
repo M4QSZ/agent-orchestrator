@@ -828,7 +828,7 @@ impl AgentCockpitApp {
                                     )
                                     .into_any_element()
                             })
-                            .when(!has_turns, |view| {
+                            .when(!has_turns && self.split_thread.is_some(), |view| {
                                 view.child(
                                     Scrollbar::vertical(&self.welcome_scroll)
                                         .id("welcome-scrollbar")
@@ -888,11 +888,13 @@ impl AgentCockpitApp {
                                 } else {
                                     dock.into_any_element()
                                 };
-                                view.child(
-                                    Scrollbar::vertical(&self.chat_list_state)
-                                        .id("chat-scrollbar")
-                                        .mode(ScrollbarMode::Hover),
-                                )
+                                view.when(self.split_thread.is_some(), |view| {
+                                    view.child(
+                                        Scrollbar::vertical(&self.chat_list_state)
+                                            .id("chat-scrollbar")
+                                            .mode(ScrollbarMode::Hover),
+                                    )
+                                })
                                 // Soft bottom scrim beneath the floating composer so scrolled chat
                                 // content glides smoothly underneath instead of hard-clipping at the dock.
                                 .when(bottom_fade_alpha > 0.001, |v| {

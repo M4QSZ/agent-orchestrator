@@ -1,4 +1,7 @@
 //! Panel lateral de cambios Git y visor de diffs línea por línea.
+// cockpit-size: Separar el visor duplicaría las referencias a archivos filtrados y estilos de cada hunk.
+
+mod header;
 
 use crate::readability::ui_px;
 use super::*;
@@ -83,104 +86,16 @@ impl AgentCockpitApp {
         let status_note = self.diff_status_note.clone();
 
         let pal = floating_palette(is_dark);
-        let panel_close = || {
-            Button::new("changes-close-panel")
-                .xsmall()
-                .ghost()
-                .icon(LucideIconName::Close)
-                .tooltip(crate::i18n::t("Back to panels menu", "Volver a paneles y herramientas"))
-                .on_click(cx.listener(|this, _, _, cx| {
-                    this.right_panel_changes_open = false;
-                    this.right_panel_menu_open = true;
-                    cx.notify();
-                }))
-        };
-        let win_ctrl_pad = self.right_panel_win_ctrl_pad();
-
         v_flex()
             .size_full()
             .min_w_0()
             .min_h_0()
-            .child(
-                h_flex()
-                    .w_full()
-                    .h(ui_px(36.))
-                    .flex_shrink_0()
-                    .px_3()
-                    .when(win_ctrl_pad > 0.0, |row| row.pr(ui_px(win_ctrl_pad)))
-                    .items_center()
-                    .justify_between()
-                    .gap_1p5()
-                    .child(
-                        h_flex()
-                            .min_w_0()
-                            .overflow_hidden()
-                            .items_center()
-                            .gap_1p5()
-                            .child(Icon::new(LucideIconName::FileText).size(ui_px(13.5)).text_color(muted))
-                            .child(
-                                div()
-                                    .text_xs()
-                                    .font_weight(gpui::FontWeight::SEMIBOLD)
-                                    .child(format!("{} ({})", crate::i18n::t("Changes", "Cambios"), files.len())),
-                            ),
-                    )
-                    .child(
-                        h_flex()
-                            .items_center()
-                            .gap_0p5()
-                            .child(
-                                Button::new("changes-audit-2nd-btn")
-                                    .rounded_full()
-                                    .xsmall()
-                                    .ghost()
-                                    .icon(LucideIconName::Sparkles)
-                                    .loading(self.diff_review_running)
-                                    .disabled(self.diff_review_running)
-                                    .tooltip(crate::i18n::t(
-                                        "Audit diff with an independent 2nd agent (Read-Only + RADAR)",
-                                        "Auditar el diff con un 2º agente independiente (Read-Only + RADAR)",
-                                    ))
-                                    .on_click(cx.listener(|this, _, _, cx| {
-                                        this.run_second_agent_diff_review(cx);
-                                    })),
-                            )
-                            .child(
-                                Button::new("changes-publish-pr-btn")
-                                    .rounded_full()
-                                    .xsmall()
-                                    .ghost()
-                                    .icon(LucideIconName::Send)
-                                    .tooltip(crate::i18n::t(
-                                        "Git Publish: Staged/Unstaged, Commit, Push & Draft PR",
-                                        "Publicar en Git: Staged/Unstaged, Commit, Push y Draft PR",
-                                    ))
-                                    .on_click(cx.listener(|this, _, window, cx| {
-                                        this.open_git_publish_modal(window, cx);
-                                    })),
-                            )
-                            .child(
-                                Button::new("changes-refresh-panel")
-                                    .rounded_full()
-                                    .xsmall()
-                                    .ghost()
-                                    .icon(LucideIconName::RefreshCw)
-                                    .tooltip(crate::i18n::t("Refresh Git changes", "Actualizar cambios Git"))
-                                    .on_click(cx.listener(|this, _, _, cx| {
-                                        this.refresh_changes_diff(cx);
-                                    })),
-                            )
-                            .child(panel_close())
-                            .map(Self::drawer_actions),
-                    ),
-            )
+            .child(self.changes_header(files.len(), cx))
             .child(
                 h_flex()
                     .w_full()
                     .px_2p5()
                     .pb_1p5()
-                    .border_b_1()
-                    .border_color(pal.hairline)
                     .items_center()
                     .gap_1()
                     .child(

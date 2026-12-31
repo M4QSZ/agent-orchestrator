@@ -104,7 +104,6 @@ impl AgentCockpitApp {
                 .py(ui_px(6.5))
                 .rounded_full()
                 .cursor_pointer()
-                .when(is_on, |d| d.bg(pal.row_active))
                 .hover(move |s| s.bg(row_hover))
                 .on_click(move |_, window, cx| {
                     on_pick(window, cx);
@@ -162,7 +161,13 @@ impl AgentCockpitApp {
                                 .gap_1p5()
                                 .when_some(badge, |r, b| {
                                     let badge_active = b == "ON" || is_on;
-                                    r.child(menu_pill_badge(b, badge_active, false, is_dark, pfg, pm))
+                                    r.child(
+                                        div()
+                                            .text_size(ui_px(10.5))
+                                            .font_weight(gpui::FontWeight::MEDIUM)
+                                            .text_color(if badge_active { pfg } else { pm })
+                                            .child(b),
+                                    )
                                 })
                                 .when(is_on, |r| {
                                     r.child(div().size(ui_px(5.)).rounded_full().bg(active_dot))
@@ -437,8 +442,12 @@ impl AgentCockpitApp {
                                 ))
                             })
                             .when(disp.dev_panels_and_bugs || has_turns || active_wt.is_some(), |col| {
-                                col
-                                    .child(menu_section_header(crate::i18n::t("ACTIONS", "ACCIONES"), pm))
+                                col.child(
+                                    div().pt_2().child(menu_section_header(
+                                        crate::i18n::t("ACTIONS", "ACCIONES"),
+                                        pm,
+                                    )),
+                                )
                             })
                             .when(disp.dev_panels_and_bugs, |col| {
                                 col.child(panel_row(

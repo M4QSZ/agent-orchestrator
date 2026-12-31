@@ -9,7 +9,6 @@ impl AgentCockpitApp {
     ) -> impl IntoElement {
         let is_dark = cx.theme().is_dark();
         let muted = cx.theme().muted_foreground;
-        let border = cx.theme().border;
         let running = !matches!(session.status.as_str(), "Listo" | "Interrumpido" | "Error");
         let is_error = matches!(session.status.as_str(), "Interrumpido" | "Error");
         let end = if running { chrono::Utc::now().timestamp() } else { session.heartbeat_at };
@@ -33,34 +32,15 @@ impl AgentCockpitApp {
         };
         let is_en = crate::i18n::current() == crate::i18n::UiLanguage::En;
         let run_id = session.run_id.clone();
-        let step_skip = session.activity.len().saturating_sub(60);
-        let step_total = session.activity.len().saturating_sub(step_skip);
-        let theme_bg = cx.theme().background;
         let theme_fg = cx.theme().foreground;
         let primary = cx.theme().primary;
-        let mut peer_map: HashMap<String, orchestrator_runtime::coordination::ActiveSession> =
-            HashMap::new();
-        for s in self.delegated.iter().chain(self.subagent_cache.values()) {
-            if s.thread_id == session.thread_id {
-                peer_map
-                    .entry(s.run_id.clone())
-                    .and_modify(|cur| {
-                        if s.heartbeat_at >= cur.heartbeat_at {
-                            *cur = s.clone();
-                        }
-                    })
-                    .or_insert_with(|| s.clone());
-            }
-        }
-        let mut peer_sessions: Vec<_> = peer_map.into_values().collect();
-        peer_sessions.sort_by(|a, b| {
-            a.started_at
-                .cmp(&b.started_at)
-                .then_with(|| a.run_id.cmp(&b.run_id))
-        });
+        let peer_sessions = self.named_peers(session);
+        let display_name = peer_sessions.iter()
+            .find(|(s, _)| s.run_id == session.run_id)
+            .map(|(_, name)| name.clone())
+            .unwrap_or_else(|| crate::i18n::t("Agent", "Agente").to_string());
         let theme_pal = crate::theme::current_palette();
         let ok_col: gpui::Hsla = gpui::rgb_to_hsla(theme_pal.ok);
-        let err_col: gpui::Hsla = gpui::rgb_to_hsla(theme_pal.err);
         let row_hover = theme_pal.row_hover;
         let ws_root_norm = session
             .working_dir
@@ -69,205 +49,15 @@ impl AgentCockpitApp {
             .trim_start_matches("//?/")
             .trim_end_matches('/')
             .to_string();
-        let render_file_card = |title: &'static str,
-                                id_prefix: &'static str,
-                                files: Vec<String>,
-                                is_modified: bool,
-                                cx: &mut Context<Self>| {
-            let count = files.len();
-            let copy_all = files.join("\n");
-            let first_file = files.first().cloned();
-            let card_border = theme_pal.border;
-            let _row_divider = theme_pal.hairline;
-            let row_hover = theme_pal.row_hover;
-            let hdr_bg = theme_pal.pill_bg;
-            let count_bg = theme_pal.pill_active_bg;
-            let ok_col = theme_pal.ok;
-            v_flex()
-                .w_full()
-                .min_w_0()
-                .flex_shrink_0()
-                .rounded(crate::theme::radius::surface()).when(!cfg!(target_os = "windows"), |d| d.rounded_smoothing_ios())
-                .border_1()
-                .border_color(card_border)
-                .bg(if is_dark { gpui::Hsla { alpha: 0.9, ..cx.theme().sidebar } } else { cx.theme().sidebar })
-                .overflow_hidden()
-                .child(
-                    h_flex()
-                        .w_full()
-                        .min_w_0()
-                        .flex_shrink_0()
-                        .px_3()
-                        .py_1p5()
-                        .rounded_tl(crate::theme::radius::surface_inner())
-                        .rounded_tr(crate::theme::radius::surface_inner())
-                        .bg(hdr_bg)
-                        .justify_between()
-                        .items_center()
-                        .gap_2()
-                        .child(
-                            h_flex()
-                                .flex_1()
-                                .min_w_0()
-                                .items_center()
-                                .gap_1p5()
-                                .child(
-                                    Icon::new(LucideIconName::FileText)
-                                        .size(ui_px(12.))
-                                        .flex_shrink_0()
-                                        .text_color(if is_modified { gpui::rgb_to_hsla(ok_col) } else { muted }),
-                                )
-                                .child(
-                                    div()
-                                        .min_w_0()
-                                        .truncate()
-                                        .text_xs()
-                                        .font_weight(gpui::FontWeight::MEDIUM)
-                                        .text_color(theme_fg)
-                                        .child(title),
-                                )
-                                .child(
-                                    div()
-                                        .flex_shrink_0()
-                                        .px_1p5()
-                                        .py(ui_px(0.5))
-                                        .rounded_full()
-                                        .bg(count_bg)
-                                        .text_size(ui_px(10.))
-                                        .font_weight(gpui::FontWeight::MEDIUM)
-                                        .text_color(muted)
-                                        .child(count.to_string()),
-                                ),
-                        )
-                        .child(
-                            h_flex()
-                                .flex_shrink_0()
-                                .items_center()
-                                .gap_1()
-                                .when(is_modified, |r| {
-                                    r.child(
-                                        Button::new((id_prefix, 9998usize))
-                                            .xsmall()
-                                            .ghost()
-                                            .icon(LucideIconName::PanelRightOpen)
-                                            .label(crate::i18n::t("Review", "Revisar"))
-                                            .tooltip(crate::i18n::t(
-                                                "Open code review panel on the right",
-                                                "Abrir panel de code review a la derecha",
-                                            ))
-                                            .on_click(cx.listener(move |this, _, _, cx| {
-                                                this.open_file_in_changes_panel(first_file.clone(), cx);
-                                            })),
-                                    )
-                                })
-                                .child(
-                                    Clipboard::new((id_prefix, 9999usize))
-                                        .xsmall()
-                                        .tooltip(crate::i18n::t("Copy file list", "Copiar lista de archivos"))
-                                        .value(copy_all),
-                                ),
-                        ),
-                )
-                .child(
-                    div()
-                        .id((id_prefix, 9996usize))
-                        .w_full()
-                        .max_h(ui_px(280.))
-                        .overflow_y_scroll()
-                        .child(
-                            v_flex()
-                                .w_full()
-                                .min_w_0()
-                                .flex_shrink_0()
-                                .children(files.into_iter().enumerate().map(|(ix, raw_path)| {
-                                let target_file = raw_path.clone();
-                                let rel_path = normalize_subagent_rel_path(&raw_path, &ws_root_norm);
-                                let file_name = Path::new(&rel_path)
-                                    .file_name()
-                                    .map(|n| n.to_string_lossy().to_string())
-                                    .filter(|s| !s.is_empty())
-                                    .unwrap_or_else(|| short_file_label(&raw_path));
-                                let parent_dir = rel_path
-                                    .rsplit_once('/')
-                                    .map(|(dir, _)| compact_display_dir(dir))
-                                    .filter(|s| !s.is_empty());
-                                let tip_text = if is_modified {
-                                    format!("{rel_path}\n{}", crate::i18n::t("Click to review diff", "Clic para revisar diff"))
-                                } else {
-                                    rel_path.clone()
-                                };
-                                let is_last = ix + 1 == count;
-                                let rel_copy = rel_path.clone();
-                                v_flex()
-                                    .w_full()
-                                    .when(ix > 0, |r| r.mt(ui_px(1.)))
-                                    .child(
-                                        h_flex()
-                                            .w_full()
-                                            .px_3()
-                                            .py_1p5()
-                                            .when(is_last, |r| r.rounded_bl(crate::theme::radius::surface_inner()).rounded_br(crate::theme::radius::surface_inner()))
-                                            .justify_between()
-                                            .items_center()
-                                            .gap_2()
-                                            .hover(move |s| s.bg(row_hover))
-                                            .child(
-                                                h_flex()
-                                                    .id((id_prefix, ix))
-                                                    .flex_1()
-                                                    .min_w_0()
-                                                    .items_center()
-                                                    .gap_1p5()
-                                                    .tooltip(move |w, cx| make_wrapped_tooltip(tip_text.clone(), w, cx))
-                                                    .when(is_modified, |r| {
-                                                        r.cursor_pointer().on_click(cx.listener(move |this, _, _, cx| {
-                                                            this.open_file_in_changes_panel(Some(target_file.clone()), cx);
-                                                        }))
-                                                    })
-                                                    .child(
-                                                        Icon::new(LucideIconName::FileText)
-                                                            .size(ui_px(12.))
-                                                            .text_color(gpui::Hsla { alpha: 0.65, ..muted }),
-                                                    )
-                                                    .child(
-                                                        div()
-                                                            .min_w_0()
-                                                            .flex_shrink_0()
-                                                            .text_xs()
-                                                            .font_weight(gpui::FontWeight::MEDIUM)
-                                                            .text_color(theme_fg)
-                                                            .child(file_name),
-                                                    )
-                                                    .when_some(parent_dir, |r, dir_s| {
-                                                        r.child(
-                                                            div()
-                                                                .flex_1()
-                                                                .min_w_0()
-                                                                .truncate()
-                                                                .text_size(ui_px(11.))
-                                                                .text_color(gpui::Hsla { alpha: 0.72, ..muted })
-                                                                .child(dir_s),
-                                                        )
-                                                    }),
-                                            )
-                                            .child(
-                                                Clipboard::new((id_prefix, ix + 1000))
-                                                    .xsmall()
-                                                    .tooltip(crate::i18n::t("Copy path", "Copiar ruta"))
-                                                    .value(rel_copy),
-                                            ),
-                                    )
-                                    })),
-                        ),
-                )
-        };
         let mod_files = dedup_subagent_files(&session.modified_files, &ws_root_norm);
         let rev_files = dedup_subagent_files(&session.active_files, &ws_root_norm);
         let mod_count = mod_files.len();
         let rev_count = rev_files.len();
         let first_mod_file = mod_files.first().cloned();
-        let mod_card = (!mod_files.is_empty()).then(|| {
-            render_file_card(
+        let files_key = format!("files:{run_id}");
+        let files_expanded = self.subagent_expanded_sections.contains(&files_key);
+        let mod_card = (files_expanded && !mod_files.is_empty()).then(|| {
+            files::render_file_list(
                 crate::i18n::t("Modified files", "Archivos modificados"),
                 "sub-mod-file",
                 mod_files,
@@ -275,8 +65,8 @@ impl AgentCockpitApp {
                 cx,
             )
         });
-        let rev_card = (!rev_files.is_empty()).then(|| {
-            render_file_card(
+        let rev_card = (files_expanded && !rev_files.is_empty()).then(|| {
+            files::render_file_list(
                 crate::i18n::t("Reviewed files", "Archivos revisados"),
                 "sub-read-file",
                 rev_files,
@@ -285,7 +75,6 @@ impl AgentCockpitApp {
             )
         });
 
-        let pal = floating_palette(is_dark);
         let panel_close = || {
             Button::new("subagent-panel-back")
                 .xsmall()
@@ -311,16 +100,8 @@ impl AgentCockpitApp {
 
         let prompt_key = format!("prompt:{run_id}");
         let thinking_key = format!("thinking:{run_id}");
-        let activity_key = format!("activity:{run_id}");
-        let files_key = format!("files:{run_id}");
         let prompt_expanded = self.subagent_expanded_sections.contains(&prompt_key);
         let thinking_expanded = self.subagent_expanded_sections.contains(&thinking_key);
-        let activity_expanded = if running {
-            !self.subagent_expanded_sections.contains(&activity_key)
-        } else {
-            self.subagent_expanded_sections.contains(&activity_key)
-        };
-        let files_expanded = self.subagent_expanded_sections.contains(&files_key);
 
         let full_prompt = if !session.prompt_text.trim().is_empty() {
             orchestrator_runtime::coordination::clean_subagent_prompt(&session.prompt_text)
@@ -367,29 +148,6 @@ impl AgentCockpitApp {
         let user_bubble_bg = theme_pal.glass_user_bubble(bubble_bg_opaque, false);
         let user_bubble_border = theme_pal.glass_border();
 
-        let activity_summary_line = if running {
-            session.activity.last().map(|act| {
-                let (verb, summary) = Self::split_activity_step(act);
-                match summary {
-                    Some(rest) if !rest.is_empty() => format!("{verb} · {}", clip_chars(&rest, 42)),
-                    _ => clip_chars(&verb, 48),
-                }
-            })
-        } else {
-            None
-        };
-        let steps_count_label = if is_en {
-            if session.activity.len() == 1 {
-                "1 step".to_string()
-            } else {
-                format!("{} steps", session.activity.len())
-            }
-        } else if session.activity.len() == 1 {
-            "1 paso".to_string()
-        } else {
-            format!("{} pasos", session.activity.len())
-        };
-
         let files_summary_label = match (mod_count, rev_count) {
             (m, r) if m > 0 && r > 0 => {
                 if is_en {
@@ -428,7 +186,7 @@ impl AgentCockpitApp {
                 fmt_tokens(session.output_tokens),
             )
         });
-        let header_meta_tip = meta_strip;
+        let header_meta_tip = format!("{short_model} · {meta_strip}");
         let steer_entries: Vec<orchestrator_runtime::coordination::SubagentSteer> = self
             .subagent_steers
             .get(&session.run_id)
@@ -449,7 +207,6 @@ impl AgentCockpitApp {
         let primary_bg = cx.theme().primary;
         let primary_fg = cx.theme().primary_foreground;
         let primary_hover = cx.theme().primary_hover;
-        let sel_bd = gpui::rgb_to_hsla(if is_dark { rgba(0xffffff42) } else { rgba(0x00000038) });
         let sel_bg = gpui::rgb_to_hsla(if is_dark { rgba(0xffffff12) } else { rgba(0x0000000a) });
 
         v_flex()
@@ -462,8 +219,6 @@ impl AgentCockpitApp {
                     .px_2p5()
                     .when(win_ctrl_pad > 0.0, |row| row.pr(ui_px(win_ctrl_pad)))
                     .py_2()
-                    .border_b_1()
-                    .border_color(pal.hairline)
                     .items_center()
                     .justify_between()
                     .gap_2()
@@ -474,7 +229,7 @@ impl AgentCockpitApp {
                             .items_center()
                             .gap_1()
                             .flex_wrap()
-                            .children(peer_sessions.iter().enumerate().map(|(ix, ps)| {
+                            .children(peer_sessions.iter().enumerate().map(|(ix, (ps, name))| {
                                 let is_sel = ps.run_id == session.run_id;
                                 let pk = Self::subagent_engine_kind(&ps.engine, &ps.model);
                                 let p_rgb = crate::usage_ring::brand_accent_for_model(pk, &ps.model, is_dark);
@@ -482,13 +237,13 @@ impl AgentCockpitApp {
                                     !matches!(ps.status.as_str(), "Listo" | "Interrumpido" | "Error");
                                 let rid = ps.run_id.clone();
                                 let tab_model = compact_subagent_model_label(pk, &ps.model);
-                                let tab_label = format!("#{} · {}", ix + 1, clip_chars(&tab_model, 14));
+                                let tab_label = name.clone();
                                 let clean_title =
                                     orchestrator_runtime::coordination::clean_subagent_title(&ps.title);
                                 let tab_tip = if is_sel {
                                     format!("{clean_title}\n{header_meta_tip}")
                                 } else {
-                                    clean_title
+                                    format!("{clean_title}\n{tab_model}")
                                 };
                                 h_flex()
                                     .id(("sub-tab-pill", ix))
@@ -497,9 +252,8 @@ impl AgentCockpitApp {
                                     .px_2()
                                     .py(ui_px(3.))
                                     .rounded(crate::theme::radius::control())
-                                    .border_1()
-                                    .border_color(if is_sel { sel_bd } else { border })
-                                    .bg(if is_sel { sel_bg } else { theme_bg })
+                                    .when(is_sel, |tab| tab.bg(sel_bg))
+                                    .hover(move |tab| tab.bg(row_hover))
                                     .cursor_pointer()
                                     .tooltip(move |w, cx| make_wrapped_tooltip(tab_tip.clone(), w, cx))
                                     .on_click(cx.listener(move |this, _, _, cx| {
@@ -555,7 +309,7 @@ impl AgentCockpitApp {
                                     .text_xs()
                                     .font_weight(gpui::FontWeight::SEMIBOLD)
                                     .truncate()
-                                    .child(short_model.clone()),
+                                    .child(display_name.clone()),
                             )
                             .into_any_element()
                     })
@@ -680,7 +434,7 @@ impl AgentCockpitApp {
                                                     .text_xs()
                                                     .font_weight(gpui::FontWeight::SEMIBOLD)
                                                     .text_color(theme_fg)
-                                                    .child(short_model),
+                                                    .child(format!("{display_name} · {short_model}")),
                                             ),
                                     )
                                     // Collapsible Thinking block
@@ -690,15 +444,6 @@ impl AgentCockpitApp {
                                             v_flex()
                                                 .w_full()
                                                 .min_w_0()
-                                                .when(thinking_expanded, |c| {
-                                                    c.rounded(crate::theme::radius::surface())
-                                                        .when(!cfg!(target_os = "windows"), |d| {
-                                                            d.rounded_smoothing_ios()
-                                                        })
-                                                        .border_1()
-                                                        .border_color(pal.hairline)
-                                                        .bg(theme_pal.glass_card_bg())
-                                                })
                                                 .child(
                                                     h_flex()
                                                         .id("sub-thinking-toggle")
@@ -765,8 +510,6 @@ impl AgentCockpitApp {
                                                             .w_full()
                                                             .max_h(ui_px(220.))
                                                             .overflow_y_scroll()
-                                                            .border_t_1()
-                                                            .border_color(pal.hairline)
                                                             .px_2p5()
                                                             .py_2()
                                                             .text_size(ui_px(11.))
@@ -777,131 +520,15 @@ impl AgentCockpitApp {
                                                 }),
                                         )
                                     })
-                                    // Collapsible Activity / Tool steps row (compact by default)
-                                    .when(!session.activity.is_empty(), |col| {
-                                        let a_key = activity_key.clone();
-                                        col.child(
-                                            v_flex()
-                                                .w_full()
-                                                .min_w_0()
-                                                .when(activity_expanded, |c| {
-                                                    c.rounded(crate::theme::radius::surface())
-                                                        .when(!cfg!(target_os = "windows"), |d| {
-                                                            d.rounded_smoothing_ios()
-                                                        })
-                                                        .border_1()
-                                                        .border_color(pal.hairline)
-                                                        .bg(theme_pal.glass_card_bg())
-                                                })
-                                                .child(
-                                                    h_flex()
-                                                        .id("sub-activity-toggle")
-                                                        .w_full()
-                                                        .px_2()
-                                                        .py(ui_px(4.5))
-                                                        .rounded(crate::theme::radius::control())
-                                                        .items_center()
-                                                        .justify_between()
-                                                        .gap_2()
-                                                        .cursor_pointer()
-                                                        .hover(move |s| s.bg(row_hover))
-                                                        .on_click(cx.listener(move |this, _, _, cx| {
-                                                            if !this.subagent_expanded_sections.remove(&a_key) {
-                                                                this.subagent_expanded_sections.insert(a_key.clone());
-                                                            }
-                                                            cx.notify();
-                                                        }))
-                                                        .child(
-                                                            h_flex()
-                                                                .flex_1()
-                                                                .min_w_0()
-                                                                .items_center()
-                                                                .gap_1p5()
-                                                                .child(if running {
-                                                                    crate::usage_ring::orbital_arc(
-                                                                        "sub-act-arc",
-                                                                        11.5,
-                                                                        primary,
-                                                                        is_dark,
-                                                                    )
-                                                                } else if is_error {
-                                                                    Icon::new(LucideIconName::Close)
-                                                                        .size(ui_px(11.))
-                                                                        .text_color(err_col)
-                                                                        .into_any_element()
-                                                                } else {
-                                                                    Icon::new(LucideIconName::Check)
-                                                                        .size(ui_px(11.))
-                                                                        .text_color(gpui::Hsla {
-                                                                            alpha: 0.78,
-                                                                            ..ok_col
-                                                                        })
-                                                                        .into_any_element()
-                                                                })
-                                                                .child(
-                                                                    div()
-                                                                        .flex_shrink_0()
-                                                                        .text_size(ui_px(11.))
-                                                                        .font_weight(gpui::FontWeight::MEDIUM)
-                                                                        .text_color(if running { theme_fg } else { muted })
-                                                                        .child(steps_count_label),
-                                                                )
-                                                                .when_some(activity_summary_line, |r, line| {
-                                                                    r.child(
-                                                                        div()
-                                                                            .flex_1()
-                                                                            .min_w_0()
-                                                                            .truncate()
-                                                                            .text_size(ui_px(10.5))
-                                                                            .text_color(muted)
-                                                                            .child(format!("· {line}")),
-                                                                    )
-                                                                }),
-                                                        )
-                                                        .child(
-                                                            Icon::new(if activity_expanded {
-                                                                LucideIconName::ChevronUp
-                                                            } else {
-                                                                LucideIconName::ChevronDown
-                                                            })
-                                                            .size(ui_px(12.))
-                                                            .text_color(muted),
-                                                        ),
-                                                )
-                                                .when(activity_expanded, |c| {
-                                                    c.child(
-                                                        v_flex()
-                                                            .w_full()
-                                                            .border_t_1()
-                                                            .border_color(pal.hairline)
-                                                            .p_1p5()
-                                                            .gap(ui_px(2.))
-                                                            .children(
-                                                                session
-                                                                    .activity
-                                                                    .iter()
-                                                                    .skip(step_skip)
-                                                                    .enumerate()
-                                                                    .map(|(idx, a)| {
-                                                                        let is_last = idx + 1 == step_total;
-                                                                        let (label, summary) =
-                                                                            Self::split_activity_step(a);
-                                                                        Self::render_unified_step_row(
-                                                                            step_skip + idx + 1,
-                                                                            running && is_last,
-                                                                            is_error && is_last,
-                                                                            label,
-                                                                            summary,
-                                                                            is_dark,
-                                                                            theme_fg,
-                                                                            muted,
-                                                                            primary,
-                                                                        )
-                                                                    }),
-                                                            ),
-                                                    )
-                                                }),
-                                        )
+                                    .when(running || is_error || !session.activity.is_empty(), |col| {
+                                        col.child(crate::app::feed_turn_tools::subagent_activity(
+                                            names::activity_id(&run_id),
+                                            &session.activity,
+                                            running,
+                                            is_error,
+                                            theme_fg,
+                                            muted,
+                                        ))
                                     })
                                     // Main Assistant Chat Response (live streaming + final Markdown)
                                     .child(if is_error && !response_text.is_empty() {
@@ -964,27 +591,7 @@ impl AgentCockpitApp {
                                             .child(response_text)
                                             .into_any_element()
                                     } else if running {
-                                        h_flex()
-                                            .w_full()
-                                            .py_1()
-                                            .items_center()
-                                            .gap_1p5()
-                                            .child(crate::usage_ring::orbital_arc(
-                                                "sub-chat-wait-arc",
-                                                12.,
-                                                muted,
-                                                is_dark,
-                                            ))
-                                            .child(
-                                                div()
-                                                    .text_xs()
-                                                    .text_color(muted)
-                                                    .child(crate::i18n::t(
-                                                        "Working on response…",
-                                                        "Trabajando en la respuesta…",
-                                                    )),
-                                            )
-                                            .into_any_element()
+                                        div().into_any_element()
                                     } else {
                                         div()
                                             .w_full()

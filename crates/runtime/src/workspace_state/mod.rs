@@ -50,7 +50,10 @@ pub use io::{
 pub use mirrors::{
     load_all_peer_mirrors_in, load_peer_mirror_in, merge_workspace_threads, save_peer_mirror_in,
 };
-pub use rate_limit::{parse_rate_limit_resume_utc, parse_rate_limit_resume_utc_at};
+pub use rate_limit::{
+    parse_explicit_rate_limit_reset_utc, parse_explicit_rate_limit_reset_utc_at,
+    parse_rate_limit_resume_utc, parse_rate_limit_resume_utc_at,
+};
 pub use recovery::{recover_cli_threads, recover_cli_threads_in};
 pub use split_store::{
     load_workspace_state, load_workspace_state_in, save_split_workspace_state_in,

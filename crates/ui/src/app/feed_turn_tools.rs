@@ -94,9 +94,6 @@ impl AgentCockpitApp {
         _header_hover: gpui::Rgba,
         _cx: &mut Context<Self>,
     ) -> gpui::AnyElement {
-        let pal = crate::theme::current_palette();
-        let ok_col: gpui::Hsla = gpui::rgb_to_hsla(pal.ok);
-        let err_col: gpui::Hsla = gpui::rgb_to_hsla(pal.err);
         let is_turn_error = turn.status == orchestrator_core::agent::AgentStatus::Error;
         let is_en = crate::i18n::current() == crate::i18n::UiLanguage::En;
         let trail = if show_tool_trail {
@@ -105,89 +102,9 @@ impl AgentCockpitApp {
             Vec::new()
         };
 
-        let mut col = v_flex().w_full().min_w_0().gap(ui_px(3.)).px_0p5().py(ui_px(2.));
-
-        if is_active {
-            let live_items: Vec<trail::LiveTrailItem> = if trail.is_empty() {
-                vec![trail::LiveTrailItem {
-                    verb: crate::i18n::t("Thinking…", "Pensando…").into(),
-                    detail: None,
-                }]
-            } else {
-                trail
-                    .into_iter()
-                    .map(|item| trail::LiveTrailItem {
-                        verb: item.verb.into(),
-                        detail: item.detail.map(Into::into),
-                    })
-                    .collect()
-            };
-            col = col.child(trail::live_activity_trail(turn.id, live_items, fg, muted));
-        } else if is_turn_error {
-            let last_detail = trail.last().and_then(|i| i.detail.clone());
-            col = col.child(
-                h_flex()
-                    .w_full()
-                    .min_w_0()
-                    .items_center()
-                    .gap_2()
-                    .child(
-                        div()
-                            .size(ui_px(15.))
-                            .flex_shrink_0()
-                            .flex()
-                            .items_center()
-                            .justify_center()
-                            .child(Icon::new(LucideIconName::Close).size(ui_px(11.5)).text_color(err_col)),
-                    )
-                    .child(
-                        div()
-                            .flex_shrink_0()
-                            .text_xs()
-                            .font_weight(gpui::FontWeight::MEDIUM)
-                            .text_color(err_col)
-                            .child(crate::i18n::t("Error", "Error")),
-                    )
-                    .when_some(last_detail, |row, det| {
-                        row.child(div().flex_1().min_w_0().truncate().text_xs().text_color(muted).child(det))
-                    }),
-            );
-        } else if real_tool_count > 0 {
-            let summary = if is_en {
-                format!("Completed · {real_tool_count} action{}", if real_tool_count == 1 { "" } else { "s" })
-            } else {
-                format!("Completado · {real_tool_count} acci{}", if real_tool_count == 1 { "ón" } else { "ones" })
-            };
-            col = col.child(
-                h_flex()
-                    .w_full()
-                    .min_w_0()
-                    .items_center()
-                    .gap_2()
-                    .child(
-                        div()
-                            .size(ui_px(15.))
-                            .flex_shrink_0()
-                            .flex()
-                            .items_center()
-                            .justify_center()
-                            .child(
-                                Icon::new(LucideIconName::Check)
-                                    .size(ui_px(11.))
-                                    .text_color(gpui::Hsla { alpha: 0.80, ..ok_col }),
-                            ),
-                    )
-                    .child(
-                        div()
-                            .flex_1()
-                            .min_w_0()
-                            .truncate()
-                            .text_xs()
-                            .text_color(gpui::Hsla { alpha: 0.80, ..muted })
-                            .child(summary),
-                    ),
-            );
-        }
+        let mut col = activity_rows(
+            turn.id, trail, real_tool_count, is_active, is_turn_error, fg, muted,
+        );
 
         if has_steers {
             col = col.children(turn.tools.iter().enumerate().filter_map(|(i, (k, v))| {
@@ -197,6 +114,135 @@ impl AgentCockpitApp {
 
         col.into_any_element()
     }
+}
+
+pub(in crate::app) fn subagent_activity(
+    id: usize,
+    steps: &[String],
+    running: bool,
+    failed: bool,
+    fg: gpui::Hsla,
+    muted: gpui::Hsla,
+) -> gpui::Div {
+    let is_en = crate::i18n::current() == crate::i18n::UiLanguage::En;
+    let mut items = Vec::new();
+    for step in steps.iter().rev() {
+        let (verb, detail) = AgentCockpitApp::split_activity_step(step);
+        if verb.trim().is_empty() {
+            continue;
+        }
+        let item = LiveActivityItem {
+            verb: live_action_verb(&verb, &verb, is_en),
+            detail: detail.map(|value| clip_chars(&value, 76)),
+        };
+        if items.last() != Some(&item) {
+            items.push(item);
+        }
+        if items.len() == 3 {
+            break;
+        }
+    }
+    items.reverse();
+    activity_rows(id, items, steps.len(), running, failed, fg, muted)
+}
+
+fn activity_rows(
+    id: usize,
+    trail: Vec<LiveActivityItem>,
+    real_tool_count: usize,
+    is_active: bool,
+    is_turn_error: bool,
+    fg: gpui::Hsla,
+    muted: gpui::Hsla,
+) -> gpui::Div {
+    let is_en = crate::i18n::current() == crate::i18n::UiLanguage::En;
+    let pal = crate::theme::current_palette();
+    let ok_col: gpui::Hsla = gpui::rgb_to_hsla(pal.ok);
+    let err_col: gpui::Hsla = gpui::rgb_to_hsla(pal.err);
+    let mut col = v_flex().w_full().min_w_0().gap(ui_px(3.)).px_0p5().py(ui_px(2.));
+
+    if is_active {
+        let live_items: Vec<trail::LiveTrailItem> = if trail.is_empty() {
+            vec![trail::LiveTrailItem {
+                verb: crate::i18n::t("Thinking…", "Pensando…").into(),
+                detail: None,
+            }]
+        } else {
+            trail
+                .into_iter()
+                .map(|item| trail::LiveTrailItem {
+                    verb: item.verb.into(),
+                    detail: item.detail.map(Into::into),
+                })
+                .collect()
+        };
+        col = col.child(trail::live_activity_trail(id, live_items, fg, muted));
+    } else if is_turn_error {
+        let last_detail = trail.last().and_then(|i| i.detail.clone());
+        col = col.child(
+            h_flex()
+                .w_full()
+                .min_w_0()
+                .items_center()
+                .gap_2()
+                .child(
+                    div()
+                        .size(ui_px(15.))
+                        .flex_shrink_0()
+                        .flex()
+                        .items_center()
+                        .justify_center()
+                        .child(Icon::new(LucideIconName::Close).size(ui_px(11.5)).text_color(err_col)),
+                )
+                .child(
+                    div()
+                        .flex_shrink_0()
+                        .text_xs()
+                        .font_weight(gpui::FontWeight::MEDIUM)
+                        .text_color(err_col)
+                        .child(crate::i18n::t("Error", "Error")),
+                )
+                .when_some(last_detail, |row, det| {
+                    row.child(div().flex_1().min_w_0().truncate().text_xs().text_color(muted).child(det))
+                }),
+        );
+    } else if real_tool_count > 0 {
+        let summary = if is_en {
+            format!("Completed · {real_tool_count} action{}", if real_tool_count == 1 { "" } else { "s" })
+        } else {
+            format!("Completado · {real_tool_count} acci{}", if real_tool_count == 1 { "ón" } else { "ones" })
+        };
+        col = col.child(
+            h_flex()
+                .w_full()
+                .min_w_0()
+                .items_center()
+                .gap_2()
+                .child(
+                    div()
+                        .size(ui_px(15.))
+                        .flex_shrink_0()
+                        .flex()
+                        .items_center()
+                        .justify_center()
+                        .child(
+                            Icon::new(LucideIconName::Check)
+                                .size(ui_px(11.))
+                                .text_color(gpui::Hsla { alpha: 0.80, ..ok_col }),
+                        ),
+                )
+                .child(
+                    div()
+                        .flex_1()
+                        .min_w_0()
+                        .truncate()
+                        .text_xs()
+                        .text_color(gpui::Hsla { alpha: 0.80, ..muted })
+                        .child(summary),
+                ),
+        );
+    }
+    col
 }
 
 #[cfg(test)]

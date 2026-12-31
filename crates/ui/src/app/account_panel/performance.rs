@@ -36,8 +36,6 @@ impl Render for Monitor {
             .gap_3()
             .rounded(crate::theme::radius::surface())
             .bg(pal.glass_panel_card_bg())
-            .border_1()
-            .border_color(pal.glass_border())
             .child(
                 h_flex()
                     .items_center()

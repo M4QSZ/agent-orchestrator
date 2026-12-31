@@ -172,7 +172,7 @@ define_island_view!(RightPanelIsland, RightPanelIslandProps, |this, p, cx| {
         f32::from_bits(p.top_pad_bits),
         p.is_fullscreen,
         p.is_overlay,
-        None,
+        Some(Rc::clone(&this.view_islands.right_card_bounds)),
         cx,
     )
     .into_any_element()

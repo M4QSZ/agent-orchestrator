@@ -1,5 +1,8 @@
 //! Panel derecho de Terminal interactiva embebida por worktree (perezosa: 0 RAM cuando está cerrada).
-// cockpit-size: Coordina el ciclo de vida del PTY, sesiones estacionadas, pestañas de procesos y render GPUI compartido.
+// cockpit-size: Separar el render del ciclo PTY duplicaría la coordinación entre sesiones, sondeo y pestañas.
+
+mod header;
+mod menu;
 
 use crate::readability::ui_px;
 use super::*;
@@ -622,28 +625,6 @@ impl AgentCockpitApp {
             .filter(|s| !s.is_empty())
             .unwrap_or_else(|| "worktree".into());
 
-        let panel_close = || {
-            Button::new("term-close").rounded_full().tab_stop(true)
-                .xsmall()
-                .ghost()
-                .icon(LucideIconName::Close)
-                .tooltip(crate::i18n::t(
-                    "Release PTY and back to panels menu",
-                    "Liberar PTY y volver a paneles y herramientas",
-                ))
-                .on_click(cx.listener(|this, _, _, cx| {
-                    this.embedded_terminal = None;
-                    this.cli_active = None;
-                    this.terminal_poll_task = None;
-                    this.process_log_task = None;
-                    this.process_log = None;
-                    this.right_panel_terminal_open = false;
-                    this.right_panel_menu_open = true;
-                    cx.notify();
-                }))
-        };
-        let win_ctrl_pad = self.right_panel_win_ctrl_pad();
-
         let viewing_proc = self.process_log.is_some();
         let is_dark = pal.is_dark;
         let theme_bg = cx.theme().background;
@@ -657,160 +638,7 @@ impl AgentCockpitApp {
             .size_full()
             .min_w_0()
             .min_h_0()
-            .child(
-                h_flex()
-                    .w_full()
-                    .h(ui_px(36.))
-                    .flex_shrink_0()
-                    .px_3()
-                    .when(win_ctrl_pad > 0.0, |row| row.pr(ui_px(win_ctrl_pad)))
-                    .border_b_1()
-                    .border_color(pal.hairline)
-                    .items_center()
-                    .justify_between()
-                    .gap_1p5()
-                    .child(
-                        h_flex()
-                            .min_w_0()
-                            .overflow_hidden()
-                            .items_center()
-                            .gap_1p5()
-                            .child(Icon::new(LucideIconName::Terminal).size(ui_px(13.)).text_color(cx.theme().primary))
-                            .child(
-                                div()
-                                    .text_xs()
-                                    .font_weight(gpui::FontWeight::SEMIBOLD)
-                                    .text_color(fg)
-                                    .truncate()
-                                    .child(format!("Terminal · {dir_label}")),
-                            )
-                            .child(
-                                div()
-                                    .size(ui_px(6.))
-                                    .rounded_full()
-                                    .flex_shrink_0()
-                                    .bg(if snap.running { ok_dot } else { muted }),
-                            ),
-                    )
-                    .child(
-                        h_flex()
-                            .items_center()
-                            .gap_0p5()
-                            .when(!snap.running && !viewing_proc, |r| {
-                                r.child(
-                                    Button::new("term-restart").rounded_full().tab_stop(true)
-                                        .xsmall()
-                                        .ghost()
-                                        .icon(LucideIconName::RefreshCw)
-                                        .tooltip(crate::i18n::t(
-                                            "Restart interactive shell in this folder",
-                                            "Reiniciar shell interactiva en esta carpeta",
-                                        ))
-                                        .on_click(cx.listener(|this, _, _, cx| {
-                                            let dir = this.terminal_dir();
-                                            this.ensure_embedded_terminal_started(dir);
-                                            this.start_terminal_poll(cx);
-                                            cx.notify();
-                                        })),
-                                )
-                            })
-                            .child(
-                                Button::new("term-open-native").rounded_full().tab_stop(true)
-                                    .xsmall()
-                                    .ghost()
-                                    .icon(LucideIconName::ExternalLink)
-                                    .tooltip(crate::i18n::t(
-                                        "Open this folder in the system native terminal (TUIs / Tab)",
-                                        "Abrir esta carpeta en la terminal nativa del sistema (TUIs / Tab)",
-                                    ))
-                                    .on_click(cx.listener(|this, _, _, cx| {
-                                        this.open_native_terminal(cx);
-                                    })),
-                            )
-                            .when(!viewing_proc, |r| {
-                                r.child(
-                                    Button::new("term-ctrl-c").rounded_full().tab_stop(true)
-                                        .xsmall()
-                                        .ghost()
-                                        .icon(LucideIconName::Square)
-                                        .tooltip(crate::i18n::t(
-                                            "Send Ctrl+C (SIGINT) to active shell process",
-                                            "Enviar Ctrl+C (SIGINT) al proceso activo",
-                                        ))
-                                        .on_click(cx.listener(|this, _, _, cx| {
-                                            if let Some(ref t) = this.embedded_terminal {
-                                                this.terminal_notice = t.send_ctrl_c().err();
-                                            }
-                                            cx.notify();
-                                        })),
-                                )
-                            })
-                            .child(
-                                Button::new("term-copy-buf").rounded_full().tab_stop(true)
-                                    .xsmall()
-                                    .ghost()
-                                    .icon(LucideIconName::Copy)
-                                    .tooltip(crate::i18n::t(
-                                        "Copy output",
-                                        "Copiar salida",
-                                    ))
-                                    .on_click(cx.listener(|this, _, _, cx| {
-                                        if let Some((_, ref out)) = this.process_log {
-                                            if !out.trim().is_empty() {
-                                                cx.write_to_clipboard(gpui::ClipboardItem::new_string(out.clone()));
-                                            }
-                                        } else if let Some(ref t) = this.embedded_terminal {
-                                            let text = t.snapshot(220).lines.join("\n");
-                                            if !text.trim().is_empty() {
-                                                cx.write_to_clipboard(gpui::ClipboardItem::new_string(text));
-                                            }
-                                        }
-                                        cx.notify();
-                                    })),
-                            )
-                            .when(!viewing_proc, |r| {
-                                r.child(
-                                    Button::new("term-to-chat").rounded_full().tab_stop(true)
-                                        .xsmall()
-                                        .ghost()
-                                        .icon(LucideIconName::Send)
-                                        .tooltip(crate::i18n::t(
-                                            "Paste filtered output ($0 extra tokens) into composer",
-                                            "Pegar salida filtrada ($0 tokens extra) al compositor",
-                                        ))
-                                        .on_click(cx.listener(|this, _, window, cx| {
-                                            if let Some(ref t) = this.embedded_terminal {
-                                                let tail = t.filtered_tail_for_chat(80);
-                                                if !tail.trim().is_empty() {
-                                                    let snippet = format!("```text\n{tail}\n```\n");
-                                                    this.prompt_input.update(cx, |inp, cx| {
-                                                        let cur = inp.value().to_string();
-                                                        let next = if cur.is_empty() { snippet } else { format!("{cur}\n{snippet}") };
-                                                        inp.set_value(&next, window, cx);
-                                                    });
-                                                }
-                                            }
-                                            cx.notify();
-                                        })),
-                                )
-                                .child(
-                                    Button::new("term-clear").rounded_full().tab_stop(true)
-                                        .xsmall()
-                                        .ghost()
-                                        .icon(LucideIconName::Delete)
-                                        .tooltip(crate::i18n::t("Clear terminal", "Limpiar terminal"))
-                                        .on_click(cx.listener(|this, _, _, cx| {
-                                            if let Some(ref t) = this.embedded_terminal {
-                                                t.clear_buffer();
-                                            }
-                                            cx.notify();
-                                        })),
-                                )
-                            })
-                            .child(panel_close())
-                            .map(Self::drawer_actions),
-                    ),
-            )
+            .child(self.terminal_header(snap.running, dir_label, cx))
             .when(has_proc_tabs, |col| {
                 let procs: Vec<_> = self.active_processes.clone();
                 let now_ts = chrono::Utc::now().timestamp();
@@ -836,8 +664,6 @@ impl AgentCockpitApp {
                         .flex_shrink_0()
                         .px_2p5()
                         .py_1p5()
-                        .border_b_1()
-                        .border_color(pal.hairline)
                         .items_center()
                         .justify_between()
                         .gap_1p5()
@@ -1013,7 +839,6 @@ impl AgentCockpitApp {
             })
             .when_some(self.process_log.as_ref(), |col, (key, output)| {
                 let proc_meta = self.active_processes.iter().find(|p| &p.key == key).cloned();
-                let err_col = gpui::rgb_to_hsla(pal.err);
                 let now_ts = chrono::Utc::now().timestamp();
                 let meta_title = proc_meta
                     .as_ref()
@@ -1040,8 +865,6 @@ impl AgentCockpitApp {
                         .flex_shrink_0()
                         .px_2p5()
                         .py_1p5()
-                        .border_b_1()
-                        .border_color(pal.hairline)
                         .items_center()
                         .justify_between()
                         .gap_1p5()
@@ -1091,34 +914,6 @@ impl AgentCockpitApp {
                             h_flex()
                                 .items_center()
                                 .gap_0p5()
-                                .when_some(proc_meta, |r, p| {
-                                    let p_key = p.key.clone();
-                                    let p_src = p.source.clone();
-                                    r.child(
-                                        Button::new("term-stop-active-proc")
-                                            .rounded_full()
-                                            .tab_stop(true)
-                                            .xsmall()
-                                            .ghost()
-                                            .label(crate::i18n::t("Stop", "Detener"))
-                                            .text_color(err_col)
-                                            .on_click(cx.listener(move |this, _, _, cx| {
-                                                let Some(owner) = this.active_thread.map(|id| id.to_string()) else { return; };
-                                                if !this.active_processes.iter().any(|x| x.key == p_key && x.thread_id.as_deref() == Some(owner.as_str())) { return; }
-                                                let src_c = p_src.clone();
-                                                let key_c = p_key.clone();
-                                                this.active_processes.retain(|x| x.key != key_c);
-                                                this.process_log = None;
-                                                this.process_log_task = None;
-                                                cx.background_executor()
-                                                    .spawn(async move {
-                                                        let _ = orchestrator_runtime::resource_guard::stop_terminal_process(&src_c, Some(owner.as_str()));
-                                                    })
-                                                    .detach();
-                                                cx.notify();
-                                            })),
-                                    )
-                                })
                                 .child(
                                     Button::new("process-log-close")
                                         .rounded_full()

@@ -296,13 +296,13 @@ impl AgentCockpitApp {
             })
             .child(match tab {
                 PreviewTab::NativeBrowser => self
-                    .render_native_browser_body(pal.border, pal.hairline, fg, muted, cx)
+                    .render_native_browser_body(fg, muted, cx)
                     .into_any_element(),
                 PreviewTab::LocalApps => self
-                    .render_local_preview_body(pal.border, pal.hairline, fg, muted, cx)
+                    .render_local_preview_body(fg, muted, cx)
                     .into_any_element(),
                 PreviewTab::ChromeCdp => self
-                    .render_cdp_browser_body(pal.border, pal.hairline, fg, muted, cx)
+                    .render_cdp_browser_body(fg, muted, cx)
                     .into_any_element(),
             })
     }

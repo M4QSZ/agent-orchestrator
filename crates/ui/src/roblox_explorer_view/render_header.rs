@@ -1,8 +1,8 @@
-//! Cabecera, selector de instancia/DataModel, buscador y banners del Roblox Explorer.
+//! Cabecera, selector de instancia/DataModel, buscador del Roblox Explorer.
 
-use crate::readability::ui_px;
 use super::super::*;
 use super::state::ExplorerMode;
+use crate::readability::ui_px;
 use orchestrator_runtime::roblox_explorer::StudioInstanceInfo;
 
 impl AgentCockpitApp {
@@ -17,7 +17,11 @@ impl AgentCockpitApp {
         let fg = cx.theme().foreground;
         let muted = cx.theme().muted_foreground;
         let pal = floating_palette(is_dark);
-        let badge_bg = if is_dark { rgba(0xffffff10) } else { rgba(0x0000000a) };
+        let badge_bg = if is_dark {
+            rgba(0xffffff10)
+        } else {
+            rgba(0x0000000a)
+        };
         let row_hover = pal.row_hover;
 
         let mode = self.roblox_explorer.mode;
@@ -26,7 +30,6 @@ impl AgentCockpitApp {
             .file_name()
             .map(|n| n.to_string_lossy().to_string())
             .unwrap_or_else(|| active_ws.to_string_lossy().to_string());
-        let open_ws_path = active_ws.clone();
 
         let datamodels: Vec<String> = active_studio
             .as_ref()
@@ -36,17 +39,25 @@ impl AgentCockpitApp {
         let active_dm = self.roblox_explorer.datamodel_type.clone();
         let studio_count = self.roblox_explorer.studios.len();
         let live_dot_col = if active_studio.is_some() {
-            gpui::rgb_to_hsla(if is_dark { rgb(0x4ade80) } else { rgb(0x16a34a) })
+            gpui::rgb_to_hsla(if is_dark {
+                rgb(0x4ade80)
+            } else {
+                rgb(0x16a34a)
+            })
         } else {
             muted
         };
 
+        let options = self.explorer_options(cx).into_any_element();
         let panel_close = || {
             Button::new("rbx-exp-close")
                 .xsmall()
                 .ghost()
                 .icon(LucideIconName::Close)
-                .tooltip(crate::i18n::t("Back to panels menu", "Volver a paneles y herramientas"))
+                .tooltip(crate::i18n::t(
+                    "Back to panels menu",
+                    "Volver a paneles y herramientas",
+                ))
                 .on_click(cx.listener(|this, _, _, cx| {
                     this.right_panel_roblox_open = false;
                     this.right_panel_menu_open = true;
@@ -60,8 +71,6 @@ impl AgentCockpitApp {
             .px_3()
             .py_2p5()
             .gap_1p5()
-            .border_b_1()
-            .border_color(pal.hairline)
             .child(
                 h_flex()
                     .w_full()
@@ -75,21 +84,12 @@ impl AgentCockpitApp {
                             .overflow_hidden()
                             .items_center()
                             .gap_1p5()
-                            .min_w_0()
                             .when(mode == ExplorerMode::Roblox, |r| {
                                 r.child(
                                     div()
                                         .size(ui_px(7.))
                                         .rounded_full()
                                         .bg(live_dot_col)
-                                        .flex_shrink_0(),
-                                )
-                            })
-                            .when(mode == ExplorerMode::Files, |r| {
-                                r.child(
-                                    Icon::new(LucideIconName::FolderOpen)
-                                        .size(ui_px(13.))
-                                        .text_color(fg)
                                         .flex_shrink_0(),
                                 )
                             })
@@ -110,72 +110,9 @@ impl AgentCockpitApp {
                         h_flex()
                             .items_center()
                             .gap_0p5()
-                            .when(mode == ExplorerMode::Files, |r| {
-                                r.child(
-                                    Button::new("fs-exp-hidden")
-                                        .rounded_full()
-                                        .xsmall()
-                                        .ghost()
-                                        .icon(LucideIconName::Eye)
-                                        .toggled(self.roblox_explorer.fs_show_hidden)
-                                        .tooltip(crate::i18n::t("Show hidden files and build folders", "Mostrar archivos ocultos y carpetas compiladas"))
-                                        .on_click(cx.listener(|this, _, _, cx| {
-                                            this.roblox_explorer.fs_show_hidden =
-                                                !this.roblox_explorer.fs_show_hidden;
-                                            this.explorer_refresh_fs(cx);
-                                        })),
-                                )
-                                .child(
-                                    Button::new("fs-exp-collapse")
-                                        .rounded_full()
-                                        .xsmall()
-                                        .ghost()
-                                        .icon(LucideIconName::Minimize)
-                                        .tooltip(crate::i18n::t("Collapse all folders", "Colapsar todas las carpetas"))
-                                        .on_click(cx.listener(|this, _, _, cx| {
-                                            this.roblox_explorer.fs_expanded.clear();
-                                            cx.notify();
-                                        })),
-                                )
-                                .child(
-                                    Button::new("fs-exp-open-os")
-                                        .rounded_full()
-                                        .xsmall()
-                                        .ghost()
-                                        .icon(LucideIconName::FolderOpen)
-                                        .tooltip(crate::i18n::t("Open folder in file manager", "Abrir carpeta en el sistema"))
-                                        .on_click(cx.listener(move |this, _, _, _| {
-                                            this.explorer_open_path_in_os(&open_ws_path);
-                                        })),
-                                )
-                                .child(
-                                    Button::new("fs-exp-refresh")
-                                        .rounded_full()
-                                        .xsmall()
-                                        .ghost()
-                                        .icon(LucideIconName::RefreshCw)
-                                        .loading(self.roblox_explorer.fs_loading)
-                                        .tooltip(crate::i18n::t("Refresh file tree", "Refrescar árbol de archivos"))
-                                        .on_click(cx.listener(|this, _, _, cx| {
-                                            this.explorer_refresh_fs(cx);
-                                        })),
-                                )
-                            })
                             .when(mode == ExplorerMode::Roblox, |r| {
                                 let wc = self.roblox_explorer.watchlist.len();
                                 r.child(
-                                    Button::new("rbx-exp-ui-audit")
-                                        .rounded_full()
-                                        .xsmall()
-                                        .ghost()
-                                        .icon(LucideIconName::Sparkles)
-                                        .loading(self.roblox_explorer.ui_audit_busy)
-                                        .tooltip(crate::i18n::t("UI layout audit ($0) checks overlaps, offscreen items, TextFits and mobile layout without screenshots", "Auditoría UI ($0): solapes, fuera de pantalla, TextFits y móvil sin screenshots"))
-                                        .on_click(cx.listener(|this, _, _, cx| {
-                                            this.roblox_explorer_run_ui_audit(None, cx);
-                                        })),
-                                )
-                                .child(
                                     Button::new("rbx-exp-watch-toggle")
                                         .rounded_full()
                                         .xsmall()
@@ -197,20 +134,6 @@ impl AgentCockpitApp {
                                         })),
                                 )
                                 .child(
-                                    Button::new("rbx-exp-toggle-hidden")
-                                        .rounded_full()
-                                        .xsmall()
-                                        .ghost()
-                                        .icon(LucideIconName::Eye)
-                                        .toggled(self.roblox_explorer.include_hidden_services)
-                                        .tooltip(crate::i18n::t("Include hidden internal Roblox services", "Mostrar también servicios internos ocultos de Roblox"))
-                                        .on_click(cx.listener(|this, _, _, cx| {
-                                            this.roblox_explorer.include_hidden_services =
-                                                !this.roblox_explorer.include_hidden_services;
-                                            this.roblox_explorer_refresh_all(cx);
-                                        })),
-                                )
-                                .child(
                                     Button::new("rbx-exp-refresh")
                                         .rounded_full()
                                         .xsmall()
@@ -223,8 +146,9 @@ impl AgentCockpitApp {
                                         })),
                                 )
                             })
+                            .child(options)
                             .child(panel_close())
-                            .map(Self::drawer_actions),
+                            .flex_shrink_0(),
                     ),
             )
             .when_some(
@@ -273,12 +197,6 @@ impl AgentCockpitApp {
                                             .py(ui_px(2.))
                                             .rounded(crate::theme::radius::compact())
                                             .cursor_pointer()
-                                            .border_1()
-                                            .border_color(if is_sel {
-                                                pal.border
-                                            } else {
-                                                rgba(0x00000000)
-                                            })
                                             .bg(if is_sel { pal.row_active } else { badge_bg })
                                             .text_size(ui_px(10.))
                                             .font_weight(if is_sel {
@@ -305,17 +223,28 @@ impl AgentCockpitApp {
                     .w_full()
                     .items_center()
                     .gap_1()
+                    .when(mode == ExplorerMode::Files, |row| {
+                        row.child(
+                            Icon::new(LucideIconName::Search)
+                                .size(ui_px(13.))
+                                .text_color(muted),
+                        )
+                    })
                     .child(
                         div()
                             .flex_1()
                             .min_w_0()
-                            .child(Input::new(&self.roblox_explorer.filter_input).xsmall()),
+                            .child(
+                                Input::new(&self.roblox_explorer.filter_input)
+                                    .xsmall()
+                                    .appearance(false),
+                            ),
                     )
                     .when(mode == ExplorerMode::Roblox, |row| {
                         row.child(
                             Button::new("rbx-exp-search-btn")
                                 .xsmall()
-                                .outline()
+                                .ghost()
                                 .icon(LucideIconName::Search)
                                 .loading(self.roblox_explorer.remote_searching)
                                 .tooltip(crate::i18n::t("Search all of Roblox Studio (Enter)", "Buscar en todo Roblox Studio (Enter)"))
@@ -325,95 +254,5 @@ impl AgentCockpitApp {
                         )
                     }),
             )
-            .child(
-                div()
-                    .text_size(ui_px(10.))
-                    .text_color(muted)
-                    .child(if mode == ExplorerMode::Files {
-                        "Clic o arrastra al composer para citar @ruta · 👁 vista previa"
-                    } else {
-                        "Clic o arrastra al composer para insertar ruta exacta · 👁 inspeccionar"
-                    }),
-            )
-    }
-
-    /// Renderiza los avisos de error o confirmación de inserción bajo la cabecera.
-    pub(super) fn render_roblox_explorer_banners(&self, cx: &mut Context<Self>) -> impl IntoElement {
-        let is_dark = cx.theme().is_dark();
-        let fg = cx.theme().foreground;
-        let muted = cx.theme().muted_foreground;
-        let pal = floating_palette(is_dark);
-
-        v_flex()
-            .w_full()
-            .when_some(self.roblox_explorer.error.clone(), |col, err| {
-                col.child(
-                    h_flex()
-                        .w_full()
-                        .px_3()
-                        .py_1p5()
-                        .gap_1p5()
-                        .bg(rgba(0xef444418))
-                        .border_b_1()
-                        .border_color(rgba(0xef444433))
-                        .items_center()
-                        .justify_between()
-                        .child(
-                            div()
-                                .flex_1()
-                                .min_w_0()
-                                .text_size(ui_px(10.5))
-                                .text_color(if is_dark { rgb(0xfca5a5) } else { rgb(0xb91c1c) })
-                                .whitespace_normal()
-                                .child(err),
-                        )
-                        .child(
-                            Button::new("rbx-exp-err-dismiss")
-                                .xsmall()
-                                .ghost()
-                                .icon(LucideIconName::Close)
-                                .on_click(cx.listener(|this, _, _, cx| {
-                                    this.roblox_explorer.error = None;
-                                    cx.notify();
-                                })),
-                        ),
-                )
-            })
-            .when_some(self.roblox_explorer.notice.clone(), |col, msg| {
-                col.child(
-                    h_flex()
-                        .w_full()
-                        .px_3()
-                        .py_1()
-                        .gap_1p5()
-                        .bg(if is_dark { rgba(0x38bdf818) } else { rgba(0x0284c714) })
-                        .border_b_1()
-                        .border_color(pal.hairline)
-                        .items_center()
-                        .justify_between()
-                        .child(
-                            div()
-                                .flex_1()
-                                .min_w_0()
-                                .text_size(ui_px(10.))
-                                .font_family(crate::theme::MONO_FONT)
-                                .text_color(fg)
-                                .truncate()
-                                .child(msg),
-                        )
-                        .child(
-                            div()
-                                .id("rbx-exp-notice-x")
-                                .cursor_pointer()
-                                .text_size(ui_px(10.))
-                                .text_color(muted)
-                                .on_click(cx.listener(|this, _, _, cx| {
-                                    this.roblox_explorer.notice = None;
-                                    cx.notify();
-                                }))
-                                .child("×"),
-                        ),
-                )
-            })
     }
 }

@@ -19,6 +19,9 @@ impl AgentCockpitApp {
         let hover_bg = pal.row_hover;
         let turn_id = turn.id;
         let is_starred = turn.starred;
+        let console_available = self.space_display().raw_console_and_tech_errors
+            && !turn.ansi_lines.is_empty();
+        let console_visible = turn.show_raw;
         let active_tid = self.active_thread;
         let star_gold = starred_output_color(is_dark);
         let copied = self.copied_turn.is_some_and(|(id, at)| id == turn_id && at.elapsed() < std::time::Duration::from_secs(2));
@@ -225,7 +228,36 @@ impl AgentCockpitApp {
                                         .child(Icon::new(LucideIconName::Sparkles).size(ui_px(13.)).text_color(p_muted))
                                         .child(div().text_xs().text_color(gpui::Hsla { alpha: 0.9, ..p_fg }).child(crate::i18n::t("Get 2nd opinion", "Pedir 2da opinión"))),
                                 )
-                                .when(show_verify_in_menu, |menu| {
+                                .when(console_available, |menu| {
+                            let owner = view_more.clone();
+                            let label = if console_visible {
+                                crate::i18n::t("Hide console output", "Ocultar salida de consola")
+                            } else {
+                                crate::i18n::t("Show console output", "Ver salida de consola")
+                            };
+                            menu.child(
+                                Button::new(("toggle-raw", turn_id))
+                                    .small()
+                                    .ghost()
+                                    .w_full()
+                                    .justify_start()
+                                    .icon(LucideIconName::SquareTerminal)
+                                    .label(label)
+                                    .on_click(pop_cx.listener(move |pop, _, window, cx| {
+                                        owner.update(cx, |this, cx| {
+                                            if let Some(thread) = this.active_thread_mut()
+                                                && Some(thread.id) == active_tid
+                                                && let Some(turn) = thread.turns.iter_mut().find(|t| t.id == turn_id)
+                                            {
+                                                turn.show_raw = !turn.show_raw;
+                                                cx.notify();
+                                            }
+                                        });
+                                        pop.dismiss(window, cx);
+                                    })),
+                            )
+                        })
+                        .when(show_verify_in_menu, |menu| {
                                     menu.child(
                                         h_flex()
                                             .id(("verify-turn", turn_id))

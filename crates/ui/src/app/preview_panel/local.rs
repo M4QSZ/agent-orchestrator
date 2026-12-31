@@ -68,8 +68,6 @@ impl AgentCockpitApp {
 impl AgentCockpitApp {
     pub(super) fn render_local_preview_body(
         &self,
-        border: gpui::Rgba,
-        hairline: gpui::Rgba,
         fg: gpui::Hsla,
         muted: gpui::Hsla,
         cx: &mut Context<Self>,
@@ -79,7 +77,7 @@ impl AgentCockpitApp {
             .iter()
             .enumerate()
             .map(|(ix, target)| {
-                self.render_preview_target_row(ix, target, border, fg, muted, cx)
+                self.render_preview_target_row(ix, target, fg, muted, cx)
                     .into_any_element()
             })
             .collect();
@@ -116,8 +114,6 @@ impl AgentCockpitApp {
                                 .gap_2()
                                 .p_2()
                                 .rounded(crate::theme::radius::control())
-                                .border_1()
-                                .border_color(border)
                                 .bg(cx.theme().background)
                                 .child(
                                     h_flex()
@@ -195,8 +191,6 @@ impl AgentCockpitApp {
                                     div()
                                         .p_3()
                                         .rounded(crate::theme::radius::control())
-                                        .border_1()
-                                        .border_color(hairline)
                                         .text_xs()
                                         .text_color(muted)
                                         .child(crate::i18n::t(
@@ -215,7 +209,6 @@ impl AgentCockpitApp {
         &self,
         ix: usize,
         target: &PreviewTarget,
-        border: gpui::Rgba,
         fg: gpui::Hsla,
         muted: gpui::Hsla,
         cx: &mut Context<Self>,
@@ -236,8 +229,6 @@ impl AgentCockpitApp {
             .px_2p5()
             .py_2()
             .rounded(crate::theme::radius::control())
-            .border_1()
-            .border_color(border)
             .bg(cx.theme().secondary)
             .items_center()
             .justify_between()

@@ -14,14 +14,31 @@ pub(super) fn turn_card_chrome(pal: crate::theme::ActivePalette) -> (gpui::Rgba,
 impl AgentCockpitApp {
     pub(in crate::app) fn render_failure_card(
         &self,
+        thread_id: ThreadId,
         turn: &ChatTurn,
+        is_latest_assistant: bool,
+        thread_auto_resume: Option<i64>,
         error: &str,
         cx: &mut Context<Self>,
     ) -> impl IntoElement {
         let turn_id = turn.id;
-        let pres = meta::failure_presentation(classify_failure(error));
+        let failure_kind = classify_failure(error);
+        let pres = meta::failure_presentation(failure_kind);
         let is_error = !pres.is_interrupted && !pres.is_warn;
-        let expanded = self.expanded_failures.contains(&turn_id);
+        let expanded = pres.can_expand && self.expanded_failures.contains(&turn_id);
+        let is_en = crate::i18n::current() == crate::i18n::UiLanguage::En;
+        let quota_auto_resume = (failure_kind == FailureKind::Quota && is_latest_assistant)
+            .then_some(thread_auto_resume)
+            .flatten();
+        let quota_wait_label = if failure_kind == FailureKind::Quota {
+            let windows = self.account_telemetry[kind_slot(turn.kind)]
+                .as_ref()
+                .map(|t| t.windows.as_slice())
+                .unwrap_or(&[]);
+            meta::resolve_quota_wait_label(error, quota_auto_resume, windows, is_en)
+        } else {
+            None
+        };
 
         let pal = crate::theme::current_palette();
         let is_dark = pal.is_dark;
@@ -39,17 +56,20 @@ impl AgentCockpitApp {
 
         let redacted_err = orchestrator_runtime::diagnostics::redact_secrets(error);
         let show_tech_err = self.space_display().raw_console_and_tech_errors;
-        let console_tail: Vec<String> = if !show_tech_err {
+        let console_tail: Vec<String> = if !expanded || !show_tech_err {
             Vec::new()
         } else {
             collect_turn_ansi_tail(&turn.ansi_lines, 18)
-        }
-        .into_iter()
-        .map(|l| orchestrator_runtime::diagnostics::redact_secrets(&l))
-        .filter(|l| !l.trim().is_empty())
-        .collect();
-        let is_en = crate::i18n::current() == crate::i18n::UiLanguage::En;
-        let full_copy = meta::build_failure_copy_payload(turn, &redacted_err, &console_tail, is_en);
+                .into_iter()
+                .map(|l| orchestrator_runtime::diagnostics::redact_secrets(&l))
+                .filter(|l| !l.trim().is_empty())
+                .collect()
+        };
+        let full_copy = if expanded {
+            meta::build_failure_copy_payload(turn, &redacted_err, &console_tail, is_en)
+        } else {
+            String::new()
+        };
         let detail_bg = if is_dark { rgba(0x00000024) } else { rgba(0x00000006) };
         let detail_border = pal.hairline;
         let toggle_tip = if expanded {
@@ -60,7 +80,7 @@ impl AgentCockpitApp {
 
         v_flex()
             .w_full()
-            .max_w(ui_px(480.))
+            .when(pres.can_expand, |d| d.max_w(ui_px(480.)))
             .min_w_0()
             .flex_shrink_0()
             .gap_1p5()
@@ -84,15 +104,19 @@ impl AgentCockpitApp {
                             .px_1p5()
                             .py(ui_px(3.))
                             .rounded(crate::theme::radius::compact())
-                            .cursor_pointer()
-                            .hover(move |s| s.bg(row_hover))
-                            .tooltip(move |w, cx| make_wrapped_tooltip(toggle_tip.into(), w, cx))
-                            .on_click(cx.listener(move |this, _, _, cx| {
-                                if !this.expanded_failures.remove(&turn_id) {
-                                    this.expanded_failures.insert(turn_id);
-                                }
-                                cx.notify();
-                            }))
+                            .when(pres.can_expand, |row| {
+                                row.cursor_pointer()
+                                    .hover(move |s| s.bg(row_hover))
+                                    .tooltip(move |w, cx| {
+                                        make_wrapped_tooltip(toggle_tip.into(), w, cx)
+                                    })
+                                    .on_click(cx.listener(move |this, _, _, cx| {
+                                        if !this.expanded_failures.remove(&turn_id) {
+                                            this.expanded_failures.insert(turn_id);
+                                        }
+                                        cx.notify();
+                                    }))
+                            })
                             .child(if pres.is_interrupted {
                                 render_interrupted_glyph(is_dark).into_any_element()
                             } else {
@@ -125,15 +149,26 @@ impl AgentCockpitApp {
                                     .text_color(fg)
                                     .child(pres.title),
                             )
-                            .child(
-                                Icon::new(if expanded {
-                                    LucideIconName::ChevronUp
-                                } else {
-                                    LucideIconName::ChevronDown
-                                })
-                                .size(ui_px(12.))
-                                .text_color(muted),
-                            ),
+                            .when_some(quota_wait_label, |row, wait_txt| {
+                                row.child(
+                                    div()
+                                        .flex_shrink_0()
+                                        .text_size(ui_px(11.))
+                                        .text_color(muted)
+                                        .child(format!("· {wait_txt}")),
+                                )
+                            })
+                            .when(pres.can_expand, |row| {
+                                row.child(
+                                    Icon::new(if expanded {
+                                        LucideIconName::ChevronUp
+                                    } else {
+                                        LucideIconName::ChevronDown
+                                    })
+                                    .size(ui_px(12.))
+                                    .text_color(muted),
+                                )
+                            }),
                     )
                     .child(
                         div().flex_shrink_0().child(
@@ -151,7 +186,11 @@ impl AgentCockpitApp {
                                     "Reanudar o reintentar desde donde quedó",
                                 ))
                                 .on_click(cx.listener(move |this, _, window, cx| {
-                                    this.continue_from_partial_turn(turn_id, window, cx);
+                                    if quota_auto_resume.is_some() {
+                                        this.run_auto_resume_for_thread(thread_id, cx);
+                                    } else {
+                                        this.continue_from_partial_turn(turn_id, window, cx);
+                                    }
                                 })),
                         ),
                     ),
@@ -223,77 +262,17 @@ impl AgentCockpitApp {
                                         }),
                                 ),
                         )
-                        .when(!preview.trim().is_empty(), |c| {
-                            c.child(
-                                div()
-                                    .id(("turn-error-text", turn_id))
-                                    .w_full()
-                                    .max_h(ui_px(200.))
-                                    .overflow_y_scroll()
-                                    .on_scroll_wheel(|_, _, cx| cx.stop_propagation())
-                                    .px_2p5()
-                                    .py_2()
-                                    .rounded(crate::theme::radius::control())
-                                    .border_1()
-                                    .border_color(detail_border)
-                                    .bg(detail_bg)
-                                    .font_family(crate::theme::MONO_FONT)
-                                    .text_size(ui_px(11.))
-                                    .whitespace_normal()
-                                    .children(preview.lines().map(move |line| {
-                                        div().text_color(line_col).child(line.to_owned())
-                                    })),
-                            )
-                        })
-                        .when(!console_tail.is_empty(), |c| {
-                            c.child(
-                                v_flex()
-                                    .w_full()
-                                    .gap_1()
-                                    .child(
-                                        div()
-                                            .text_size(ui_px(10.))
-                                            .font_weight(gpui::FontWeight::MEDIUM)
-                                            .text_color(muted)
-                                            .child(if is_en {
-                                                format!("Console output ({} lines)", console_tail.len())
-                                            } else {
-                                                format!("Salida de consola ({} líneas)", console_tail.len())
-                                            }),
-                                    )
-                                    .child(
-                                        div()
-                                            .id(("turn-error-console-tail", turn_id))
-                                            .w_full()
-                                            .max_h(ui_px(140.))
-                                            .overflow_y_scroll()
-                                            .on_scroll_wheel(|_, _, cx| cx.stop_propagation())
-                                            .px_2p5()
-                                            .py_1p5()
-                                            .rounded(crate::theme::radius::control())
-                                            .border_1()
-                                            .border_color(detail_border)
-                                            .bg(detail_bg)
-                                            .font_family(crate::theme::MONO_FONT)
-                                            .text_size(ui_px(10.5))
-                                            .whitespace_normal()
-                                            .children(console_tail.into_iter().map(move |line| {
-                                                div().text_color(muted).child(line)
-                                            })),
-                                    ),
-                            )
-                        })
-                        .when(preview != redacted_err, |c| {
-                            c.child(
-                                div()
-                                    .text_size(ui_px(10.))
-                                    .text_color(muted)
-                                    .child(crate::i18n::t(
-                                        "Partial view. Copy keeps the full text.",
-                                        "Vista parcial. Copiar conserva el texto completo.",
-                                    )),
-                            )
-                        }),
+                        .child(meta::render_error_log_blocks(
+                            turn_id,
+                            preview.clone(),
+                            preview != redacted_err,
+                            console_tail,
+                            is_en,
+                            line_col,
+                            muted,
+                            detail_bg,
+                            detail_border,
+                        )),
                 )
             })
     }

@@ -15,8 +15,6 @@ impl AgentCockpitApp {
         has_thought: bool,
         show_thinking: bool,
         show_analyzed: bool,
-        show_raw: bool,
-        has_ansi: bool,
         is_active: bool,
         dir_differs: bool,
         dir_full: String,
@@ -28,7 +26,6 @@ impl AgentCockpitApp {
         header_hover: gpui::Rgba,
         cx: &mut Context<Self>,
     ) -> impl IntoElement {
-        let disp = self.space_display();
         h_flex()
             .w_full()
             .min_w_0()
@@ -187,43 +184,6 @@ impl AgentCockpitApp {
                                     })
                                     .size(ui_px(11.)),
                                 ),
-                        )
-                    })
-                    .when(disp.raw_console_and_tech_errors && has_ansi, |row| {
-                        row.child(
-                            div()
-                                .id(("toggle-raw", turn.id))
-                                .h(ui_px(24.))
-                                .px_1p5()
-                                .gap_1()
-                                .rounded(crate::theme::radius::compact())
-                                .flex()
-                                .items_center()
-                                .justify_center()
-                                .cursor_pointer()
-                                .text_color(if show_raw { fg } else { muted })
-                                .hover(move |s| s.bg(header_hover).text_color(fg))
-                                .tooltip(move |w, cx| {
-                                    make_wrapped_tooltip(
-                                        if show_raw {
-                                            crate::i18n::t("Hide terminal", "Ocultar terminal").into()
-                                        } else {
-                                            crate::i18n::t("View console output", "Ver salida de consola").into()
-                                        },
-                                        w,
-                                        cx,
-                                    )
-                                })
-                                .on_click(cx.listener(move |this, _, _, cx| {
-                                    if let Some(th) = this.threads.iter_mut().find(|t| t.id == thread_id)
-                                        && let Some(tu) = th.turns.get_mut(turn_ix)
-                                    {
-                                        tu.show_raw = !tu.show_raw;
-                                    }
-                                    cx.notify();
-                                }))
-                                .child(Icon::new(LucideIconName::SquareTerminal).size(ui_px(12.)))
-                                .child(div().text_xs().child("Terminal")),
                         )
                     }),
             )

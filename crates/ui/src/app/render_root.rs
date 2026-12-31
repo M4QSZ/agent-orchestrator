@@ -1,6 +1,8 @@
 //! Implementación raíz `Render` de `AgentCockpitApp`: layout principal, redimensionado y atajos.
 // cockpit-size: Root GPUI Render composes glass chrome, panels, overlays, and keyboard dispatch over shared window state.
 
+mod panel_glass;
+
 use crate::readability::ui_px;
 use super::*;
 use gpui_kit::component::{FocusTrapElement as _, WindowExt as _};
@@ -687,10 +689,10 @@ impl AgentCockpitApp {
                     0.0
                 },
             };
-            if self.applied_glass_layout != Some(next_layout) {
-                self.applied_glass_layout = Some(next_layout);
-                crate::macos_glass::sync_window_glass_panels(window, next_layout);
+            if self.applied_glass_layout.is_none() {
+                self.view_islands.native_panels.set(None);
             }
+            self.applied_glass_layout = Some(next_layout);
         }
 
         let view_animating = !cx.reduce_motion() && window.is_window_active() && self.view_anim_seq > 0
@@ -730,8 +732,7 @@ impl AgentCockpitApp {
             std::rc::Rc::new(std::cell::Cell::new(None));
         let live_sidebar_clip: preview_panel::LiveGlassBounds =
             std::rc::Rc::new(std::cell::Cell::new(None));
-        let live_right_card: preview_panel::LiveGlassBounds =
-            std::rc::Rc::new(std::cell::Cell::new(None));
+        let live_right_card = std::rc::Rc::clone(&self.view_islands.right_card_bounds);
         let live_right_clip: preview_panel::LiveGlassBounds =
             std::rc::Rc::new(std::cell::Cell::new(None));
         let chat_pane = v_flex()
@@ -769,19 +770,6 @@ impl AgentCockpitApp {
                                 .relative()
                                 .size_full()
                                 .min_h_0()
-                                .when(use_islands && chat_translucent && !native_glass && !right_panel_overlay, |wrap| {
-                                    wrap.child(
-                                        div()
-                                            .absolute()
-                                            .top(ui_px(right_panel_top_pad))
-                                            .bottom(ui_px(8.))
-                                            .left(ui_px(4.))
-                                            .right(ui_px(8.))
-                                            .child(preview_panel::track_glass_bounds(
-                                                std::rc::Rc::clone(&track_right_card),
-                                            )),
-                                    )
-                                })
                                 .child(if use_islands {
                                     self.view_islands.right_panel(
                                         view_islands::RightPanelIslandProps {
@@ -796,7 +784,7 @@ impl AgentCockpitApp {
                                         right_panel_top_pad,
                                         is_fullscreen,
                                         false,
-                                        (chat_translucent && !native_glass).then_some(track_right_card),
+                                        Some(track_right_card),
                                         cx,
                                     )
                                     .into_any_element()
@@ -866,13 +854,29 @@ impl AgentCockpitApp {
                                         .w(ui_px(3.))
                                         .h(ui_px(40.))
                                         .rounded_full()
-                                        .bg(splitter_hairline)
                                         .group_hover("rp-resize", move |s| s.bg(splitter_pill_hover)),
                                 ),
                         )
                     })
                     .when(!right_panel_overlay, |row| row.child(right_panel_slot)),
             )
+            // Keep the chat thumb at the window edge, outside the drawer's own scroll area.
+            // Split chats retain their scrollbar inside the active pane.
+            .when(self.project_hub_dir.is_none() && self.split_thread.is_none(), |ws| {
+                if has_chat_bottom_fade {
+                    ws.child(
+                        Scrollbar::vertical(&self.chat_list_state)
+                            .id("chat-scrollbar")
+                            .mode(ScrollbarMode::Hover),
+                    )
+                } else {
+                    ws.child(
+                        Scrollbar::vertical(&self.welcome_scroll)
+                            .id("welcome-scrollbar")
+                            .mode(ScrollbarMode::Hover),
+                    )
+                }
+            })
             // Workspace-wide top fade spanning chat AND the strip above the right panel so
             // scrolled messages dissolve smoothly under the floating header with zero vertical seam.
             .when(top_fade_alpha > 0.001, |ws| {
@@ -1015,6 +1019,13 @@ impl AgentCockpitApp {
             .size_full()
             .min_w_0()
             .min_h_0()
+            .when_some(self.applied_glass_layout.filter(|_| eff_glass), |d, layout| {
+                d.child(panel_glass::sync_after_layout(
+                    layout,
+                    std::rc::Rc::clone(&live_right_card),
+                    std::rc::Rc::clone(&self.view_islands.native_panels),
+                ))
+            })
             // Native child WebView2 (Windows) / WKWebView (macOS) owns clicks inside its own OS
             // rect; any mouse-down reaching GPUI's root is outside the browser, so return native
             // OS keyboard focus to Cockpit immediately so the chat composer never loses input.

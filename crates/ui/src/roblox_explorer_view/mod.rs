@@ -9,7 +9,9 @@
 //! - `render_inspect`: tarjeta inferior compacta de propiedades y atributos inspeccionados en Studio.
 
 mod actions;
+mod render_banners;
 mod render_cards;
+mod render_options;
 mod render_files;
 mod render_header;
 mod render_inspect;

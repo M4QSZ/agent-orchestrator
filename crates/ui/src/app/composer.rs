@@ -58,6 +58,18 @@ impl AgentCockpitApp {
             .unwrap_or_default();
         let queue_tid = active_th.map(|t| t.id);
         let active_auto_resume = active_th.and_then(|t| t.auto_resume_at.map(|ts| (t.id, ts)));
+        let quota_in_chat = active_th.is_some_and(|t| {
+            t.turns
+                .iter()
+                .rev()
+                .find(|turn| !turn.is_user)
+                .is_some_and(|turn| {
+                    turn.error_text
+                        .as_deref()
+                        .is_some_and(|err| classify_failure(err) == FailureKind::Quota)
+                })
+        });
+        let composer_banner_auto_resume = (!quota_in_chat).then_some(active_auto_resume).flatten();
         let recording = self.voice_recorder.is_some();
 
         let pal = floating_palette(is_dark);
@@ -564,7 +576,7 @@ impl AgentCockpitApp {
                     || self.attach_notice.is_some()
                     || !self.attachments.is_empty()
                     || !self.code_quotes.is_empty()
-                    || active_auto_resume.is_some()
+                    || composer_banner_auto_resume.is_some()
                     || self.prompt_opt_notice.is_some()
                     || self.active_thread_ref().is_some_and(|th| {
                         th.turns.iter().any(turn_steer_fork::pending_steer)
@@ -578,7 +590,7 @@ impl AgentCockpitApp {
                 |col| {
                     col.child(self.render_composer_banners(
                         preparing_attachments,
-                        active_auto_resume,
+                        composer_banner_auto_resume,
                         is_dark,
                         hairline,
                         muted,

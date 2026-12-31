@@ -17,7 +17,12 @@ impl AgentCockpitApp {
         let pal = crate::theme::current_palette();
         let fg = cx.theme().foreground;
         let primary = cx.theme().primary;
-        let divider = pal.hairline;
+        let peers = delegated.first().map(|s| self.named_peers(s)).unwrap_or_default();
+        let name_for = |id: &str| {
+            peers.iter().find(|(s, _)| s.run_id == id)
+                .map(|(_, name)| name.clone())
+                .unwrap_or_else(|| crate::i18n::t("Agent", "Agente").to_string())
+        };
         let ok_col: gpui::Hsla = gpui::rgb_to_hsla(pal.ok);
         let err_col: gpui::Hsla = gpui::rgb_to_hsla(pal.err);
         let header_hover = pal.row_hover;
@@ -70,12 +75,7 @@ impl AgentCockpitApp {
         };
 
         let stack_title = if sub_total == 1 {
-            delegated[0]
-                .model
-                .rsplit('/')
-                .next()
-                .unwrap_or(&delegated[0].model)
-                .to_string()
+            name_for(&delegated[0].run_id)
         } else if is_en {
             format!("{sub_total} subagents")
         } else {
@@ -145,28 +145,19 @@ impl AgentCockpitApp {
         v_flex()
             .w_full()
             .min_w_0()
-            .when(has_body, |card| {
-                let (card_bg, card_border) = super::turn_failure_card::turn_card_chrome(pal);
-                card.rounded(crate::theme::radius::surface()).when(!cfg!(target_os = "windows"), |d| d.rounded_smoothing_ios())
-                    .border_1()
-                    .border_color(card_border)
-                    .bg(card_bg)
-            })
+            .items_start()
             .child(
                 // Minimal frameless header matching `render_turn_activity_section`
                 h_flex()
                     .id(gpui::SharedString::from(format!("subagent-stack-{turn_id}")))
-                    .w_full()
-                    .px(if has_body { ui_px(12.) } else { ui_px(10.) })
-                    .py(if has_body { ui_px(8.) } else { ui_px(5.5) })
-                    .when(has_body, |h| h.rounded_tl(crate::theme::radius::surface_inner()).rounded_tr(crate::theme::radius::surface_inner()))
-                    .when(!has_body, |h| {
-                        h.rounded(crate::theme::radius::control())
-                            .when(pal.high_contrast, |hc| hc.border_1().border_color(pal.hairline))
-                    })
+                    .max_w_full()
+                    .min_w_0()
+                    .px_1p5()
+                    .py(ui_px(3.))
+                    .rounded(crate::theme::radius::compact())
+                    .when(pal.high_contrast, |hc| hc.border_1().border_color(pal.hairline))
                     .items_center()
-                    .justify_between()
-                    .gap_2()
+                    .gap_1p5()
                     .cursor_pointer()
                     .hover(move |s| s.bg(header_hover))
                     .on_click(cx.listener(move |this, _, _, cx| {
@@ -185,7 +176,6 @@ impl AgentCockpitApp {
                     }))
                     .child(
                         h_flex()
-                            .flex_1()
                             .min_w_0()
                             .items_center()
                             .gap_1p5()
@@ -260,12 +250,14 @@ impl AgentCockpitApp {
                     )
                     .child(
                         h_flex()
-                            .flex_shrink_0()
+                            .min_w_0()
                             .items_center()
-                            .gap_1p5()
+                            .gap_1()
                             .text_size(ui_px(10.5))
                             .text_color(muted)
-                            .when(!right_summary.is_empty(), |r| r.child(right_summary))
+                            .when(!right_summary.is_empty(), |r| {
+                                r.child(div().min_w_0().truncate().child(format!("· {right_summary}")))
+                            })
                             .when_some(single_run_id, |r, rid| {
                                 r.child(
                                     h_flex()
@@ -313,32 +305,14 @@ impl AgentCockpitApp {
                 let session = delegated[0];
                 let sub_running = !matches!(session.status.as_str(), "Listo" | "Interrumpido" | "Error");
                 let sub_error = matches!(session.status.as_str(), "Interrumpido" | "Error");
-                let tail_skip = session.activity.len().saturating_sub(5);
-                let tail_total = session.activity.len().saturating_sub(tail_skip);
-                card.child(
-                    v_flex()
-                        .w_full()
-                        .px_1p5()
-                        .py_1p5()
-                        .border_t_1()
-                        .border_color(divider)
-                        .gap(ui_px(2.))
-                        .children(session.activity.iter().skip(tail_skip).enumerate().map(|(idx, act)| {
-                            let is_last = idx + 1 == tail_total;
-                            let (label, summary) = Self::split_activity_step(act);
-                            Self::render_unified_step_row(
-                                tail_skip + idx + 1,
-                                sub_running && is_last,
-                                sub_error && is_last,
-                                label,
-                                summary,
-                                is_dark,
-                                fg,
-                                muted,
-                                primary,
-                            )
-                        })),
-                )
+                card.child(super::feed_turn_tools::subagent_activity(
+                    super::subagent_panel::subagent_activity_id(&session.run_id),
+                    &session.activity,
+                    sub_running,
+                    sub_error,
+                    fg,
+                    muted,
+                ).px_2())
             })
             .when(has_body && sub_total > 1, |card| {
                 // Multi-subagent expanded: flat, borderless rows inside one clean unified card.
@@ -347,8 +321,6 @@ impl AgentCockpitApp {
                         .w_full()
                         .px_1p5()
                         .py_1p5()
-                        .border_t_1()
-                        .border_color(divider)
                         .gap(ui_px(2.))
                         .children(delegated.iter().enumerate().map(|(s_ix, session)| {
                             let run_id = session.run_id.clone();
@@ -365,23 +337,11 @@ impl AgentCockpitApp {
                                 &session.model,
                                 is_dark,
                             );
-                            let short_sub_model = session
-                                .model
-                                .rsplit('/')
-                                .next()
-                                .unwrap_or(&session.model)
-                                .to_string();
+                            let model = super::subagent_panel::compact_subagent_model_label(sub_kind, &session.model);
+                            let label = format!("{} · {model}", name_for(&session.run_id));
                             let row_tok = session.input_tokens + session.output_tokens;
                             let row_note = if sub_running {
-                                session.activity.last().map(|act| {
-                                    let (verb, summary) = Self::split_activity_step(act);
-                                    match summary {
-                                        Some(rest) if !rest.is_empty() => {
-                                            format!("{verb} · {}", clip_chars(&rest, 44))
-                                        }
-                                        _ => clip_chars(&verb, 52),
-                                    }
-                                })
+                                None
                             } else if sub_error {
                                 Some(localize_sub_status(&session.status))
                             } else if !session.modified_files.is_empty() {
@@ -396,25 +356,20 @@ impl AgentCockpitApp {
                             } else {
                                 None
                             };
-                            let live_steps_skip = session.activity.len().saturating_sub(2);
-                            let live_steps_total = if sub_running {
-                                session.activity.len().saturating_sub(live_steps_skip)
-                            } else {
-                                0
-                            };
 
                             v_flex()
                                 .w_full()
+                                .items_start()
                                 .gap(ui_px(1.))
                                 .child(
                                     h_flex()
                                         .id(gpui::SharedString::from(format!("subagent-row-{run_id}")))
-                                        .w_full()
+                                        .max_w_full()
+                                        .min_w_0()
                                         .px_2()
                                         .py(ui_px(4.5))
                                         .rounded(crate::theme::radius::control())
                                         .items_center()
-                                        .justify_between()
                                         .gap_2()
                                         .cursor_pointer()
                                         .when(is_selected, |r| r.bg(selected_row_bg))
@@ -432,7 +387,6 @@ impl AgentCockpitApp {
                                         }))
                                         .child(
                                             h_flex()
-                                                .flex_1()
                                                 .min_w_0()
                                                 .items_center()
                                                 .gap_1p5()
@@ -473,7 +427,7 @@ impl AgentCockpitApp {
                                                 ))
                                                 .child(
                                                     div()
-                                                        .flex_shrink_0()
+                                                        .min_w_0().truncate()
                                                         .text_size(ui_px(11.5))
                                                         .font_weight(if sub_running || is_selected {
                                                             gpui::FontWeight::MEDIUM
@@ -485,12 +439,11 @@ impl AgentCockpitApp {
                                                         } else {
                                                             gpui::Hsla { alpha: 0.84, ..fg }
                                                         })
-                                                        .child(short_sub_model),
+                                                        .child(label),
                                                 )
                                                 .when_some(row_note, |r, note| {
                                                     r.child(
                                                         div()
-                                                            .flex_1()
                                                             .min_w_0()
                                                             .text_size(ui_px(11.))
                                                             .text_color(if sub_error { err_col } else { muted })
@@ -514,35 +467,15 @@ impl AgentCockpitApp {
                                                 ),
                                         ),
                                 )
-                                .when(live_steps_total > 0, |item| {
-                                    item.child(
-                                        v_flex()
-                                            .w_full()
-                                            .pl_5()
-                                            .gap(ui_px(1.))
-                                            .children(
-                                                session
-                                                    .activity
-                                                    .iter()
-                                                    .skip(live_steps_skip)
-                                                    .enumerate()
-                                                    .map(|(idx, act)| {
-                                                        let is_last = idx + 1 == live_steps_total;
-                                                        let (label, summary) = Self::split_activity_step(act);
-                                                        Self::render_unified_step_row(
-                                                            live_steps_skip + idx + 1,
-                                                            sub_running && is_last,
-                                                            sub_error && is_last,
-                                                            label,
-                                                            summary,
-                                                            is_dark,
-                                                            fg,
-                                                            muted,
-                                                            primary,
-                                                        )
-                                                    }),
-                                            ),
-                                    )
+                                .when(sub_running, |item| {
+                                    item.child(super::feed_turn_tools::subagent_activity(
+                                        super::subagent_panel::subagent_activity_id(&session.run_id),
+                                        &session.activity,
+                                        true,
+                                        false,
+                                        fg,
+                                        muted,
+                                    ).pl_5())
                                 })
                         })),
                 )

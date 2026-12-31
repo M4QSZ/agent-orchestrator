@@ -3,8 +3,6 @@ use super::*;
 impl AgentCockpitApp {
     pub(super) fn render_native_browser_body(
         &self,
-        border: gpui::Rgba,
-        hairline: gpui::Rgba,
         fg: gpui::Hsla,
         muted: gpui::Hsla,
         cx: &mut Context<Self>,
@@ -201,8 +199,6 @@ impl AgentCockpitApp {
                             .min_w_0()
                             .rounded_full()
                             .bg(pal.pill_bg)
-                            .border_1()
-                            .border_color(hairline)
                             .px_1()
                             .child(Input::new(&self.browser_url_input).xsmall().appearance(false)),
                     )
@@ -260,8 +256,6 @@ impl AgentCockpitApp {
                     .rounded(crate::theme::radius::surface())
                     .when(!cfg!(target_os = "windows"), |vp| vp.rounded_smoothing_ios())
                     .overflow_hidden()
-                    .border_1()
-                    .border_color(border)
                     .bg(if browser_ready {
                         gpui::transparent_black()
                     } else {
