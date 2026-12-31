@@ -213,8 +213,8 @@ impl AgentCockpitApp {
             multiple: false,
             prompt: Some(
                 crate::i18n::t(
-                    "Select a background photo (PNG, JPG, WEBP, or BMP)",
-                    "Selecciona una foto de fondo (PNG, JPG, WEBP o BMP)",
+                    "Select a background photo, GIF, or video (PNG, JPG, WEBP, GIF, MP4, WEBM, MOV)",
+                    "Selecciona una foto, GIF o video de fondo (PNG, JPG, WEBP, GIF, MP4, WEBM, MOV)",
                 )
                 .into(),
             ),
@@ -237,6 +237,7 @@ impl AgentCockpitApp {
 
     pub(in crate::app) fn clear_theme_wallpaper(&mut self, cx: &mut Context<Self>) {
         if self.theme_wallpaper_path.take().is_some() {
+            crate::wallpaper_anim::stop_wallpaper_anim(cx);
             self.theme_wallpaper_revision = self.theme_wallpaper_revision.wrapping_add(1);
             self.save_workspace_snapshot();
             cx.notify();
@@ -1027,9 +1028,13 @@ impl AgentCockpitApp {
                                 .justify_center()
                                 .when_some(wp_path.clone(), |box_d, img_p| {
                                     box_d.child(
-                                        crate::thumb_cache::thumbnail_img(img_p, 96.0)
-                                            .size_full()
-                                            .object_fit(gpui::ObjectFit::Cover),
+                                        crate::wallpaper_anim::wallpaper_img(
+                                            img_p,
+                                            self.theme_wallpaper_revision,
+                                            96.0,
+                                        )
+                                        .size_full()
+                                        .object_fit(gpui::ObjectFit::Cover),
                                     )
                                 })
                                 .when(wp_path.is_none(), |box_d| {
@@ -1052,8 +1057,8 @@ impl AgentCockpitApp {
                                         .text_color(fg)
                                         .child(crate::i18n::tr(
                                             lang,
-                                            "Background photo",
-                                            "Foto de fondo",
+                                            "Background media",
+                                            "Fondo (foto, GIF o video)",
                                         )),
                                 )
                                 .child(
@@ -1061,14 +1066,18 @@ impl AgentCockpitApp {
                                         .text_size(ui_px(10.5))
                                         .text_color(muted)
                                         .truncate()
-                                        .child(wp_name.unwrap_or_else(|| {
-                                            crate::i18n::tr(
-                                                lang,
-                                                "Optional image behind Cockpit",
-                                                "Imagen opcional detrás de Cockpit",
-                                            )
-                                            .to_string()
-                                        })),
+                                        .child(
+                                            crate::wallpaper_anim::last_anim_error()
+                                                .or(wp_name)
+                                                .unwrap_or_else(|| {
+                                                    crate::i18n::tr(
+                                                        lang,
+                                                        "Photo, animated GIF, or looping video behind Cockpit",
+                                                        "Foto, GIF animado o video en bucle detrás de Cockpit",
+                                                    )
+                                                    .to_string()
+                                                }),
+                                        ),
                                 ),
                         ),
                 )
@@ -1083,9 +1092,9 @@ impl AgentCockpitApp {
                                 .outline()
                                 .icon(LucideIconName::Image)
                                 .label(if wp_path.is_some() {
-                                    crate::i18n::tr(lang, "Change photo", "Cambiar foto")
+                                    crate::i18n::tr(lang, "Change", "Cambiar")
                                 } else {
-                                    crate::i18n::tr(lang, "Choose photo", "Elegir foto")
+                                    crate::i18n::tr(lang, "Choose", "Elegir")
                                 })
                                 .on_click(cx.listener(|this, _, _, cx| {
                                     this.pick_theme_wallpaper(cx);

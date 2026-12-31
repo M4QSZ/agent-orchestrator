@@ -274,12 +274,12 @@ internal fun CockpitActivity.openThemePickerSheet() {
         }
         wpTop.addView(wpThumb, LinearLayout.LayoutParams(dp(44), dp(28)).apply { rightMargin = dp(10) })
         val wpInfo = column()
-        wpInfo.addView(text(uiText("Background photo", "Foto de fondo"), 14, CockpitTheme.ink, bold = true))
+        wpInfo.addView(text(uiText("Background media", "Fondo (foto, GIF o video)"), 14, CockpitTheme.ink, bold = true))
         wpInfo.addView(text(
             when {
                 wpCustom -> uiText("Custom wallpaper active", "Fondo personalizado activo")
                 wpSet -> uiText("Synced from Cockpit Desktop", "Sincronizado desde Cockpit Desktop")
-                else -> uiText("Optional image behind Cockpit", "Imagen opcional detrás de Cockpit")
+                else -> uiText("Photo, GIF, or looping video behind Cockpit", "Foto, GIF animado o video en bucle detrás de Cockpit")
             },
             11,
             CockpitTheme.muted,
@@ -289,7 +289,7 @@ internal fun CockpitActivity.openThemePickerSheet() {
         val wpActions = row().apply { gravity = Gravity.CENTER_VERTICAL }
         wpActions.addView(
             pillButton(
-                if (wpCustom) uiText("Change photo", "Cambiar foto") else uiText("Choose photo", "Elegir foto"),
+                if (wpCustom) uiText("Change", "Cambiar") else uiText("Choose", "Elegir"),
                 CockpitTheme.ink,
                 CockpitTheme.elevated,
                 CockpitTheme.border,

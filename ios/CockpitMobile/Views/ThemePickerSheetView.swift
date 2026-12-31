@@ -132,7 +132,8 @@ struct ThemePickerSheetView: View {
                         .cornerRadius(12)
                     }
 
-                    // 2b. Foto de fondo (Wallpaper) estilo Escritorio
+                    // 2b. Fondo de pantalla (Foto, GIF o Video) estilo Escritorio
+                    let hasWallpaper = store.wallpaperMediaURL != nil || store.wallpaperImage != nil
                     VStack(alignment: .leading, spacing: 8) {
                         HStack(spacing: 10) {
                             Group {
@@ -141,7 +142,7 @@ struct ThemePickerSheetView: View {
                                         .resizable()
                                         .scaledToFill()
                                 } else {
-                                    Image(systemName: "photo")
+                                    Image(systemName: store.wallpaperKind == .video ? "film" : "photo")
                                         .font(.system(size: 14))
                                         .foregroundColor(CockpitTheme.muted)
                                 }
@@ -152,12 +153,12 @@ struct ThemePickerSheetView: View {
                             .overlay(RoundedRectangle(cornerRadius: 7).stroke(CockpitTheme.border, lineWidth: 0.75))
 
                             VStack(alignment: .leading, spacing: 2) {
-                                Text(uiText("Background photo", "Foto de fondo"))
+                                Text(uiText("Background media", "Fondo (foto, GIF o video)"))
                                     .font(.system(size: 14, weight: .semibold))
                                     .foregroundColor(CockpitTheme.ink)
-                                Text(store.wallpaperImage != nil
+                                Text(hasWallpaper
                                      ? uiText("Custom wallpaper active", "Fondo personalizado activo")
-                                     : uiText("Optional image behind Cockpit", "Imagen opcional detrás de Cockpit"))
+                                     : uiText("Photo, GIF, or looping video behind Cockpit", "Foto, GIF animado o video en bucle detrás de Cockpit"))
                                     .font(.system(size: 11))
                                     .foregroundColor(CockpitTheme.muted)
                             }
@@ -165,10 +166,10 @@ struct ThemePickerSheetView: View {
                         }
 
                         HStack(spacing: 8) {
-                            PhotosPicker(selection: $pickedWallpaper, matching: .images) {
-                                Text(store.wallpaperImage != nil
-                                     ? uiText("Change photo", "Cambiar foto")
-                                     : uiText("Choose photo", "Elegir foto"))
+                            PhotosPicker(selection: $pickedWallpaper, matching: .any(of: [.images, .videos])) {
+                                Text(hasWallpaper
+                                     ? uiText("Change", "Cambiar")
+                                     : uiText("Choose", "Elegir"))
                                     .font(.system(size: 13, weight: .semibold))
                                     .foregroundColor(CockpitTheme.ink)
                                     .frame(maxWidth: .infinity, minHeight: 38)
@@ -176,7 +177,7 @@ struct ThemePickerSheetView: View {
                                     .overlay(RoundedRectangle(cornerRadius: 10).stroke(CockpitTheme.border, lineWidth: 1))
                                     .cornerRadius(10)
                             }
-                            if store.wallpaperImage != nil {
+                            if hasWallpaper {
                                 Button {
                                     store.clearWallpaper()
                                 } label: {
@@ -199,7 +200,9 @@ struct ThemePickerSheetView: View {
                     .onChange(of: pickedWallpaper) { item in
                         guard let item else { return }
                         Task {
-                            if let data = try? await item.loadTransferable(type: Data.self) {
+                            if let movie = try? await item.loadTransferable(type: WallpaperVideoTransferable.self) {
+                                store.saveVideoWallpaper(from: movie.url)
+                            } else if let data = try? await item.loadTransferable(type: Data.self) {
                                 store.saveWallpaper(data: data)
                             }
                             pickedWallpaper = nil

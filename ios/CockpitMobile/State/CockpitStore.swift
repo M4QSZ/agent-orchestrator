@@ -1,6 +1,7 @@
 import Foundation
 import SwiftUI
 import UIKit
+import AVFoundation
 import UserNotifications
 
 struct MobileDiffFile: Identifiable, Hashable {
@@ -81,6 +82,8 @@ final class CockpitStore: ObservableObject {
     @Published var activeSpaceKey: String = "chat"
     @Published var activeSpaceId: Int?
     @Published var wallpaperImage: UIImage?
+    @Published var wallpaperMediaURL: URL?
+    @Published var wallpaperKind: WallpaperMediaKind = .image
     @Published var pendingAttachments: [PendingAttachment] = []
     @Published var localAiMode = false {
         didSet {
@@ -276,7 +279,10 @@ final class CockpitStore: ObservableObject {
     init() {
         proMode = store.get("mobile_pro_mode") == "1"
         activeSpaceKey = store.get("mobile_space_mode") ?? (proMode ? "code" : "chat")
-        wallpaperImage = Self.loadSavedWallpaper()
+        let restoredWp = Self.loadSavedWallpaperMedia()
+        wallpaperKind = restoredWp.kind
+        wallpaperMediaURL = restoredWp.url
+        wallpaperImage = restoredWp.preview
         composerDraft.onTextChanged = { [weak self] oldValue, newValue in
             self?.handleComposerTextChanged(oldValue: oldValue, newValue: newValue)
         }
@@ -747,19 +753,72 @@ final class CockpitStore: ObservableObject {
         }
     }
 
-    private static func wallpaperURL() -> URL? {
-        FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask).first?
-            .appendingPathComponent("mobile_wallpaper.jpg")
+    private static let wallpaperExtensions = ["mp4", "mov", "m4v", "gif", "jpg"]
+
+    private static func wallpaperDir() -> URL? {
+        FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask).first
     }
 
-    private static func loadSavedWallpaper() -> UIImage? {
-        guard let url = wallpaperURL(),
-              let data = try? Data(contentsOf: url),
-              let img = UIImage(data: data) else { return nil }
-        return img
+    private static func wallpaperURL(ext: String = "jpg") -> URL? {
+        wallpaperDir()?.appendingPathComponent("mobile_wallpaper.\(ext)")
+    }
+
+    private static func removeAllWallpaperFiles() {
+        for ext in wallpaperExtensions {
+            if let url = wallpaperURL(ext: ext) {
+                try? FileManager.default.removeItem(at: url)
+            }
+        }
+    }
+
+    private static func generateVideoThumbnail(url: URL) -> UIImage? {
+        let asset = AVURLAsset(url: url)
+        let gen = AVAssetImageGenerator(asset: asset)
+        gen.appliesPreferredTrackTransform = true
+        gen.maximumSize = CGSize(width: 512, height: 512)
+        guard let cg = try? gen.copyCGImage(at: .zero, actualTime: nil) else { return nil }
+        return UIImage(cgImage: cg)
+    }
+
+    private static func loadSavedWallpaperMedia() -> (kind: WallpaperMediaKind, url: URL?, preview: UIImage?) {
+        for ext in wallpaperExtensions {
+            guard let url = wallpaperURL(ext: ext),
+                  FileManager.default.fileExists(atPath: url.path) else { continue }
+            switch ext {
+            case "mp4", "mov", "m4v":
+                return (.video, url, generateVideoThumbnail(url: url))
+            case "gif":
+                let preview = (try? Data(contentsOf: url)).flatMap { UIImage(data: $0) }
+                return (.gif, url, preview)
+            default:
+                if let data = try? Data(contentsOf: url), let img = UIImage(data: data) {
+                    return (.image, url, img)
+                }
+            }
+        }
+        return (.image, nil, nil)
+    }
+
+    private static func isGIFData(_ data: Data) -> Bool {
+        data.starts(with: [0x47, 0x49, 0x46])
     }
 
     func saveWallpaper(data: Data) {
+        if Self.isGIFData(data) {
+            guard let preview = UIImage(data: data), let url = Self.wallpaperURL(ext: "gif") else {
+                showToast(uiText("Couldn’t load GIF", "No se pudo cargar el GIF"))
+                return
+            }
+            Self.removeAllWallpaperFiles()
+            try? FileManager.default.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
+            try? data.write(to: url, options: .atomic)
+            wallpaperKind = .gif
+            wallpaperMediaURL = url
+            wallpaperImage = preview
+            themeRevision &+= 1
+            showToast(uiText("Background GIF updated", "GIF de fondo actualizado"))
+            return
+        }
         guard let img = UIImage(data: data) else {
             showToast(uiText("Couldn’t load image", "No se pudo cargar la imagen"))
             return
@@ -774,22 +833,50 @@ final class CockpitStore: ObservableObject {
         } else {
             finalImg = img
         }
-        if let url = Self.wallpaperURL(), let jpg = finalImg.jpegData(compressionQuality: 0.85) {
+        Self.removeAllWallpaperFiles()
+        var savedURL: URL?
+        if let url = Self.wallpaperURL(ext: "jpg"), let jpg = finalImg.jpegData(compressionQuality: 0.85) {
             try? FileManager.default.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
             try? jpg.write(to: url, options: .atomic)
+            savedURL = url
         }
+        wallpaperKind = .image
+        wallpaperMediaURL = savedURL
         wallpaperImage = finalImg
         themeRevision &+= 1
-        showToast(uiText("Background photo updated", "Foto de fondo actualizada"))
+        showToast(uiText("Background updated", "Fondo actualizado"))
+    }
+
+    func saveVideoWallpaper(from tempURL: URL) {
+        defer { try? FileManager.default.removeItem(at: tempURL) }
+        let rawExt = tempURL.pathExtension.lowercased()
+        let ext = (rawExt == "mov" || rawExt == "m4v") ? rawExt : "mp4"
+        guard let dest = Self.wallpaperURL(ext: ext) else {
+            showToast(uiText("Couldn’t save video", "No se pudo guardar el video"))
+            return
+        }
+        Self.removeAllWallpaperFiles()
+        do {
+            try FileManager.default.createDirectory(at: dest.deletingLastPathComponent(), withIntermediateDirectories: true)
+            try FileManager.default.copyItem(at: tempURL, to: dest)
+        } catch {
+            showToast(uiText("Couldn’t save video", "No se pudo guardar el video"))
+            return
+        }
+        wallpaperKind = .video
+        wallpaperMediaURL = dest
+        wallpaperImage = Self.generateVideoThumbnail(url: dest)
+        themeRevision &+= 1
+        showToast(uiText("Background video updated", "Video de fondo actualizado"))
     }
 
     func clearWallpaper() {
-        if let url = Self.wallpaperURL() {
-            try? FileManager.default.removeItem(at: url)
-        }
+        Self.removeAllWallpaperFiles()
+        wallpaperKind = .image
+        wallpaperMediaURL = nil
         wallpaperImage = nil
         themeRevision &+= 1
-        showToast(uiText("Background photo removed", "Foto de fondo eliminada"))
+        showToast(uiText("Background removed", "Fondo eliminado"))
     }
 
     func showToast(_ message: String) {

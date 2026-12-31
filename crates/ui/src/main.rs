@@ -36,6 +36,8 @@ mod thumb_cache;
 mod tray;
 mod usage_ring;
 mod vpn_badge;
+mod wallpaper_anim;
+mod wallpaper_video;
 #[cfg(target_os = "windows")]
 mod windows_shell;
 

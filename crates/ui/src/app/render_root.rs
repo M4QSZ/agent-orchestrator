@@ -583,6 +583,12 @@ impl AgentCockpitApp {
             .as_ref()
             .filter(|p| wallpaper_exists_nonblocking(p, self.theme_wallpaper_revision, cx))
             .cloned();
+        if wallpaper_path
+            .as_deref()
+            .is_none_or(|p| !crate::wallpaper_anim::is_animated_wallpaper(p))
+        {
+            crate::wallpaper_anim::stop_wallpaper_anim(cx);
+        }
         let has_wallpaper = wallpaper_path.is_some();
         let native_glass = eff_glass && crate::macos_glass::has_native_glass_view();
         // Keep Liquid Glass translucent even when unfocused (only fullscreen on non-Windows goes solid).
@@ -1601,9 +1607,13 @@ impl AgentCockpitApp {
                         .inset_0()
                         .overflow_hidden()
                         .child(
-                            crate::thumb_cache::thumbnail_img(wp, vp_w.max(vp_h).max(720.0))
-                                .size_full()
-                                .object_fit(gpui::ObjectFit::Cover),
+                            crate::wallpaper_anim::wallpaper_img(
+                                wp,
+                                self.theme_wallpaper_revision,
+                                vp_w.max(vp_h).max(720.0),
+                            )
+                            .size_full()
+                            .object_fit(gpui::ObjectFit::Cover),
                         ),
                 )
             })

@@ -527,8 +527,8 @@ impl Remote {
             let Ok(meta) = std::fs::metadata(&pb) else {
                 return Some(reply(StatusCode::NOT_FOUND, json!({"error":"sin fondo de pantalla"})));
             };
-            if meta.len() == 0 || meta.len() > 16 * 1024 * 1024 {
-                return Some(reply(StatusCode::PAYLOAD_TOO_LARGE, json!({"error":"imagen demasiado grande"})));
+            if meta.len() == 0 || meta.len() > 48 * 1024 * 1024 {
+                return Some(reply(StatusCode::PAYLOAD_TOO_LARGE, json!({"error":"fondo demasiado grande"})));
             }
             let Ok(bytes) = std::fs::read(&pb) else {
                 return Some(reply(StatusCode::INTERNAL_SERVER_ERROR, json!({"error":"no se pudo leer el fondo"})));
@@ -538,6 +538,11 @@ impl Remote {
                 "png" => "image/png",
                 "webp" => "image/webp",
                 "gif" => "image/gif",
+                "bmp" => "image/bmp",
+                "mp4" | "m4v" => "video/mp4",
+                "webm" => "video/webm",
+                "mov" => "video/quicktime",
+                "mkv" => "video/x-matroska",
                 _ => "image/jpeg",
             };
             return Some(

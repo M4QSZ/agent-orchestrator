@@ -61,15 +61,17 @@ struct ContentView: View {
             ZStack(alignment: .leading) {
                 CockpitTheme.bg.ignoresSafeArea()
 
-                if let wp = store.wallpaperImage {
+                if store.wallpaperMediaURL != nil || store.wallpaperImage != nil {
                     let norm = Double(max(20, min(95, CockpitTheme.glassOpacityPct))) / 100.0
                     let scrimAlpha = CockpitTheme.glassEnabled ? (0.36 + norm * 0.34) : 0.68
-                    Image(uiImage: wp)
-                        .resizable()
-                        .scaledToFill()
-                        .frame(width: geo.size.width, height: geo.size.height)
-                        .clipped()
-                        .ignoresSafeArea()
+                    WallpaperBackgroundView(
+                        kind: store.wallpaperKind,
+                        url: store.wallpaperMediaURL,
+                        fallbackImage: store.wallpaperImage
+                    )
+                    .frame(width: geo.size.width, height: geo.size.height)
+                    .clipped()
+                    .ignoresSafeArea()
                     CockpitTheme.bg
                         .opacity(min(0.78, scrimAlpha))
                         .ignoresSafeArea()
