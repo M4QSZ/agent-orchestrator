@@ -177,18 +177,20 @@ impl AgentCockpitApp {
                             .gap_1p5()
                             .child({
                                 let hover_bg = floating_pal.row_hover;
-                                let voice_tip: String = if recording {
+                                let voice_tip: String = if self.voice_busy {
+                                    crate::i18n::tr(lang, "Finishing dictation", "Finalizando dictado").into()
+                                } else if recording {
                                     crate::i18n::tr(
                                         lang,
-                                        "Stop dictation\nClick to transcribe your voice note with Whisper",
-                                        "Detener dictado\nClic para transcribir tu nota de voz con Whisper",
+                                        "Stop recording\nClick to finish live dictation",
+                                        "Detener grabación\nClic para terminar el dictado en vivo",
                                     )
                                     .into()
                                 } else {
                                     crate::i18n::tr(
                                         lang,
-                                        "Dictate voice note\nClick to record and transcribe into the text box",
-                                        "Dictar nota de voz\nClic para grabar y transcribir al campo de texto",
+                                        "Live voice dictation\nClick to record and see your words appear live",
+                                        "Dictado por voz en vivo\nClic para grabar y ver lo que dices en tiempo real",
                                     )
                                     .into()
                                 };
@@ -208,6 +210,7 @@ impl AgentCockpitApp {
                                         } else {
                                             crate::i18n::tr(lang, "Stop", "Parar")
                                         })
+                                        .disabled(self.voice_busy)
                                         .tooltip(voice_tip)
                                         .on_click(cx.listener(|this, _, window, cx| {
                                             this.toggle_voice_recording(window, cx);
@@ -235,47 +238,49 @@ impl AgentCockpitApp {
                                         .into_any_element()
                                 }
                             })
-                            .child({
-                                if hub_prompt_has_draft {
-                                    let primary_bg = cx.theme().button_primary;
-                                    let primary_hover = cx.theme().button_primary_hover;
-                                    let primary_fg = cx.theme().button_primary_foreground;
-                                    let send_tip: String = crate::i18n::tr(
-                                        lang,
-                                        "Start chat in this project (Enter)",
-                                        "Iniciar chat en este proyecto (Enter)",
-                                    )
-                                    .into();
-                                    div()
-                                        .id("hub-send-prompt")
-                                        .flex_shrink_0()
-                                        .size(ui_px(26.))
-                                        .rounded_full()
-                                        .bg(primary_bg)
-                                        .flex()
-                                        .items_center()
-                                        .justify_center()
-                                        .when(preparing_attachments, |d| d.opacity(0.45))
-                                        .when(!preparing_attachments, |d| {
-                                            d.cursor_pointer()
-                                                .hover(move |s| s.bg(primary_hover))
-                                                .on_click(cx.listener(|this, _, window, cx| {
-                                                    this.submit_project_hub_prompt(window, cx);
-                                                }))
-                                        })
-                                        .tooltip(move |w, cx| {
-                                            make_wrapped_tooltip(send_tip.clone(), w, cx)
-                                        })
-                                        .child(
-                                            Icon::new(LucideIconName::ArrowUp)
-                                                .size(ui_px(14.))
-                                                .text_color(primary_fg),
+                            .when(!(recording || self.voice_busy), |row| {
+                                row.child({
+                                    if hub_prompt_has_draft {
+                                        let primary_bg = cx.theme().button_primary;
+                                        let primary_hover = cx.theme().button_primary_hover;
+                                        let primary_fg = cx.theme().button_primary_foreground;
+                                        let send_tip: String = crate::i18n::tr(
+                                            lang,
+                                            "Start chat in this project (Enter)",
+                                            "Iniciar chat en este proyecto (Enter)",
                                         )
-                                        .into_any_element()
-                                } else {
-                                    self.render_unified_voice_action_button(cx)
-                                        .into_any_element()
-                                }
+                                        .into();
+                                        div()
+                                            .id("hub-send-prompt")
+                                            .flex_shrink_0()
+                                            .size(ui_px(26.))
+                                            .rounded_full()
+                                            .bg(primary_bg)
+                                            .flex()
+                                            .items_center()
+                                            .justify_center()
+                                            .when(preparing_attachments, |d| d.opacity(0.45))
+                                            .when(!preparing_attachments, |d| {
+                                                d.cursor_pointer()
+                                                    .hover(move |s| s.bg(primary_hover))
+                                                    .on_click(cx.listener(|this, _, window, cx| {
+                                                        this.submit_project_hub_prompt(window, cx);
+                                                    }))
+                                            })
+                                            .tooltip(move |w, cx| {
+                                                make_wrapped_tooltip(send_tip.clone(), w, cx)
+                                            })
+                                            .child(
+                                                Icon::new(LucideIconName::ArrowUp)
+                                                    .size(ui_px(14.))
+                                                    .text_color(primary_fg),
+                                            )
+                                            .into_any_element()
+                                    } else {
+                                        self.render_unified_voice_action_button(cx)
+                                            .into_any_element()
+                                    }
+                                })
                             }),
                     ),
             )

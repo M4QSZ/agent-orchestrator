@@ -5,6 +5,7 @@
 
 pub(crate) mod canva;
 mod classify;
+mod classify_cockpit;
 mod compact;
 mod guard;
 pub use guard::run_mcp_guard;

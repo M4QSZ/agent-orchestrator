@@ -204,6 +204,7 @@ pub(super) struct DesktopPet {
     notice: Option<String>,
     reviewing: Option<PendingApproval>,
     voice_recorder: Option<orchestrator_runtime::voice::VoiceRecorder>,
+    voice_base_draft: String,
     voice_busy: bool,
     _slot: Option<placement::Slot>,
     preference: placement::Preference,
@@ -557,6 +558,7 @@ impl AgentCockpitApp {
                         notice: None,
                         reviewing: None,
                         voice_recorder: None,
+                        voice_base_draft: String::new(),
                         voice_busy: false,
                         _slot: lease,
                         preference,
@@ -742,6 +744,7 @@ impl DesktopPet {
         if let Some(rec) = self.voice_recorder.take() {
             self.voice_busy = true;
             self.notice = None;
+            let base_draft = std::mem::take(&mut self.voice_base_draft);
             cx.notify();
             let (proxy, fast_reflexes, pc_control) = self
                 .owner
@@ -765,11 +768,13 @@ impl DesktopPet {
                     this.voice_busy = false;
                     match res {
                         Ok(text) => {
-                            let existing = input.read(cx).value().to_string();
-                            if existing.trim().is_empty()
+                            if base_draft.trim().is_empty()
                                 && fast_reflexes
                                 && let Some(reflex) = orchestrator_runtime::voice::execute_quick_voice_command(&text, pc_control)
                             {
+                                input.update(cx, |inp, cx| {
+                                    inp.set_value(String::new(), window, cx);
+                                });
                                 this.notice = Some(match reflex {
                                     Ok(msg) => format!("🎙 {text} → {msg}"),
                                     Err(err) => err,
@@ -777,19 +782,18 @@ impl DesktopPet {
                                 cx.notify();
                                 return;
                             }
-                            let merged = if existing.trim().is_empty() {
-                                text
-                            } else if existing.ends_with(char::is_whitespace) {
-                                format!("{existing}{text}")
-                            } else {
-                                format!("{existing} {text}")
-                            };
+                            let merged = orchestrator_runtime::voice::merge_voice_draft(&base_draft, &text);
                             input.update(cx, |inp, cx| {
                                 inp.set_value(merged, window, cx);
                                 inp.focus(window, cx);
                             });
                         }
                         Err(err) => {
+                            if input.read(cx).value().trim().is_empty() && !base_draft.is_empty() {
+                                input.update(cx, |inp, cx| {
+                                    inp.set_value(base_draft, window, cx);
+                                });
+                            }
                             this.notice = Some(err);
                         }
                     }
@@ -799,10 +803,46 @@ impl DesktopPet {
             .detach();
             return;
         }
-        match orchestrator_runtime::voice::VoiceRecorder::start() {
+        let base_draft = self.input.read(cx).value().to_string();
+        let prefer_es = self
+            .owner
+            .upgrade()
+            .is_none_or(|o| o.read(cx).ui_language == crate::i18n::UiLanguage::Es);
+        match orchestrator_runtime::voice::VoiceRecorder::start_with_language(prefer_es) {
             Ok(rec) => {
                 self.voice_recorder = Some(rec);
+                self.voice_base_draft = base_draft.clone();
                 self.notice = None;
+                let input = self.input.clone();
+                input.update(cx, |inp, cx| inp.focus(w, cx));
+                cx.spawn_in(w, async move |weak, cx| {
+                    let mut last_rev = 0u64;
+                    loop {
+                        cx.background_executor()
+                            .timer(std::time::Duration::from_millis(50))
+                            .await;
+                        let mut keep_going = false;
+                        let _ = weak.update_in(cx, |this, window, cx| {
+                            let Some(rec) = this.voice_recorder.as_ref() else {
+                                return;
+                            };
+                            keep_going = true;
+                            let (rev, spoken) = rec.live_snapshot();
+                            if rev != last_rev && !spoken.is_empty() {
+                                last_rev = rev;
+                                let merged = orchestrator_runtime::voice::merge_voice_draft(&base_draft, &spoken);
+                                input.update(cx, |inp, cx| {
+                                    inp.set_value(merged, window, cx);
+                                });
+                                cx.notify();
+                            }
+                        });
+                        if !keep_going {
+                            break;
+                        }
+                    }
+                })
+                .detach();
             }
             Err(err) => {
                 self.notice = Some(err);

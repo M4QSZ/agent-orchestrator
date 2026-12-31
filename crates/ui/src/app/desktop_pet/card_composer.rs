@@ -55,9 +55,9 @@ pub(super) fn render_card_composer(
     let white = hsla(0., 0., 1., 1.);
 
     let mic_tip = if voice_busy {
-        t("Transcribing audio…", "Transcribiendo audio…")
+        t("Finishing dictation…", "Finalizando dictado…")
     } else if recording {
-        t("Stop dictation & transcribe", "Detener dictado y transcribir")
+        t("Stop recording", "Detener grabación")
     } else {
         t("Dictate voice note", "Dictar nota de voz")
     };
@@ -78,25 +78,35 @@ pub(super) fn render_card_composer(
         )
     };
 
-    let mic_btn = Button::new("pet-voice-dictate")
-        .xsmall()
-        .ghost()
-        .size(ui_px(26.))
-        .px_0()
-        .rounded_full()
-        .disabled(voice_busy)
-        .when(recording, |b| b.bg(err_col))
-        .when(!recording, |b| b.bg(surface_bg))
-        .accessibility_label(mic_tip)
-        .tooltip(mic_tip)
-        .child(
-            Icon::new(if recording { I::MicOff } else { I::Mic })
-                .size(ui_px(13.))
-                .text_color(if recording { white } else { muted }),
-        )
-        .on_click(cx.listener(|this, _, w, cx| {
-            this.toggle_voice_recording(w, cx);
-        }));
+    let mic_btn = if recording || voice_busy {
+        Button::new("pet-voice-dictate")
+            .xsmall()
+            .rounded_full()
+            .when(recording, |b| b.danger())
+            .when(!recording, |b| b.ghost())
+            .icon(if recording { I::MicOff } else { I::Mic })
+            .label(if voice_busy { "…" } else { t("Stop", "Parar") })
+            .disabled(voice_busy)
+            .accessibility_label(mic_tip)
+            .tooltip(mic_tip)
+            .on_click(cx.listener(|this, _, w, cx| {
+                this.toggle_voice_recording(w, cx);
+            }))
+    } else {
+        Button::new("pet-voice-dictate")
+            .xsmall()
+            .ghost()
+            .size(ui_px(26.))
+            .px_0()
+            .rounded_full()
+            .bg(surface_bg)
+            .accessibility_label(mic_tip)
+            .tooltip(mic_tip)
+            .child(Icon::new(I::Mic).size(ui_px(13.)).text_color(muted))
+            .on_click(cx.listener(|this, _, w, cx| {
+                this.toggle_voice_recording(w, cx);
+            }))
+    };
 
     let live_btn = Button::new("pet-live-voice")
         .xsmall()
@@ -154,9 +164,9 @@ pub(super) fn render_card_composer(
         .gap_1()
         .when(live.active || recording || voice_busy, |col| {
             let status_text = if voice_busy {
-                t("Transcribing audio…", "Transcribiendo audio…")
+                t("Finishing dictation…", "Finalizando dictado…")
             } else if recording {
-                t("Recording audio… click mic to send to box", "Grabando audio… clic en mic para transcribir")
+                t("Recording… your words appear live", "Grabando… lo que dices sale en vivo")
             } else {
                 live_voice_label(live.state, live.mic_active, live.dive_in)
             };
@@ -323,9 +333,9 @@ pub(super) fn render_card_composer(
                         .child(Input::new(&pet.input).small().appearance(false)),
                 )
                 .child(mic_btn)
-                .child(live_btn)
-                .child(dive_btn)
-                .child(send_btn),
+                .when(!(recording || voice_busy), |row| {
+                    row.child(live_btn).child(dive_btn).child(send_btn)
+                }),
         )
         .into_any_element()
 }

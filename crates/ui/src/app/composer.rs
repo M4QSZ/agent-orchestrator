@@ -725,17 +725,17 @@ impl AgentCockpitApp {
                                 let row_hover = pal.row_hover;
                                 let fg = cx.theme().foreground;
                                 let voice_tip: String = if self.voice_busy {
-                                    crate::i18n::t("Transcribing voice note", "Transcribiendo nota de voz").into()
+                                    crate::i18n::t("Finishing dictation", "Finalizando dictado").into()
                                 } else if recording {
                                     crate::i18n::t(
-                                        "Stop dictation\nClick to transcribe your voice note with Whisper",
-                                        "Detener dictado\nClic para transcribir tu nota de voz con Whisper",
+                                        "Stop recording\nClick to finish live dictation",
+                                        "Detener grabación\nClic para terminar el dictado en vivo",
                                     )
                                     .into()
                                 } else {
                                     crate::i18n::t(
-                                        "Dictate voice note\nClick to record and transcribe into the text box",
-                                        "Dictar nota de voz\nClic para grabar y transcribir al campo de texto",
+                                        "Live voice dictation\nClick to record and see your words appear live",
+                                        "Dictado por voz en vivo\nClic para grabar y ver lo que dices en tiempo real",
                                     )
                                     .into()
                                 };
@@ -781,7 +781,8 @@ impl AgentCockpitApp {
                                         .into_any_element()
                                 }
                             })
-                            .child({
+                            .when(!(recording || self.voice_busy), |row| {
+                                row.child({
                                 let lang = self.ui_language;
                                 let has_draft = !self.draft_was_empty
                                     || !self.attachments.is_empty();
@@ -1015,6 +1016,7 @@ impl AgentCockpitApp {
                                 } else {
                                     self.render_unified_voice_action_button(cx).into_any_element()
                                 }
+                            })
                             }),
                     ),
             )

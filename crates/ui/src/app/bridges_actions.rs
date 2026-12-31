@@ -209,6 +209,39 @@ impl AgentCockpitApp {
         .detach();
     }
 
+    fn read_voice_target_value(&self, target_hub: bool, cx: &Context<Self>) -> String {
+        if target_hub {
+            self.project_hub_prompt_input.read(cx).value().to_string()
+        } else {
+            self.prompt_input.read(cx).value().to_string()
+        }
+    }
+
+    fn set_voice_target_value(
+        &self,
+        target_hub: bool,
+        value: String,
+        focus: bool,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if target_hub {
+            self.project_hub_prompt_input.update(cx, |input, cx| {
+                input.set_value(value, window, cx);
+                if focus {
+                    input.focus(window, cx);
+                }
+            });
+        } else {
+            self.prompt_input.update(cx, |input, cx| {
+                input.set_value(value, window, cx);
+                if focus {
+                    input.focus(window, cx);
+                }
+            });
+        }
+    }
+
     pub(in crate::app) fn toggle_voice_recording(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if self.voice_busy {
             return;
@@ -216,24 +249,26 @@ impl AgentCockpitApp {
         if let Some(rec) = self.voice_recorder.take() {
             self.voice_busy = true;
             self.voice_error = None;
+            let base_draft = std::mem::take(&mut self.voice_base_draft);
+            let target_hub = self.voice_target_hub;
+            self.voice_target_hub = false;
             cx.notify();
             let proxy = self.vpn_proxy().map(str::to_string);
             let task = cx.background_spawn(async move {
                 voice::stop_and_transcribe(rec, proxy.as_deref())
             });
-            let w_input = self.prompt_input.clone();
             cx.spawn_in(window, async move |weak_self, cx| {
                 let res = task.await;
                 let _ = weak_self.update_in(cx, |this, window, cx| {
                     this.voice_busy = false;
                     match res {
                         Ok(text) => {
-                            let existing = w_input.read(cx).value().to_string();
-                            if existing.trim().is_empty()
+                            if base_draft.trim().is_empty()
                                 && this.live_voice.config.voice_fast_reflexes
                                 && let Some(reflex_res) =
                                     voice::execute_quick_voice_command(&text, this.pc_control)
                             {
+                                this.set_voice_target_value(target_hub, String::new(), false, window, cx);
                                 match reflex_res {
                                     Ok(msg) => {
                                         this.attach_notice = Some(format!("🎙 {text} → {msg}"));
@@ -245,19 +280,15 @@ impl AgentCockpitApp {
                                 cx.notify();
                                 return;
                             }
-                            let merged = if existing.trim().is_empty() {
-                                text
-                            } else if existing.ends_with(char::is_whitespace) {
-                                format!("{existing}{text}")
-                            } else {
-                                format!("{existing} {text}")
-                            };
-                            w_input.update(cx, |input, cx| {
-                                input.set_value(merged, window, cx);
-                                input.focus(window, cx);
-                            });
+                            let merged = voice::merge_voice_draft(&base_draft, &text);
+                            this.set_voice_target_value(target_hub, merged, true, window, cx);
                         }
                         Err(e) => {
+                            if this.read_voice_target_value(target_hub, cx).trim().is_empty()
+                                && !base_draft.is_empty()
+                            {
+                                this.set_voice_target_value(target_hub, base_draft, false, window, cx);
+                            }
                             this.voice_error = Some(e);
                         }
                     }
@@ -267,10 +298,42 @@ impl AgentCockpitApp {
             .detach();
             return;
         }
-        match VoiceRecorder::start() {
+        let target_hub = self.project_hub_dir.is_some();
+        let base_draft = self.read_voice_target_value(target_hub, cx);
+        let prefer_es = self.ui_language == crate::i18n::UiLanguage::Es;
+        match VoiceRecorder::start_with_language(prefer_es) {
             Ok(rec) => {
                 self.voice_recorder = Some(rec);
+                self.voice_base_draft = base_draft.clone();
+                self.voice_target_hub = target_hub;
                 self.voice_error = None;
+                self.set_voice_target_value(target_hub, base_draft.clone(), true, window, cx);
+                cx.spawn_in(window, async move |weak_self, cx| {
+                    let mut last_rev = 0u64;
+                    loop {
+                        cx.background_executor()
+                            .timer(std::time::Duration::from_millis(50))
+                            .await;
+                        let mut keep_going = false;
+                        let _ = weak_self.update_in(cx, |this, window, cx| {
+                            let Some(rec) = this.voice_recorder.as_ref() else {
+                                return;
+                            };
+                            keep_going = true;
+                            let (rev, spoken) = rec.live_snapshot();
+                            if rev != last_rev && !spoken.is_empty() {
+                                last_rev = rev;
+                                let merged = voice::merge_voice_draft(&base_draft, &spoken);
+                                this.set_voice_target_value(target_hub, merged, false, window, cx);
+                                cx.notify();
+                            }
+                        });
+                        if !keep_going {
+                            break;
+                        }
+                    }
+                })
+                .detach();
             }
             Err(e) => {
                 self.voice_error = Some(e);

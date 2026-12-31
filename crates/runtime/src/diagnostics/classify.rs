@@ -1,5 +1,6 @@
 //! Clasificación determinista de errores de motores, cuotas, permisos y herramientas.
 
+use super::classify_cockpit::{is_ordinary_cockpit_lookup_miss, is_ordinary_cockpit_patch_feedback};
 use super::{Category, Entry};
 
 /// Tipo de fallo técnico detectado en el mensaje de un motor CLI o proveedor.
@@ -164,11 +165,11 @@ pub fn prefer_failure_text<'a>(
     chosen
 }
 
-fn contains(haystack: &str, needle: &str) -> bool {
+pub(super) fn contains(haystack: &str, needle: &str) -> bool {
     haystack.to_ascii_lowercase().contains(needle)
 }
 
-fn is_permission_block(message: &str) -> bool {
+pub(super) fn is_permission_block(message: &str) -> bool {
     [
         "requires approval",
         "approval policy",
@@ -183,7 +184,7 @@ fn is_permission_block(message: &str) -> bool {
     .any(|needle| contains(message, needle))
 }
 
-fn has_transport_or_timeout_error(message: &str) -> bool {
+pub(super) fn has_transport_or_timeout_error(message: &str) -> bool {
     [
         "timed out",
         "timeout",
@@ -308,110 +309,6 @@ fn is_cua_refresh_request(server: &str, tool: &str, message: &str) -> bool {
         && tool == "js"
         && message.starts_with("The user changed ")
         && message.ends_with("Re-query the latest state with `get_app_state` before sending more actions.")
-}
-
-/// Búsquedas o lecturas locales sin coincidencia en herramientas propias de Cockpit
-/// (`cockpit_search`, `fs_read_range`, `fs_tree`, `cockpit_execute`, etc.), p. ej.
-/// `No tool matched query \`helium\`` o `No se encontró la definición del símbolo ...`.
-/// Equivalen a un `grep`/`Read` sin resultados y no son un bug de Cockpit.
-fn is_ordinary_cockpit_lookup_miss(server: &str, tool: &str, message: &str) -> bool {
-    if !(server.eq_ignore_ascii_case("cockpit") || server.is_empty()) {
-        return false;
-    }
-    if !matches!(classify_failure(message), FailureKind::Other)
-        || is_permission_block(message)
-        || has_transport_or_timeout_error(message)
-    {
-        return false;
-    }
-    let tool_lc = tool.to_ascii_lowercase();
-    if matches!(tool_lc.as_str(), "cockpit_search" | "cockpit_tool_search")
-        && contains(message, "no tool matched query")
-    {
-        return true;
-    }
-    if (tool_lc == "fs_search"
-        || (matches!(tool_lc.as_str(), "cockpit_execute" | "cockpit_batch")
-            && (contains(message, "# fs_search") || contains(message, "\tfs_search\t"))))
-        && contains(message, "missing `query`")
-    {
-        return true;
-    }
-    if (matches!(tool_lc.as_str(), "fs_read_range" | "fs_skeleton")
-        || (matches!(tool_lc.as_str(), "cockpit_execute" | "cockpit_batch")
-            && (contains(message, "# fs_read_range")
-                || contains(message, "\tfs_read_range\t")
-                || contains(message, "# fs_skeleton")
-                || contains(message, "\tfs_skeleton\t"))))
-        && contains(message, "missing `path`")
-    {
-        return true;
-    }
-    if matches!(
-        tool_lc.as_str(),
-        "pc_ui_tree" | "pc_focus_window" | "cockpit_execute" | "cockpit_batch"
-    ) && !contains(message, "\tpc_act\t")
-        && (contains(message, "no matching visible window")
-            || contains(message, "no visible window matching")
-            || contains(message, "no se encontró la ventana solicitada"))
-    {
-        return true;
-    }
-    let is_cockpit_fs_or_exec = matches!(
-        tool_lc.as_str(),
-        "fs_read_range"
-            | "fs_tree"
-            | "fs_search"
-            | "fs_skeleton"
-            | "fs_fast_context"
-            | "cockpit_execute"
-            | "cockpit_batch"
-    );
-    is_cockpit_fs_or_exec
-        && [
-            "no se encontró la definición del símbolo",
-            "no se encontro la definicion del simbolo",
-            "spill ticket not found or expired",
-            "no existe el archivo",
-            "no existe la ruta",
-            "no existe el directorio",
-            "path does not exist",
-            "the system cannot find the file specified",
-            "the system cannot find the path specified",
-            "no such file or directory",
-            "< start_line",
-            "> total lines",
-        ]
-        .iter()
-        .any(|needle| contains(message, needle))
-}
-
-/// Guardrails locales de higiene y desajustes ordinarios de edición en `fs_patch` (p. ej. límite
-/// `[Source size]` >500 líneas o `target` no encontrado), equivalentes a rechazos locales de
-/// `Edit` en herramientas integradas y no a fallos de Cockpit.
-fn is_ordinary_cockpit_patch_feedback(server: &str, tool: &str, message: &str) -> bool {
-    if !(server.eq_ignore_ascii_case("cockpit") || server.is_empty()) {
-        return false;
-    }
-    if !matches!(classify_failure(message), FailureKind::Other)
-        || is_permission_block(message)
-        || has_transport_or_timeout_error(message)
-    {
-        return false;
-    }
-    let tool_lc = tool.to_ascii_lowercase();
-    let is_patch_tool = tool_lc == "fs_patch"
-        || (matches!(tool_lc.as_str(), "cockpit_execute" | "cockpit_batch")
-            && (contains(message, "# fs_patch")
-                || contains(message, "\tfs_patch\t")
-                || (contains(message, "exceeds 500 lines.") && contains(message, "[source size]"))));
-    if !is_patch_tool {
-        return false;
-    }
-    (contains(message, "exceeds 500 lines.") && contains(message, "[source size]"))
-        || contains(message, "`target` not found verbatim in file")
-        || (contains(message, "`target` matched ")
-            && contains(message, "provide more surrounding context"))
 }
 
 /// Clasifica un fallo de herramienta. Devuelve `None` si no merece ser registrado.

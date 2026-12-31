@@ -1515,6 +1515,8 @@ impl AgentCockpitApp {
             history_loading: false,
             history_filter: HistoryFilter::All,
             voice_recorder: None,
+            voice_base_draft: String::new(),
+            voice_target_hub: false,
             voice_busy: false,
             voice_error: None,
             live_voice: live_voice_ui::LiveVoiceUiState::new(window, cx),

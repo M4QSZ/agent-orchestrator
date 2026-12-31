@@ -534,8 +534,10 @@ pub struct AgentCockpitApp {
     pub(in crate::app) history_loading: bool,
     pub(in crate::app) history_filter: HistoryFilter,
 
-    // Voice notes (microphone -> Whisper via Groq / OpenAI) + Live Voice (Gemini 3.8 Live)
+    // Voice notes (live streaming TinyASR ES+EN + fallback) + Live Voice
     pub(in crate::app) voice_recorder: Option<VoiceRecorder>,
+    pub(in crate::app) voice_base_draft: String,
+    pub(in crate::app) voice_target_hub: bool,
     pub(in crate::app) voice_busy: bool,
     pub(in crate::app) voice_error: Option<String>,
     pub(in crate::app) live_voice: live_voice_ui::LiveVoiceUiState,

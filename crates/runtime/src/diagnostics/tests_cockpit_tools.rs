@@ -54,16 +54,41 @@ fn filters_ordinary_fs_tree_fs_search_and_fs_patch_feedback() {
             "cockpit/fs_patch",
             "Atomic multi-edit aborted at hunk #1/2 (file unchanged): `target` matched 3 times; provide more surrounding context or set replace_all=true.",
         ),
+        (
+            "cockpit/cockpit_execute",
+            "# fs_read_range (err · 345c) Cannot read `docs/INERTIA_HELIUM_NEON.txt`: El sistema no puede encontrar el archivo especificado.",
+        ),
+        (
+            "cockpit/cockpit_execute",
+            "# cockpit_self_rebuild (err · 1824c) Compilación UI falló (no se reinicia la app): cargo check -p orchestrator-ui -j 2 exited Some(101)",
+        ),
+        (
+            "cockpit/cockpit_execute",
+            "# cockpit_self_rebuild (err · 2072c) Pruebas fallaron (no se reinicia la app): cargo test -p orchestrator-core exited Some(101)",
+        ),
+        (
+            "cockpit/cockpit_execute",
+            "# pc_screenshot (err · 116c) Control PC detenido por el usuario (Usuario presionó Escape). Detén cualquier herramienta pc_* y avisa al usuario.",
+        ),
+        (
+            "cockpit/cockpit_execute",
+            "# pc_list_windows (err · 116c) Control PC detenido por el usuario (Usuario presionó Escape). Detén cualquier herramienta pc_* y avisa al usuario.",
+        ),
+        (
+            "cockpit/cockpit_execute",
+            "# cockpit_security_scan (err · 56c) Pass `command` and/or `text` to `cockpit_security_scan`.",
+        ),
     ];
     for (tool, msg) in cases {
         let entry = sample_cockpit_entry(tool, msg);
         assert_eq!(reclassify(&entry), None, "expected noise filter for: {tool} -> {msg}");
     }
 
-    // Real fs_patch lock/IO errors remain visible as Agent bugs.
+    // Real fs_patch lock/IO errors and self_rebuild infra failures remain visible as Agent bugs.
     for msg in [
         "# fs_patch (err · 90c) File locked by thread `t-1` (Claude) for 90s more.",
         "# fs_patch (err · 40c) Cannot read `crates/foo.rs`",
+        "# cockpit_self_rebuild (err · 60c) No se encontró la raíz del repositorio Cockpit.",
     ] {
         let entry = sample_cockpit_entry("cockpit/cockpit_execute", msg);
         assert_eq!(reclassify(&entry), Some(Category::Agent), "{msg}");
