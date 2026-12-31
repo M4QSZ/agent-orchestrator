@@ -2,6 +2,10 @@
 
 All notable changes to **Cockpit (`agent-orchestrator`)** will be documented in this file.
 
+## 0.2.274 (2026-12-31)
+
+- **Voice & Diagnostics:** Live streaming dictation, Stop-only recording UI, and filter 7 Cockpit bug false positives.
+
 ## 0.2.273 (2026-12-31)
 
 - **Agy:** Add split agy_settings module (mod, edit_rules, readonly_rules) and unit tests.
