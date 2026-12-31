@@ -114,7 +114,7 @@ pub(super) unsafe fn rasterize_pill_glyphs(
         };
 
         capture_pass(
-            "Dive In",
+            "Control PC",
             f_title,
             RECT {
                 left: s(cap_x0 + 28.0),

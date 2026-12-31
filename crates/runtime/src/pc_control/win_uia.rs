@@ -234,10 +234,6 @@ pub(super) fn inspect_ui_tree(
     window_query: Option<&str>,
     max_nodes: usize,
 ) -> Result<UiTreeSnapshot, String> {
-    let action_lbl = match window_query.map(str::trim).filter(|s| !s.is_empty()) {
-        Some(q) => format!("Leyendo UI de {q}"),
-        None => "Leyendo controles UI".to_string(),
-    };
-    crate::pc_overlay::begin_pc_action(&action_lbl)?;
+    crate::pc_overlay::check_not_aborted()?;
     inspect_ui_tree_quiet(window_query, max_nodes)
 }

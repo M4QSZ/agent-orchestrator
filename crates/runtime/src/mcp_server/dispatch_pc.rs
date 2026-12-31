@@ -148,7 +148,7 @@ pub(super) fn dispatch_pc_tool(name: &str, args: &Value) -> Value {
             }
         }
         "pc_list_windows" => {
-            if let Err(e) = crate::pc_overlay::begin_pc_action("Listando ventanas") {
+            if let Err(e) = crate::pc_overlay::check_not_aborted() {
                 return err_text(e);
             }
             let list = pc_control::list_windows();

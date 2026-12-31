@@ -396,7 +396,7 @@ unsafe fn create_hud_pill_view(
                 ns_color_rgba(0.10, 0.12, 0.16, 0.96)
             };
             msg1_id(tf, c"setTextColor:", text_color);
-            let txt = format!("Dive In · {} · Esc", format_overlay_subtitle(label));
+            let txt = format!("Control PC · {} · Esc", format_overlay_subtitle(label));
             msg1_id(tf, c"setStringValue:", ns_string(&txt));
             msg1_id(root, c"addSubview:", tf);
             msg0_void(tf, c"release");
