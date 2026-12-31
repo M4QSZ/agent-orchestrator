@@ -52,22 +52,18 @@ impl DiveInHudView {
                     })
                     .unwrap_or(Duration::from_millis(200));
                 cx.background_executor().timer(delay).await;
-                let keep = weak
-                    .update_in(cx, |this, window, cx| {
-                        desktop_pet::native::maintain(window);
-                        let alive = this
-                            .owner
+                let alive = weak
+                    .read_with(cx, |this, cx| {
+                        this.owner
                             .upgrade()
-                            .is_some_and(|app| app.read(cx).live_voice.dive_in_active);
-                        if !alive {
-                            window.remove_window();
-                        }
-                        alive
+                            .is_some_and(|app| app.read(cx).live_voice.dive_in_active)
                     })
                     .unwrap_or(false);
-                if !keep {
+                if !alive {
+                    let _ = cx.update(|window, _| window.remove_window());
                     break;
                 }
+                let _ = cx.update(|window, _| desktop_pet::native::maintain(window));
             }
         });
         Self { owner, playback: PetPlayback::default(), hovered: false, _tick_task }
