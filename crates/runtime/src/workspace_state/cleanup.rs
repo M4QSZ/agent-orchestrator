@@ -142,6 +142,11 @@ pub fn cleanup_app_data() -> AppDataCleanupReport {
     // 8. Limpiar copias antiguas `bin/cockpit-{mcp,exec,shim}.{old,staging}.*` (> 60s) que no estén en uso.
     let _ = prune_stale_mcp_backups(&dir.join("bin"), 60);
 
+    // 8b. Poda automática de artefactos Cargo antiguos en Cockpit, Inertia, Cluster, Orbit, Tess y Kepler.
+    if let Some(repo_root) = crate::bridges::detect_cockpit_repo_root() {
+        let _ = super::cargo_prune::prune_suite_cargo_targets(&repo_root, low_disk);
+    }
+
     // 9. Compactar WAL y páginas libres de `workspace.db` y `cockpit_brain.db`.
     super::sqlite_store::compact_workspace_db_in(&dir);
     let active_thread_ids = cleanup_refs.as_ref().map(|r| &r.thread_ids);

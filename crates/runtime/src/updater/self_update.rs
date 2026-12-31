@@ -386,14 +386,14 @@ fn cleanup_old_release_binaries(release_dir: &Path) {
     };
     for entry in entries.flatten() {
         let name = entry.file_name().to_string_lossy().to_ascii_lowercase();
-        if (name.starts_with("orchestrator-ui.old")
+        let is_old_bin = (name.starts_with("orchestrator-ui.old")
             || name.starts_with("cockpit.old")
             || name.starts_with("cockpit.exe.old")
             || name.starts_with("cockpit-mcp.old")
             || name.starts_with("cockpit-exec.old")
             || name.starts_with("cockpit-shim.old"))
-            && (name.ends_with(".exe") || !cfg!(windows))
-        {
+            && (name.ends_with(".exe") || !cfg!(windows));
+        if is_old_bin || name.ends_with(".bak") {
             let _ = fs::remove_file(entry.path());
         }
     }
@@ -727,10 +727,19 @@ pub fn run_self_update_cli(args: &[String]) -> i32 {
         std::thread::sleep(Duration::from_millis(800));
         cleanup_old_release_binaries(&release_dir);
     } else {
+        cleanup_old_release_binaries(&release_dir);
         append_log(
             &log_path,
             "Keeping current Cockpit GUI open (--no-launch); close and reopen to use the new build.",
         );
+    }
+
+    let pruned = crate::workspace_state::prune_after_release_build(
+        &opts.repo_root,
+        crate::resource_guard::is_low_disk_pressure(),
+    );
+    if pruned > 0 {
+        append_log(&log_path, &format!("Pruned {pruned} stale release build artifact(s)."));
     }
 
     if opts.sync_global_mcp {

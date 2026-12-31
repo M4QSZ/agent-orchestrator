@@ -7,6 +7,7 @@
 
 mod backups;
 mod bg_persist;
+mod cargo_prune;
 mod cleanup;
 mod index_backups;
 mod io;
@@ -22,6 +23,8 @@ mod sqlite_store;
 mod storage_opt;
 mod types;
 
+#[cfg(test)]
+mod cargo_prune_tests;
 #[cfg(test)]
 mod tests;
 #[cfg(test)]
@@ -39,6 +42,7 @@ pub use shared_snapshot::{
     SharedThreadTurns, SharedTurn, SharedWorkspaceSnapshot, invalidate_persisted_turn_ack,
     with_persisted_turn_acks,
 };
+pub use cargo_prune::{CargoPruneReport, prune_after_release_build, prune_suite_cargo_targets};
 pub use cleanup::cleanup_app_data;
 pub use io::{
     atomic_write_bytes, atomic_write_bytes_durable, backups_dir_in, compact_state_for_disk,
