@@ -486,7 +486,7 @@ pub fn gemini_generate_image(
     let key = resolve_gemini_api_key_any()?;
     let primary_model = normalize_gemini_model(model.or(Some(GEMINI_IMAGE_DEFAULT_MODEL)))?;
 
-    image_quota(&key, &primary_model, None)?;
+    let primary_quota_err = image_quota(&key, &primary_model, None).err();
     let ref_b64: Option<(String, &'static str)> = match reference_image {
         Some(p) => {
             let bytes = std::fs::read(p)
@@ -504,65 +504,70 @@ pub fn gemini_generate_image(
         .map(str::trim)
         .filter(|s| matches!(*s, "1:1" | "16:9" | "9:16" | "4:3" | "3:4" | "3:2" | "2:3" | "4:5" | "5:4" | "21:9"));
 
-    let mut last_err = String::new();
+    let mut last_err = primary_quota_err.clone().unwrap_or_default();
     let mut extracted: Option<(String, String, Option<String>, String)> = None;
 
-    // 1) Intento primario: Interactions API (Nano Banana 2.1 / 3.1 / Pro).
-    let mut input_items = vec![json!({ "type": "text", "text": clean_prompt })];
-    if let Some((ref data, mime)) = ref_b64 {
-        input_items.push(json!({
-            "type": "image",
-            "data": data,
-            "mime_type": mime,
-        }));
-    }
-    let mut inter_body = json!({
-        "model": primary_model,
-        "input": input_items,
-    });
-    if let Some(ar) = clean_ar {
-        inter_body["generation_config"] = json!({
-            "image_config": { "aspect_ratio": ar }
+    // 1) Intento primario: Interactions API (Nano Banana 2.1 / 3.1 / Pro) si no está en cooldown 429.
+    if primary_quota_err.is_none() {
+        let mut input_items = vec![json!({ "type": "text", "text": clean_prompt })];
+        if let Some((ref data, mime)) = ref_b64 {
+            input_items.push(json!({
+                "type": "image",
+                "data": data,
+                "mime_type": mime,
+            }));
+        }
+        let mut inter_body = json!({
+            "model": primary_model,
+            "input": input_items,
         });
-    }
-    let inter_body_str = inter_body.to_string();
-    let inter_headers = [
-        ("x-goog-api-key", key.as_str()),
-        ("Api-Revision", "2026-05-20"),
-    ];
-    let inter_req = crate::http_client::HttpRequest {
-        method: "POST",
-        url: "https://generativelanguage.googleapis.com/v1beta/interactions",
-        headers: &inter_headers,
-        body: Some(inter_body_str.as_bytes()),
-        content_type: Some("application/json"),
-        timeout_secs: 90,
-        connect_timeout_secs: 6,
-        max_bytes: 24 * 1024 * 1024,
-        allow_http: false,
-        proxy: None,
-    };
-    match crate::http_client::send(&inter_req) {
-        Ok(resp) if resp.status < 400 => {
-            if let Ok(parsed) = serde_json::from_slice::<Value>(&resp.body)
-                && let Some((b64, mime, cap)) = extract_image_from_interactions(&parsed)
-            {
-                extracted = Some((b64, mime, cap, primary_model.clone()));
-            } else {
-                last_err = "Interactions API respondió sin bloque de imagen.".into();
-            }
+        if let Some(ar) = clean_ar {
+            inter_body["generation_config"] = json!({
+                "image_config": { "aspect_ratio": ar }
+            });
         }
-        Ok(resp) => {
-            if resp.status == 429 {
-                image_quota(&key, &primary_model, Some(&resp.body))?;
+        let inter_body_str = inter_body.to_string();
+        let inter_headers = [
+            ("x-goog-api-key", key.as_str()),
+            ("Api-Revision", "2026-05-20"),
+        ];
+        let inter_req = crate::http_client::HttpRequest {
+            method: "POST",
+            url: "https://generativelanguage.googleapis.com/v1beta/interactions",
+            headers: &inter_headers,
+            body: Some(inter_body_str.as_bytes()),
+            content_type: Some("application/json"),
+            timeout_secs: 90,
+            connect_timeout_secs: 6,
+            max_bytes: 24 * 1024 * 1024,
+            allow_http: false,
+            proxy: None,
+        };
+        match crate::http_client::send(&inter_req) {
+            Ok(resp) if resp.status < 400 => {
+                if let Ok(parsed) = serde_json::from_slice::<Value>(&resp.body)
+                    && let Some((b64, mime, cap)) = extract_image_from_interactions(&parsed)
+                {
+                    extracted = Some((b64, mime, cap, primary_model.clone()));
+                } else {
+                    last_err = "Interactions API respondió sin bloque de imagen.".into();
+                }
             }
-            last_err = classify_gemini_http_error(resp.status, &resp.body);
-            // No reintentar si la clave es inválida o cuota agotada.
-            if matches!(resp.status, 401 | 403 | 429) {
-                return Err(last_err);
+            Ok(resp) => {
+                if resp.status == 429 {
+                    if let Err(q_err) = image_quota(&key, &primary_model, Some(&resp.body)) {
+                        last_err = q_err;
+                    }
+                } else {
+                    last_err = classify_gemini_http_error(resp.status, &resp.body);
+                }
+                // Abortar inmediatamente solo si la clave es inválida; en 429 intentar modelos fallback con cuota separada.
+                if matches!(resp.status, 401 | 403) {
+                    return Err(last_err);
+                }
             }
+            Err(e) => last_err = e,
         }
-        Err(e) => last_err = e,
     }
 
     // 2) Fallback automático: classic generateContent con responseModalities=["TEXT","IMAGE"].
@@ -593,7 +598,10 @@ pub fn gemini_generate_image(
         .to_string();
 
         for candidate_model in fallback_models {
-            image_quota(&key, &candidate_model, None)?;
+            if let Err(q_err) = image_quota(&key, &candidate_model, None) {
+                last_err = q_err;
+                continue;
+            }
             let url = format!(
                 "https://generativelanguage.googleapis.com/v1beta/models/{candidate_model}:generateContent"
             );
@@ -622,10 +630,13 @@ pub fn gemini_generate_image(
                 }
                 Ok(resp) => {
                     if resp.status == 429 {
-                        image_quota(&key, &candidate_model, Some(&resp.body))?;
+                        if let Err(q_err) = image_quota(&key, &candidate_model, Some(&resp.body)) {
+                            last_err = q_err;
+                        }
+                        continue;
                     }
                     last_err = classify_gemini_http_error(resp.status, &resp.body);
-                    if matches!(resp.status, 401 | 403 | 429) {
+                    if matches!(resp.status, 401 | 403) {
                         return Err(last_err);
                     }
                 }

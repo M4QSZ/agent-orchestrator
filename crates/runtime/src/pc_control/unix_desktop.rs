@@ -844,6 +844,73 @@ if (currentWindow(denied, "demo").error.indexOf("-1743") < 0) throw Error("autom
     assert!(output.status.success(), "{}", String::from_utf8_lossy(&output.stderr));
 }
 
+/// Executes a subprocess with a hard wall-clock timeout so macOS `osascript` / Linux `python3`
+/// accessibility queries never hang MCP calls (e.g. huge Chrome/Colab/Electron DOMs).
+fn run_command_with_timeout(
+    cmd: &mut Command,
+    timeout_secs: u64,
+    label: &str,
+) -> Result<std::process::Output, String> {
+    use std::io::Read;
+    use std::time::{Duration, Instant};
+
+    let mut child = cmd
+        .stdin(Stdio::null())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .map_err(|e| format!("Error ejecutando {label}: {e}"))?;
+
+    let mut stdout_pipe = child.stdout.take();
+    let mut stderr_pipe = child.stderr.take();
+    let stdout_handle = std::thread::spawn(move || {
+        let mut buf = Vec::new();
+        if let Some(ref mut r) = stdout_pipe {
+            let _ = r.read_to_end(&mut buf);
+        }
+        buf
+    });
+    let stderr_handle = std::thread::spawn(move || {
+        let mut buf = Vec::new();
+        if let Some(ref mut r) = stderr_pipe {
+            let _ = r.read_to_end(&mut buf);
+        }
+        buf
+    });
+
+    let deadline = Instant::now() + Duration::from_secs(timeout_secs);
+    let status = loop {
+        match child.try_wait() {
+            Ok(Some(st)) => break st,
+            Ok(None) => {
+                if Instant::now() >= deadline {
+                    let _ = child.kill();
+                    let _ = child.wait();
+                    let _ = stdout_handle.join();
+                    let _ = stderr_handle.join();
+                    return Err(format!(
+                        "{label} timed out after {timeout_secs}s (accessibility tree too large or app unresponsive; use cockpit_browser, chrome-devtools/playwright, or pc_mouse instead)."
+                    ));
+                }
+                std::thread::sleep(Duration::from_millis(25));
+            }
+            Err(e) => {
+                let _ = child.kill();
+                let _ = child.wait();
+                return Err(format!("Error esperando {label}: {e}"));
+            }
+        }
+    };
+
+    let stdout = stdout_handle.join().unwrap_or_default();
+    let stderr = stderr_handle.join().unwrap_or_default();
+    Ok(std::process::Output {
+        status,
+        stdout,
+        stderr,
+    })
+}
+
 /// Intenta ejecutar una acción de accesibilidad en segundo plano sin mover el cursor ni robar foco:
 /// - macOS: JXA `System Events` (`click()` / `value = ...`)
 /// - Linux: AT-SPI2 vía `python3` (`pyatspi` / `gi.repository.Atspi`)
@@ -926,11 +993,12 @@ if (selected && selected.error) {{
 }}
 "#
         );
-        let out = Command::new("osascript")
-            .args(["-l", "JavaScript", "-e", &script])
-            .stdin(Stdio::null())
-            .output()
-            .ok()?;
+        let mut cmd = Command::new("osascript");
+        cmd.args(["-l", "JavaScript", "-e", &script]);
+        let out = match run_command_with_timeout(&mut cmd, 12, "osascript background act") {
+            Ok(out) => out,
+            Err(e) => return Some(Err(e)),
+        };
         // El script puede fallar después del clic. Solo repetir por coordenadas
         // cuando el script confirme que no encontró el control y no actuó.
         let result = serde_json::from_slice::<serde_json::Value>(&out.stdout).ok();
@@ -1045,7 +1113,7 @@ pub(super) fn inspect_ui_tree(
     window_query: Option<&str>,
     max_nodes: usize,
 ) -> Result<UiTreeSnapshot, String> {
-    let limit = max_nodes.clamp(10, 200);
+    let limit = max_nodes.clamp(10, 300);
     let q_json = serde_json::to_string(window_query.unwrap_or("").trim())
         .unwrap_or_else(|_| "\"\"".into());
 
@@ -1126,11 +1194,9 @@ def _main():
 _main()
 "#
         );
-        let out = Command::new("python3")
-            .args(["-c", &py_script])
-            .stdin(Stdio::null())
-            .output()
-            .map_err(|e| format!("Error ejecutando python3 AT-SPI2 UI tree en Linux: {e}"))?;
+        let mut cmd = Command::new("python3");
+        cmd.args(["-c", &py_script]);
+        let out = run_command_with_timeout(&mut cmd, 15, "python3 AT-SPI2 UI tree")?;
         if !out.status.success() {
             return Err(format!(
                 "No se pudo leer el árbol UI AT-SPI2 en Linux: {}",
@@ -1176,7 +1242,9 @@ if (selected && selected.error) {{
     var elems = [];
     try {{ elems = selected.win.entireContents(); }} catch (e) {{}}
     var nextId = 1;
+    var startMs = Date.now();
     for (var idx = 0; idx < elems.length && nodes.length < limit; idx++) {{
+      if ((idx & 31) === 31 && (Date.now() - startMs) > 8000) break;
       var el = elems[idx];
       var role = "";
       try {{ role = String(el.role() || ""); }} catch (e) {{ continue; }}
@@ -1207,11 +1275,9 @@ if (selected && selected.error) {{
 "#
     );
 
-    let out = Command::new("osascript")
-        .args(["-l", "JavaScript", "-e", &script])
-        .stdin(Stdio::null())
-        .output()
-        .map_err(|e| format!("Error ejecutando osascript UI tree: {e}"))?;
+    let mut cmd = Command::new("osascript");
+    cmd.args(["-l", "JavaScript", "-e", &script]);
+    let out = run_command_with_timeout(&mut cmd, 15, "osascript UI tree")?;
     if !out.status.success() {
         let stderr = String::from_utf8_lossy(&out.stderr);
         return Err(format!(
@@ -1324,11 +1390,9 @@ if (act === "move") {{
 "ok";
 "#
         );
-        let out = Command::new("osascript")
-            .args(["-l", "JavaScript", "-e", &script])
-            .stdin(Stdio::null())
-            .output()
-            .map_err(|e| format!("Error ejecutando osascript mouse: {e}"))?;
+        let mut cmd = Command::new("osascript");
+        cmd.args(["-l", "JavaScript", "-e", &script]);
+        let out = run_command_with_timeout(&mut cmd, 10, "osascript mouse")?;
         if out.status.success() {
             return Ok(());
         }
@@ -1501,11 +1565,9 @@ pub(super) fn keyboard_action(text: Option<&str>, keys: Option<&str>) -> Result<
             return Ok(());
         }
         let script = format!("tell application \"System Events\"\n{}\nend tell", lines.join("\n"));
-        let out = Command::new("osascript")
-            .args(["-e", &script])
-            .stdin(Stdio::null())
-            .output()
-            .map_err(|e| format!("Error ejecutando osascript teclado: {e}"))?;
+        let mut cmd = Command::new("osascript");
+        cmd.args(["-e", &script]);
+        let out = run_command_with_timeout(&mut cmd, 10, "osascript teclado")?;
         if out.status.success() {
             return Ok(());
         }

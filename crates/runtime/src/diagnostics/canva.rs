@@ -50,29 +50,50 @@ pub(crate) fn validate(args: &Value) -> Result<(), CanvaIssue> {
         return if closing { Ok(()) } else { Err(Empty) };
     }
     for op in ops {
-        if ["font_id", "font_name", "font_family", "font_ref", "fontRef"]
-            .iter()
-            .any(|key| op["formatting"].get(*key).is_some())
+        if [
+            "font_id",
+            "font_name",
+            "font_family",
+            "font_ref",
+            "fontRef",
+            "fontSize",
+            "fontFamily",
+            "font_size",
+        ]
+        .iter()
+        .any(|key| op["formatting"].get(*key).is_some())
+            || ["font_size", "fontSize", "font_family", "fontFamily", "font_name", "style"]
+                .iter()
+                .any(|key| op.get(*key).is_some())
         {
             return Err(Font);
         }
+        if op.get("page_ids").is_some() {
+            return Err(PageIndex);
+        }
         match op["type"].as_str() {
-            Some("update_fill")
+            Some("update_fill" | "insert_fill")
                 if !has_string(op, "locator_id")
                     || !has_string(op, "asset_id")
                     || !op["alt_text"].is_string()
                     || !matches!(op["asset_type"].as_str(), Some("image" | "video"))
                     || op.get("fill").is_some()
-                    || op.get("element_id").is_some() =>
+                    || op.get("element_id").is_some()
+                    || op.get("formatting").is_some() =>
             {
                 return Err(Fill);
             }
-            Some("rename_page" | "update_page_title") => return Err(Title),
-            Some("update_title") if op.get("page_id").is_some() || !op["title"].is_string() => {
+            Some("rename_design" | "rename_page" | "update_page_title") => return Err(Title),
+            Some("update_title")
+                if op.get("page_id").is_some()
+                    || op.get("formatting").is_some()
+                    || !op["title"].is_string() =>
+            {
                 return Err(Title);
             }
             Some("set_speaker_notes") => return Err(Notes),
             Some("set_sheet_range") => return Err(Cells),
+            Some("replace_text") if op.get("formatting").is_some() => return Err(Operation),
             Some("replace_text" | "format_text") if !has_string(op, "locator_id") => {
                 return Err(Locator);
             }
@@ -199,12 +220,21 @@ pub(crate) fn detect(tool: &str, cause: &str, args: Option<&str>) -> Option<Canv
         return None;
     }
     let args = args.unwrap_or_default();
-    if cause.contains(".formatting.font") {
+    let cause_lower = cause.to_ascii_lowercase();
+    if cause_lower.contains(".formatting.font")
+        || cause_lower.contains("].font_size")
+        || cause_lower.contains("].style")
+    {
         Some(Font)
-    } else if mentions_type(args, "update_fill") || cause.contains("].asset_id") {
+    } else if mentions_type(args, "update_fill")
+        || mentions_type(args, "insert_fill")
+        || cause.contains("].asset_id")
+        || cause.contains("].asset_type")
+    {
         Some(Fill)
     } else if cause.contains("update_title")
         || mentions_type(args, "update_title")
+        || mentions_type(args, "rename_design")
         || mentions_type(args, "rename_page")
         || mentions_type(args, "update_page_title")
     {
@@ -236,8 +266,8 @@ impl CanvaIssue {
             ),
             Self::Font => (
                 "Canva · Fuente",
-                "Canva rechazó el campo de fuente",
-                "No pruebes variantes de font_id, font_name, font_family o font_ref. Consulta formatting en el esquema activo. Si no admite esa fuente, conserva el original y usa el editor autorizado.",
+                "Canva rechazó el campo de fuente o estilo",
+                "No pruebes variantes de font_id, font_name, font_family, font_ref, fontFamily, fontSize ni style/font_size en la raíz. Usa formatting solo en format_text según el esquema activo; si no admite esa fuente, conserva el original.",
             ),
             Self::Title => (
                 "Canva · Título",
@@ -436,18 +466,63 @@ mod reported_cases {
         assert_eq!(check(fill.clone()), Err(Fill));
         fill["alt_text"] = json!("Sample");
         assert!(check(fill).is_ok());
-        for field in ["font_id", "font_name", "font_family", "font_ref", "fontRef"] {
+        for field in [
+            "font_id",
+            "font_name",
+            "font_family",
+            "font_ref",
+            "fontRef",
+            "fontSize",
+            "fontFamily",
+            "font_size",
+        ] {
             assert_eq!(
                 check(json!({"type":"format_text","locator_id":"l","formatting":{(field):"x"}})),
                 Err(Font)
             );
         }
-        for op in ["rename_page", "update_page_title", "update_title"] {
+        assert_eq!(
+            check(json!({"type":"format_text","locator_id":"l","style":"bold"})),
+            Err(Font)
+        );
+        assert_eq!(
+            check(json!({"type":"format_text","locator_id":"l","font_size":24})),
+            Err(Font)
+        );
+        assert_eq!(
+            check(json!({"type":"replace_text","locator_id":"l","text":"hi","formatting":{"bold":true}})),
+            Err(Operation)
+        );
+        assert_eq!(
+            check(json!({"type":"format_text","locator_id":"l","page_ids":["p1"]})),
+            Err(PageIndex)
+        );
+        assert_eq!(
+            check(json!({"type":"insert_fill","locator_id":"l"})),
+            Err(Fill)
+        );
+        for op in ["rename_design", "rename_page", "update_page_title", "update_title"] {
             assert_eq!(
                 check(json!({"type":op,"page_id":"p","title":"Example"})),
                 Err(Title)
             );
         }
+        assert_eq!(
+            detect(
+                "codex_apps/canva.edit-design",
+                "Parameters failed connector schema validation: operations[0].formatting.fontSize [additionalProperties]",
+                None
+            ),
+            Some(Font)
+        );
+        assert_eq!(
+            detect(
+                "codex_apps/canva.edit-design",
+                "Parameters failed connector schema validation: operations[0].type [const]: Value must equal 'update_title'",
+                Some(r#"{"operations":[{"type":"rename_design","title":"Feb"}]}"#)
+            ),
+            Some(Title)
+        );
         assert!(check(json!({"type":"update_title","title":"Example"})).is_ok());
     }
 

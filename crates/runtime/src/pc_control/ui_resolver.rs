@@ -251,10 +251,10 @@ pub fn act_on_ui_control_with_confirm(
         return execute_on_resolved_node(&win_title, &node, &act_norm, text, overlay_st.confirm_destructive, confirm);
     }
 
-    let snap = inspect_ui_tree(window_query, 100)?;
+    let snap = inspect_ui_tree(window_query, 200)?;
     let Some(node) = find_best_ui_node(&snap.nodes, target, control_type).cloned() else {
         return Err(format!(
-            "No UIA/AX control matching `{target}` in `{}` ({} controls inspected). Run `pc_ui_tree` to pick a `#id` or fallback to `pc_screenshot`.",
+            "No UIA/AX control matching `{target}` in `{}` ({} controls inspected). Run `pc_ui_tree` (e.g. max_nodes: 200) to pick a `#id`, or use `cockpit_browser` / `pc_screenshot`.",
             snap.window_title,
             snap.nodes.len()
         ));

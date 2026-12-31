@@ -182,6 +182,43 @@ fn all_four_engines_keep_the_explicit_model_and_same_project_scope() {
             .join(format!("subagent_{running_run_id}.steers.json")),
     );
 
+    // Steering an already-interrupted delegate acknowledges gracefully instead of returning an error.
+    let stopped_id = format!("bg-stoppedsteer{}", std::process::id());
+    save_bg_delegate_job(&BackgroundDelegateJob {
+        task_id: stopped_id.clone(),
+        status: "interrupted".into(),
+        engine: "Codex".into(),
+        model: "gpt-6.3-astra".into(),
+        mode: "auto".into(),
+        working_dir: ".".into(),
+        task_preview: "Stopped task".into(),
+        started_at_utc: chrono::Utc::now().timestamp(),
+        finished_at_utc: Some(chrono::Utc::now().timestamp()),
+        elapsed_ms: Some(1200),
+        timeout_secs: 300,
+        ok: Some(false),
+        report: None,
+        modified_files: Vec::new(),
+        analyzed_files: Vec::new(),
+        tool_steps: Vec::new(),
+        input_tokens: 0,
+        output_tokens: 0,
+        owner_pid: None,
+        run_id: Some("run-stopped-steer".into()),
+    });
+    let stopped_steer = handle_cockpit_tasks(
+        &json!({
+            "action": "delegate_steer",
+            "id": stopped_id,
+            "message": "STOP NOW"
+        }),
+        0,
+    );
+    assert_ne!(stopped_steer.get("isError").and_then(Value::as_bool), Some(true), "stopped_steer={stopped_steer}");
+    let stopped_txt = stopped_steer["content"][0]["text"].as_str().unwrap();
+    assert!(stopped_txt.contains("\"already_stopped\":true"), "stopped_txt={stopped_txt}");
+    let _ = std::fs::remove_file(bg_delegate_path(&stopped_id));
+
     // Alternating successful external-bridge live audits (e.g. Roblox ui_audit <-> perf_check
     // across external execute_luau edits) must NOT false-positive LoopGuard period-2.
     reset_session_loop_guard();

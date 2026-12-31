@@ -144,7 +144,7 @@ pub(super) fn validate_fs_patch_path(
         };
         if !in_ws && !in_tmp {
             return Err(format!(
-                "Escritura bloqueada por seguridad: `{}` queda fuera del workspace activo `{}`.",
+                "Escritura bloqueada por seguridad: `{}` queda fuera del workspace activo `{}`. Usa una ruta dentro del workspace activo o un comando shell para archivos temporales.",
                 target.display(),
                 ws_canon.display()
             ));

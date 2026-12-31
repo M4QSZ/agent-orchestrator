@@ -27,6 +27,16 @@ fn detects_repeat_ping_pong_and_error_echo() {
     assert_eq!(g4.record_call("fs_read", "a.rs", None), GuardVerdict::Ok);
     assert_eq!(g4.record_call("fs_patch", "a.rs", None), GuardVerdict::Ok);
     assert!(matches!(g4.record_call("cmd", "cargo check", None), GuardVerdict::Tripped(_)));
+
+    // Healthy alternating read-only fs_tree calls downgrade to Degraded instead of Tripped.
+    let mut g5 = LoopGuard::new();
+    assert_eq!(g5.record_call("fs_tree", r#"{"path":"dir_a"}"#, None), GuardVerdict::Ok);
+    assert_eq!(g5.record_call("fs_tree", r#"{"path":"dir_b"}"#, None), GuardVerdict::Ok);
+    assert_eq!(g5.record_call("fs_tree", r#"{"path":"dir_a"}"#, None), GuardVerdict::Ok);
+    assert!(matches!(
+        g5.record_call("fs_tree", r#"{"path":"dir_b"}"#, None),
+        GuardVerdict::Degraded(msg) if msg.contains("Inspección repetida")
+    ));
 }
 
 #[test]

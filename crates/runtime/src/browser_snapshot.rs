@@ -768,7 +768,7 @@ pub fn snapshot_for_thread(thread: &str, args: &Value) -> Result<Value, String> 
                 return compact(&raw, args);
             }
         }
-        Err("Open Cockpit Browser, click 'AI Control' in its toolbar (not paused/Take Over), and ensure PC Control is enabled.".into())
+        Err("Open Cockpit Browser, click 'AI Control' in its toolbar (not paused/Take Over), and ensure PC Control is enabled. If the tab is in an external browser (Chrome/Safari/Edge), use pc_list_windows/pc_ui_tree or a browser MCP bridge instead.".into())
     })();
     let _ = fs::remove_dir_all(dir);
     result

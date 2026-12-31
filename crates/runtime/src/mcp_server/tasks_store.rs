@@ -342,10 +342,22 @@ fn handle_cockpit_tasks_inner(args: &Value, depth: u32) -> Value {
         };
         let (resolved_run_id, task_id_opt) = if let Some(job) = load_bg_delegate_job(target_id) {
             if job.status != "running" {
-                return err_text(format!(
-                    "Background delegate `{target_id}` is already `{}` and can no longer be steered.",
-                    job.status
-                ));
+                return ok_text(
+                    json!({
+                        "ok": true,
+                        "action": "delegate_steer",
+                        "task_id": job.task_id,
+                        "run_id": job.run_id,
+                        "status": job.status,
+                        "delivered_to_inbox": false,
+                        "already_stopped": true,
+                        "hint": format!(
+                            "Background delegate `{target_id}` is already `{}`; no further steering is needed. Check its final report with delegate_status if needed.",
+                            job.status
+                        ),
+                    })
+                    .to_string(),
+                );
             }
             match job.run_id {
                 Some(rid) if !rid.trim().is_empty() => (rid, Some(job.task_id)),
@@ -357,10 +369,21 @@ fn handle_cockpit_tasks_inner(args: &Value, depth: u32) -> Value {
             }
         } else if let Some(sess) = crate::coordination::session(target_id) {
             if matches!(sess.status.as_str(), "Listo" | "Interrumpido" | "Error") {
-                return err_text(format!(
-                    "Subagent `{target_id}` is already `{}` and can no longer be steered.",
-                    sess.status
-                ));
+                return ok_text(
+                    json!({
+                        "ok": true,
+                        "action": "delegate_steer",
+                        "run_id": sess.run_id,
+                        "status": sess.status,
+                        "delivered_to_inbox": false,
+                        "already_stopped": true,
+                        "hint": format!(
+                            "Subagent `{target_id}` is already `{}`; no further steering is needed.",
+                            sess.status
+                        ),
+                    })
+                    .to_string(),
+                );
             }
             (sess.run_id, None)
         } else {

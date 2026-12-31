@@ -176,6 +176,27 @@ impl LoopGuard {
                         let seq: Vec<&str> = (0..period)
                             .map(|i| self.window[n - period + i].tool.as_str())
                             .collect();
+                        let all_healthy_readonly = (0..period * 2).all(|i| {
+                            let item = &self.window[n - 2 * period + i];
+                            item.err_hash.is_none()
+                                && matches!(
+                                    item.tool.as_str(),
+                                    "fs_tree"
+                                        | "fs_read_range"
+                                        | "fs_search"
+                                        | "fs_skeleton"
+                                        | "fs_fast_context"
+                                        | "pc_list_windows"
+                                        | "pc_ui_tree"
+                                        | "cockpit_app_status"
+                                )
+                        });
+                        if all_healthy_readonly {
+                            return GuardVerdict::Degraded(format!(
+                                "Inspección repetida (periodo {period}: {}); reutiliza los resultados ya obtenidos antes de volver a consultar.",
+                                seq.join(" -> ")
+                            ));
+                        }
                         return GuardVerdict::Tripped(format!(
                             "Bucle periódico (periodo {period}) detectado ({}); cambia de estrategia.",
                             seq.join(" -> ")
