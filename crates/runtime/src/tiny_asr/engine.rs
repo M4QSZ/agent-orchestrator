@@ -268,7 +268,6 @@ impl TinyAsrStream {
 
     fn handle_events(&mut self, events: Vec<tinyasr::Event>) -> Vec<TinyAsrStreamEvent> {
         let mut out = Vec::new();
-        let mut saw_commit = false;
         let mut saw_eou = false;
 
         for ev in events {
@@ -276,12 +275,20 @@ impl TinyAsrStream {
                 tinyasr::Event::Commit(words) => {
                     if !words.is_empty() {
                         self.committed_words.extend(words);
-                        saw_commit = true;
+                        let partial = clean_transcript(&words_to_text(&self.committed_words));
+                        if !partial.is_empty() && partial != self.last_partial {
+                            self.last_partial = partial.clone();
+                            out.push(TinyAsrStreamEvent::Partial(partial));
+                        }
                     }
                 }
                 tinyasr::Event::Replace(words) => {
                     self.committed_words = words;
-                    saw_commit = true;
+                    let partial = clean_transcript(&words_to_text(&self.committed_words));
+                    if !partial.is_empty() && partial != self.last_partial {
+                        self.last_partial = partial.clone();
+                        out.push(TinyAsrStreamEvent::Partial(partial));
+                    }
                 }
                 tinyasr::Event::Partial { open, tail } => {
                     let mut combined = self.committed_words.clone();
@@ -300,7 +307,10 @@ impl TinyAsrStream {
             }
         }
 
-        if (saw_commit || saw_eou) && !self.committed_words.is_empty() {
+        // Only finalize a full utterance on EOU (or 12s safety cap) so mid-sentence Zipformer2
+        // Commit chunks never slice one spoken command into multiple duplicate dispatches.
+        let hit_max_len = self.utterance_pcm.len() >= 16_000 * 12;
+        if (saw_eou || hit_max_len) && !self.committed_words.is_empty() {
             if let Some(ev) = self.finalize_utterance() {
                 out.push(ev);
             }

@@ -4,6 +4,7 @@
 //! `provider_api` loop (`<1s` first action, ~260-token prompt, 0 `AGENTS.md`, 0 MCP spawn,
 //! 0 chat bubbles) and real **barge-in** cancellation via `DIVE_RUN_GEN`.
 
+use std::collections::HashSet;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 
@@ -11,11 +12,12 @@ use serde::Deserialize;
 
 use crate::cdp_browser::list_cdp_pages;
 use crate::pc_control::{self, MouseAction};
-use crate::provider_api::{
-    self, ExternalProviderConfig, GeminiChatMessage, UniversalChatMessage, UniversalProtocol,
-};
 
-use super::voice_reflex::{BrowserTabAction, SearchEngine, VoiceReflex, execute_voice_reflex};
+use super::cdp_probe::any_cdp_port_listening;
+use super::dive_agent_backend::call_fast_pra_model;
+use super::voice_reflex::{
+    BrowserTabAction, SearchEngine, VoiceReflex, execute_voice_reflex, fold_latin_diacritics,
+};
 use super::{LiveVoiceContext, LiveVoiceEvent, LiveVoiceState};
 
 const MAX_PRA_STEPS: usize = 6;
@@ -86,62 +88,27 @@ pub(super) fn parse_pra_action(raw: &str) -> Option<PraAction> {
     serde_json::from_str::<PraAction>(json_slice).ok()
 }
 
-/// Resolves the fastest available direct LLM backend (Gemini -> configured universal -> builtin env -> Ollama).
-fn call_fast_pra_model(system: &str, user_prompt: &str) -> Result<String, String> {
-    if provider_api::resolve_gemini_api_key_any().is_ok() {
-        let msgs = [GeminiChatMessage {
-            role: "user".into(),
-            text: user_prompt.to_string(),
-        }];
-        return provider_api::gemini_chat(Some("gemini-2.5-flash"), Some(system), &msgs)
-            .map(|r| r.text);
-    }
+pub(super) fn pra_action_dedup_key(act: &PraAction) -> (String, String) {
+    let kind = act.action.trim().to_ascii_lowercase();
+    let detail = if !act.target.trim().is_empty() {
+        act.target.trim().to_ascii_lowercase()
+    } else if !act.keys.trim().is_empty() {
+        act.keys.trim().to_ascii_lowercase()
+    } else {
+        act.text.trim().to_ascii_lowercase()
+    };
+    (kind, detail)
+}
 
-    let u_msgs = [UniversalChatMessage {
-        role: "user".into(),
-        content: user_prompt.to_string(),
-    }];
+pub(super) fn is_compound_goal(utterance: &str) -> bool {
+    let low = fold_latin_diacritics(utterance);
+    [" y ", " and ", " luego ", " despues ", " then ", " after ", ","]
+        .iter()
+        .any(|sep| low.contains(sep))
+}
 
-    for prov in provider_api::load_custom_providers() {
-        let has_key = prov.is_local
-            || (!prov.api_key_env.trim().is_empty()
-                && std::env::var(prov.api_key_env.trim()).is_ok_and(|v| !v.trim().is_empty()));
-        if has_key {
-            if let Ok(resp) = provider_api::universal_chat(&prov, None, Some(system), &u_msgs) {
-                return Ok(resp.text);
-            }
-        }
-    }
-
-    for preset in provider_api::builtin_provider_presets() {
-        if !preset.api_key_env.trim().is_empty()
-            && std::env::var(preset.api_key_env.trim()).is_ok_and(|v| !v.trim().is_empty())
-        {
-            if let Ok(resp) = provider_api::universal_chat(&preset, None, Some(system), &u_msgs) {
-                return Ok(resp.text);
-            }
-        }
-    }
-
-    let lv_cfg = super::load_config();
-    if !lv_cfg.ollama_url.trim().is_empty() && !lv_cfg.ollama_model.trim().is_empty() {
-        let base = format!("{}/v1", lv_cfg.ollama_url.trim().trim_end_matches('/'));
-        let ollama = ExternalProviderConfig {
-            id: "dive-ollama".into(),
-            name: "Ollama Local".into(),
-            protocol: UniversalProtocol::OpenAiCompat,
-            base_url: base,
-            api_key_env: String::new(),
-            default_model: lv_cfg.ollama_model,
-            prompt_caching: false,
-            is_local: true,
-        };
-        if let Ok(resp) = provider_api::universal_chat(&ollama, None, Some(system), &u_msgs) {
-            return Ok(resp.text);
-        }
-    }
-
-    Err("no_direct_provider".into())
+fn is_terminal_single_shot_action(kind: &str) -> bool {
+    matches!(kind, "launch" | "browser_tab" | "browser_search" | "hotkey" | "annotate")
 }
 
 fn perceive_desktop_compact() -> String {
@@ -167,15 +134,25 @@ fn perceive_desktop_compact() -> String {
                 .collect()
         })
         .unwrap_or_default();
-    let tabs: Vec<String> = list_cdp_pages()
-        .ok()
-        .map(|p| {
-            p.into_iter()
-                .take(6)
-                .map(|t| format!("{} ({})", t.title.chars().take(28).collect::<String>(), t.url.chars().take(40).collect::<String>()))
-                .collect()
-        })
-        .unwrap_or_default();
+    let tabs: Vec<String> = if any_cdp_port_listening() {
+        list_cdp_pages()
+            .ok()
+            .map(|p| {
+                p.into_iter()
+                    .take(6)
+                    .map(|t| {
+                        format!(
+                            "{} ({})",
+                            t.title.chars().take(28).collect::<String>(),
+                            t.url.chars().take(40).collect::<String>()
+                        )
+                    })
+                    .collect()
+            })
+            .unwrap_or_default()
+    } else {
+        Vec::new()
+    };
 
     let mut out = String::new();
     if !active_win.is_empty() {
@@ -286,6 +263,8 @@ pub fn run_in_process_pra(
     let my_gen = cancel_active_pra_run();
     let _ = ev_tx.send(LiveVoiceEvent::StateChanged(LiveVoiceState::ExecutingTool));
     let mut history: Vec<String> = Vec::new();
+    let mut seen_actions: HashSet<(String, String)> = HashSet::new();
+    let compound_goal = is_compound_goal(utterance);
     let mut final_summary = String::new();
 
     for step in 1..=MAX_PRA_STEPS {
@@ -343,6 +322,16 @@ pub fn run_in_process_pra(
             break;
         }
 
+        let dedup_key = pra_action_dedup_key(&act);
+        if !matches!(dedup_key.0.as_str(), "scroll" | "click" | "type")
+            && !seen_actions.insert(dedup_key.clone())
+        {
+            if final_summary.is_empty() {
+                final_summary = "Listo.".into();
+            }
+            break;
+        }
+
         let step_label = if !act.label.is_empty() {
             act.label.clone()
         } else {
@@ -357,13 +346,21 @@ pub fn run_in_process_pra(
             Ok(res) => {
                 history.push(format!("{}: {res}", act.action));
                 final_summary = step_label;
+                if !compound_goal && is_terminal_single_shot_action(&dedup_key.0) {
+                    break;
+                }
             }
             Err(err) => {
                 history.push(format!("ERR({}): {err}", act.action));
                 final_summary = err;
             }
         }
-        std::thread::sleep(std::time::Duration::from_millis(140));
+        let settle_ms = if matches!(dedup_key.0.as_str(), "launch" | "browser_tab" | "browser_search") {
+            420
+        } else {
+            120
+        };
+        std::thread::sleep(std::time::Duration::from_millis(settle_ms));
     }
 
     let _ = ev_tx.send(LiveVoiceEvent::StateChanged(LiveVoiceState::Listening));

@@ -4,6 +4,8 @@
 use crate::cdp_browser::list_cdp_pages;
 use crate::pc_control;
 
+use crate::live_voice::cdp_probe::{any_cdp_port_listening, cdp_port_is_listening};
+
 use super::browser::{BrowserTabAction, encode_url_query, search_url};
 use super::fold_latin_diacritics;
 
@@ -36,14 +38,23 @@ fn cdp_open_new_tab(url: &str) -> Option<u16> {
     let agent = crate::http_client::shared_loopback_fast_agent();
     let encoded = encode_url_query(url);
     for port in [9222u16, crate::bridges::CHROME_WORK_CDP_PORT] {
+        if !cdp_port_is_listening(port) {
+            continue;
+        }
         let base = crate::http_client::loopback_origin(port);
         let endpoint = if url.is_empty() {
             format!("{base}/json/new")
         } else {
             format!("{base}/json/new?{encoded}")
         };
-        if agent.put(&endpoint).call().is_ok() || agent.get(&endpoint).call().is_ok() {
-            return Some(port);
+        match agent.put(&endpoint).call() {
+            Ok(_) => return Some(port),
+            Err(ureq::Error::Status(405, _)) => {
+                if agent.get(&endpoint).call().is_ok() {
+                    return Some(port);
+                }
+            }
+            Err(_) => {}
         }
     }
     None
@@ -105,7 +116,8 @@ pub(super) fn execute_browser_tab(action: &BrowserTabAction) -> Result<String, S
                 pc_control::keyboard_action(None, Some(&format!("{m}+w")))?;
                 return Ok("Closed browser tab.".into());
             }
-            if let Ok(pages) = list_cdp_pages()
+            if any_cdp_port_listening()
+                && let Ok(pages) = list_cdp_pages()
                 && let Some(first) = pages.first()
                 && cdp_close_page(first.port, &first.id)
             {
@@ -133,7 +145,8 @@ pub(super) fn execute_browser_tab(action: &BrowserTabAction) -> Result<String, S
         }
         BrowserTabAction::SwitchNumber(n) => {
             let _ = crate::pc_overlay::begin_pc_action(&format!("Pestaña {n}"));
-            if let Ok(pages) = list_cdp_pages()
+            if any_cdp_port_listening()
+                && let Ok(pages) = list_cdp_pages()
                 && let Some(page) = pages.get((*n as usize).saturating_sub(1))
                 && cdp_activate_page(page.port, &page.id)
             {
@@ -147,7 +160,8 @@ pub(super) fn execute_browser_tab(action: &BrowserTabAction) -> Result<String, S
         BrowserTabAction::SwitchByTitle { query } => {
             let q = fold_latin_diacritics(query);
             let _ = crate::pc_overlay::begin_pc_action(&format!("Pestaña · {query}"));
-            if let Ok(pages) = list_cdp_pages()
+            if any_cdp_port_listening()
+                && let Ok(pages) = list_cdp_pages()
                 && let Some(page) = pages.iter().find(|p| {
                     fold_latin_diacritics(&p.title).contains(&q)
                         || p.url.to_ascii_lowercase().contains(&q)

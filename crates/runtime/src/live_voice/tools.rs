@@ -73,8 +73,8 @@ impl RecentReflexCache {
         Self::default()
     }
 
-    pub fn record(&self, reflex: &VoiceReflex) {
-        let (kind, detail): (&'static str, String) = match reflex {
+    fn reflex_key(reflex: &VoiceReflex) -> (&'static str, String) {
+        match reflex {
             VoiceReflex::Abort => ("pc_stop", String::new()),
             VoiceReflex::Scroll { delta } => (
                 "pc_mouse",
@@ -90,7 +90,29 @@ impl RecentReflexCache {
             VoiceReflex::MouseAtCursor { label, .. } => ("pc_mouse", label.trim().to_ascii_lowercase()),
             VoiceReflex::AnnotateLabel { text } => ("pc_annotate", text.trim().to_ascii_lowercase()),
             VoiceReflex::Screenshot => ("pc_screenshot", String::new()),
+        }
+    }
+
+    /// Returns `true` if the exact same local reflex already fired within `window`,
+    /// preventing duplicate app launches / browser tabs from ASR partial+final races.
+    /// Scroll and emergency stop are never suppressed so repeated "baja / para" stays instant.
+    pub fn is_recent_reflex(&self, reflex: &VoiceReflex, window: Duration) -> bool {
+        if matches!(reflex, VoiceReflex::Abort | VoiceReflex::Scroll { .. }) {
+            return false;
+        }
+        let (kind, detail) = Self::reflex_key(reflex);
+        let Ok(g) = self.last.lock() else {
+            return false;
         };
+        matches!(
+            g.as_ref(),
+            Some((prev_kind, prev_detail, at))
+                if *prev_kind == kind && *prev_detail == detail && at.elapsed() <= window
+        )
+    }
+
+    pub fn record(&self, reflex: &VoiceReflex) {
+        let (kind, detail) = Self::reflex_key(reflex);
         if let Ok(mut g) = self.last.lock() {
             *g = Some((kind, detail, Instant::now()));
         }

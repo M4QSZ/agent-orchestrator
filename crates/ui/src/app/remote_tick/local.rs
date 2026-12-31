@@ -16,7 +16,15 @@ impl AgentCockpitApp {
         if requests.is_empty() {
             return;
         }
+        let mut seen_dive_in: std::collections::HashSet<(ThreadId, String)> =
+            std::collections::HashSet::new();
         for req in requests {
+            if req.dive_in {
+                let norm = req.prompt.trim().to_ascii_lowercase();
+                if !seen_dive_in.insert((req.thread_id, norm)) {
+                    continue;
+                }
+            }
             if self.prehandle_local_chat_request(&req, cx) {
                 continue;
             }
@@ -133,18 +141,24 @@ impl AgentCockpitApp {
                 .find(|t| t.id == req.thread_id)
                 .is_some_and(|t| t.should_enqueue_message());
             if is_busy {
-                if let Some(th) = self.threads.iter_mut().find(|t| t.id == req.thread_id) {
-                    th.queued_prompts.push(QueuedPrompt {
-                        text: req.prompt,
-                        attachments: Vec::new(),
-                        model_kind: model.kind,
-                        model_id: model.id.to_string(),
-                        model_label: model.label.to_string(),
-                        effort,
-                        routing_reason: Some("Chat local (agente)".into()),
-                    });
+                if req.dive_in {
+                    // Dive In voice commands steer the active turn live ("Guiar") instead of
+                    // sitting idle in "En fila" so the AI acts immediately.
+                    self.steer_dive_in_thread(req.thread_id, req.prompt, cx);
+                } else {
+                    if let Some(th) = self.threads.iter_mut().find(|t| t.id == req.thread_id) {
+                        th.queued_prompts.push(QueuedPrompt {
+                            text: req.prompt,
+                            attachments: Vec::new(),
+                            model_kind: model.kind,
+                            model_id: model.id.to_string(),
+                            model_label: model.label.to_string(),
+                            effort,
+                            routing_reason: Some("Chat local (agente)".into()),
+                        });
+                    }
+                    self.save_workspace_snapshot();
                 }
-                self.save_workspace_snapshot();
             } else {
                 let kind = model.kind;
                 let hint = if req.dive_in {
@@ -170,5 +184,52 @@ impl AgentCockpitApp {
         }
         self.sync_live_voice_context(cx);
         cx.notify();
+    }
+
+    fn steer_dive_in_thread(
+        &mut self,
+        tid: ThreadId,
+        prompt: String,
+        cx: &mut Context<Self>,
+    ) {
+        let clean = prompt.trim();
+        if clean.is_empty() {
+            return;
+        }
+        let payload = clean.to_string();
+        self.push_steer_chat_bubble(tid, payload.clone(), Vec::new(), false, cx);
+        let tid_str = tid.to_string();
+        cx.spawn(async move |weak, cx| {
+            let res = cx
+                .background_executor()
+                .spawn(async move {
+                    orchestrator_runtime::coordination::send_peer_message(
+                        "user",
+                        &tid_str,
+                        "steer",
+                        &payload,
+                    )
+                })
+                .await;
+            let _ = weak.update(cx, |this, cx| {
+                if res.is_err() {
+                    return;
+                }
+                let finished_pending_turn_id = this
+                    .threads
+                    .iter()
+                    .find(|t| t.id == tid && !t.is_trashed() && t.active_run_id.is_none())
+                    .and_then(|t| {
+                        t.turns
+                            .iter()
+                            .find(|tu| turn_steer_fork::pending_steer(tu))
+                            .map(|tu| tu.id)
+                    });
+                if let Some(turn_id) = finished_pending_turn_id {
+                    this.send_pending_steer_now(tid, turn_id, cx);
+                }
+            });
+        })
+        .detach();
     }
 }

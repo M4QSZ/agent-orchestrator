@@ -25,6 +25,8 @@ pub(super) struct CursorSurface {
     bits: *mut u8,
     flight: CursorFlight,
     flight_init: bool,
+    shown: bool,
+    last_topmost: Instant,
     last_tick: Instant,
 }
 
@@ -73,9 +75,16 @@ impl CursorSurface {
                 bits: bits as *mut u8,
                 flight: CursorFlight::default(),
                 flight_init: false,
+                shown: false,
+                last_topmost: Instant::now(),
                 last_tick: Instant::now(),
             })
         }
+    }
+
+    pub(super) fn mark_hidden(&mut self) {
+        self.shown = false;
+        self.flight_init = false;
     }
 
     pub(super) unsafe fn paint_frame(&mut self, hwnd: isize, st: &PcControlState, phase: f32) {
@@ -134,20 +143,29 @@ impl CursorSurface {
             alpha_format: AC_SRC_ALPHA,
         };
         unsafe {
-            let _ = SetWindowPos(
-                hwnd,
-                HWND_TOPMOST,
-                win_x,
-                win_y,
-                self.size,
-                self.size,
-                SWP_NOACTIVATE | SWP_SHOWWINDOW,
-            );
-            let _ = SetWindowDisplayAffinity(hwnd, WDA_EXCLUDEFROMCAPTURE);
-            ShowWindow(hwnd, SW_SHOWNOACTIVATE);
+            // UpdateLayeredWindow moves & composites atomically in one DWM transaction (zero jitter).
+            // Only assert HWND_TOPMOST / capture-exclusion on first show or periodic z-order refresh.
+            let need_topmost = !self.shown || self.last_topmost.elapsed().as_millis() >= 1_500;
             let _ = UpdateLayeredWindow(
                 hwnd, 0, &dst_pt, &sz, self.hdc, &src_pt, 0, &blend, ULW_ALPHA,
             );
+            if need_topmost {
+                let _ = SetWindowPos(
+                    hwnd,
+                    HWND_TOPMOST,
+                    win_x,
+                    win_y,
+                    self.size,
+                    self.size,
+                    SWP_NOACTIVATE | SWP_SHOWWINDOW,
+                );
+                if !self.shown {
+                    let _ = SetWindowDisplayAffinity(hwnd, WDA_EXCLUDEFROMCAPTURE);
+                    ShowWindow(hwnd, SW_SHOWNOACTIVATE);
+                    self.shown = true;
+                }
+                self.last_topmost = Instant::now();
+            }
         }
     }
 }

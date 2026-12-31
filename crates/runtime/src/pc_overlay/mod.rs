@@ -3,6 +3,7 @@
 //! y exclusión de captura (`WDA_EXCLUDEFROMCAPTURE` en Windows / `NSWindowSharingNone` en macOS).
 
 pub mod confirm_gate;
+pub mod cursor_flight;
 pub mod cursor_render;
 #[cfg(target_os = "linux")]
 mod linux_overlay;

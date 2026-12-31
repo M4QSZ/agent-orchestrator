@@ -90,6 +90,11 @@ unsafe fn update_and_show_cursor(phase: f32) {
                 }
             });
         } else {
+            CURSOR_SURFACE.with(|cell| {
+                if let Some(cs) = cell.borrow_mut().as_mut() {
+                    cs.mark_hidden();
+                }
+            });
             ShowWindow(cursor_hwnd, SW_HIDE);
         }
     }

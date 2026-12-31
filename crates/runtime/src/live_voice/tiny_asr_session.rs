@@ -138,6 +138,7 @@ pub(super) async fn run_tiny_asr_session(
     rms_tick.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
     let mut stable_partial: Option<(String, std::time::Instant)> = None;
     let mut fast_cut_fired: Option<(String, std::time::Instant)> = None;
+    let mut suppress_flush_final: Option<std::time::Instant> = None;
 
     loop {
         tokio::select! {
@@ -236,9 +237,20 @@ pub(super) async fn run_tiny_asr_session(
                     if clean.is_empty() {
                         continue;
                     }
+                    if let Some(at) = suppress_flush_final.take()
+                        && at.elapsed() <= Duration::from_millis(1_500)
+                    {
+                        fast_cut_fired = None;
+                        let _ = ev_tx.send(LiveVoiceEvent::InputPartial(String::new()));
+                        continue;
+                    }
                     if let Some((ref fired, at)) = fast_cut_fired
-                        && at.elapsed() <= Duration::from_millis(1_800)
-                        && fired.eq_ignore_ascii_case(clean)
+                        && at.elapsed() <= Duration::from_millis(2_000)
+                        && (fired.eq_ignore_ascii_case(clean)
+                            || super::voice_reflex::fold_latin_diacritics(fired)
+                                .trim_matches(|c: char| !c.is_alphanumeric())
+                                == super::voice_reflex::fold_latin_diacritics(clean)
+                                    .trim_matches(|c: char| !c.is_alphanumeric()))
                     {
                         fast_cut_fired = None;
                         let _ = ev_tx.send(LiveVoiceEvent::InputPartial(String::new()));
@@ -296,7 +308,9 @@ pub(super) async fn run_tiny_asr_session(
                 {
                     let cmd_txt = partial_txt.clone();
                     stable_partial = None;
-                    fast_cut_fired = Some((cmd_txt.clone(), std::time::Instant::now()));
+                    let now = std::time::Instant::now();
+                    fast_cut_fired = Some((cmd_txt.clone(), now));
+                    suppress_flush_final = Some(now);
                     let _ = ev_tx.send(LiveVoiceEvent::InputPartial(String::new()));
                     let _ = ev_tx.send(LiveVoiceEvent::InputTranscript(cmd_txt.clone()));
                     let _ = try_fire_reflex_or_route(&cmd_txt, &cfg, &shared_ctx, &reflex_cache, &ev_tx);

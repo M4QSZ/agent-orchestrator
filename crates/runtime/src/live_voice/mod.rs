@@ -7,8 +7,10 @@
 //! - [`session`]: máquina de estados, reflejos `<10ms` con dedup, reconexión `sessionResumption` y eventos `flume`.
 
 pub mod audio;
+mod cdp_probe;
 pub mod config;
 pub mod dive_agent;
+mod dive_agent_backend;
 pub mod dive_router;
 pub mod local_offline;
 pub mod openai_realtime;

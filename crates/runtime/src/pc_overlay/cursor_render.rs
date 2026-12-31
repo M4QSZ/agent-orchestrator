@@ -65,128 +65,7 @@ impl Default for CursorRenderParams {
     }
 }
 
-/// Smooth flight state interpolating the cursor smoothly from start to target (Dive In Mode).
-#[derive(Debug, Clone, Copy)]
-pub struct CursorFlight {
-    pub cur_x: f32,
-    pub cur_y: f32,
-    pub start_x: f32,
-    pub start_y: f32,
-    pub target_x: f32,
-    pub target_y: f32,
-    pub progress: f32,
-    pub duration_secs: f32,
-    pub tilt_rad: f32,
-    pub last_click_seq: u64,
-    pub ripple_elapsed: Option<f32>,
-}
-
-impl Default for CursorFlight {
-    fn default() -> Self {
-        Self {
-            cur_x: 0.0,
-            cur_y: 0.0,
-            start_x: 0.0,
-            start_y: 0.0,
-            target_x: 0.0,
-            target_y: 0.0,
-            progress: 1.0,
-            duration_secs: 0.16,
-            tilt_rad: 0.0,
-            last_click_seq: 0,
-            ripple_elapsed: None,
-        }
-    }
-}
-
-impl CursorFlight {
-    /// Sets a new destination target using the default speed preset.
-    pub fn set_target(&mut self, tx: f32, ty: f32, click_seq: u64, initialized: bool) {
-        self.set_target_with_speed(tx, ty, click_seq, initialized, 1);
-    }
-
-    /// Sets a new destination target scaled by `speed_preset` (`0 = Precise`, `1 = Default`, `2 = Fastest`).
-    pub fn set_target_with_speed(
-        &mut self,
-        tx: f32,
-        ty: f32,
-        click_seq: u64,
-        initialized: bool,
-        speed_preset: u8,
-    ) {
-        if !initialized {
-            self.cur_x = tx;
-            self.cur_y = ty;
-            self.start_x = tx;
-            self.start_y = ty;
-            self.target_x = tx;
-            self.target_y = ty;
-            self.progress = 1.0;
-            self.last_click_seq = click_seq;
-            return;
-        }
-        let dist = (tx - self.target_x).hypot(ty - self.target_y);
-        if dist >= 1.5 {
-            self.start_x = self.cur_x;
-            self.start_y = self.cur_y;
-            self.target_x = tx;
-            self.target_y = ty;
-            let travel = (tx - self.cur_x).hypot(ty - self.cur_y);
-            let base = (0.085 + (travel / 2600.0) * 0.14).clamp(0.085, 0.24);
-            self.duration_secs = match speed_preset {
-                0 => (base * 1.55).clamp(0.13, 0.36),
-                2 => (base * 0.45).clamp(0.04, 0.11),
-                _ => base,
-            };
-            self.progress = 0.0;
-        }
-        if click_seq > self.last_click_seq {
-            self.last_click_seq = click_seq;
-            self.ripple_elapsed = Some(0.0);
-        }
-    }
-
-    /// Advances flight interpolation and click ripple by `dt` seconds.
-    pub fn step(&mut self, dt: f32) {
-        let dt = dt.clamp(0.001, 0.12);
-        if self.progress < 1.0 {
-            self.progress = (self.progress + dt / self.duration_secs.max(0.04)).min(1.0);
-            // Smooth quintic ease-out curve (snappy launch, silky arrival).
-            let inv = 1.0 - self.progress;
-            let eased = 1.0 - inv * inv * inv;
-            let prev_x = self.cur_x;
-            self.cur_x = self.start_x + (self.target_x - self.start_x) * eased;
-            self.cur_y = self.start_y + (self.target_y - self.start_y) * eased;
-            let vx = (self.cur_x - prev_x) / dt;
-            let desired_tilt = (vx * 0.00018).clamp(-0.14, 0.14);
-            self.tilt_rad += (desired_tilt - self.tilt_rad) * (dt * 16.0).min(1.0);
-        } else {
-            self.cur_x = self.target_x;
-            self.cur_y = self.target_y;
-            self.tilt_rad *= (1.0 - dt * 14.0).max(0.0);
-        }
-        if let Some(el) = self.ripple_elapsed {
-            let next = el + dt;
-            if next >= 0.38 {
-                self.ripple_elapsed = None;
-            } else {
-                self.ripple_elapsed = Some(next);
-            }
-        }
-    }
-
-    pub fn ripple_progress(&self) -> Option<f32> {
-        self.ripple_elapsed.map(|el| (el / 0.38).clamp(0.0, 1.0))
-    }
-
-    pub fn click_scale(&self) -> f32 {
-        match self.ripple_progress() {
-            Some(t) if t < 0.25 => 1.0 - 0.10 * (t / 0.25),
-            Some(t) if t < 0.65 => 0.90 + 0.10 * ((t - 0.25) / 0.40),
-            _ => 1.0,
-        }
-    }
-}
+pub use super::cursor_flight::CursorFlight;
 
 /// Unpacks `0xRRGGBB` into normalized `(r, g, b)` floats in `0.0..=1.0`.
 #[inline]
@@ -359,13 +238,24 @@ pub fn render_cursor_bitmap(
 
             // 2. Click ripple ring radiating directly from the visual tip apex.
             if let Some(rt) = params.ripple_t {
-                let r_rad = (3.0 + rt * 17.0) * sf;
-                let ring_w = (1.9 * (1.0 - rt * 0.55)) * sf;
+                let r_rad = (3.0 + rt * 18.0) * sf;
+                let ring_w = (2.0 * (1.0 - rt * 0.55)) * sf;
                 let d_tip = (fx - tip_cx).hypot(fy - tip_cy);
                 let ring_d = (d_tip - r_rad).abs();
                 if ring_d < ring_w + sf {
                     let cov = (1.0 - (ring_d / ring_w.max(0.5))).clamp(0.0, 1.0);
-                    let ring_a = cov * (1.0 - rt).powi(2) * 0.85;
+                    let ring_a = cov * (1.0 - rt).powi(2) * 0.88;
+                    blend_over_premul(&mut dr, &mut dg, &mut db, &mut da, gr, gg, gb, ring_a);
+                }
+            } else if voice_boost > 0.05 {
+                // Subtle Skydive-style listening beacon ring around tip when Dive In mic is live.
+                let v_rad = (5.5 + voice_boost * 6.5) * sf;
+                let v_w = 1.25 * sf;
+                let d_tip = (fx - tip_cx).hypot(fy - tip_cy);
+                let ring_d = (d_tip - v_rad).abs();
+                if ring_d < v_w + sf {
+                    let cov = (1.0 - (ring_d / v_w.max(0.5))).clamp(0.0, 1.0);
+                    let ring_a = cov * (0.14 + 0.22 * (1.0 - voice_boost));
                     blend_over_premul(&mut dr, &mut dg, &mut db, &mut da, gr, gg, gb, ring_a);
                 }
             }

@@ -332,3 +332,64 @@ fn dive_router_emergency_stop_works_even_in_guide_mode_and_dry_run_mouse_scales(
     assert_eq!(res["ok"], true);
     assert_eq!(res["dry_run"], true);
 }
+
+#[test]
+fn reflex_cache_suppresses_duplicate_launches_and_tabs_but_not_scroll() {
+    use super::tools::RecentReflexCache;
+    use super::voice_reflex::{BrowserTabAction, VoiceReflex};
+    use std::time::Duration;
+
+    let cache = RecentReflexCache::new();
+    let open_tab = VoiceReflex::BrowserTab { action: BrowserTabAction::New };
+    assert!(!cache.is_recent_reflex(&open_tab, Duration::from_secs(2)));
+    cache.record(&open_tab);
+    assert!(cache.is_recent_reflex(&open_tab, Duration::from_secs(2)));
+
+    let close_tab = VoiceReflex::BrowserTab { action: BrowserTabAction::Close };
+    assert!(!cache.is_recent_reflex(&close_tab, Duration::from_secs(2)));
+
+    let scroll = VoiceReflex::Scroll { delta: -6 };
+    cache.record(&scroll);
+    assert!(!cache.is_recent_reflex(&scroll, Duration::from_secs(2)));
+}
+
+#[test]
+fn pra_dedup_key_and_compound_goal_prevent_repeated_launches() {
+    use super::dive_agent::{PraAction, is_compound_goal, pra_action_dedup_key};
+
+    let a1 = PraAction {
+        action: "Browser_Tab".into(),
+        target: "https://youtube.com".into(),
+        text: String::new(),
+        keys: String::new(),
+        delta: 0,
+        engine: String::new(),
+        label: String::new(),
+    };
+    let a2 = PraAction {
+        action: "browser_tab".into(),
+        target: " https://youtube.com ".into(),
+        ..a1.clone()
+    };
+    assert_eq!(pra_action_dedup_key(&a1), pra_action_dedup_key(&a2));
+    assert!(!is_compound_goal("abre youtube"));
+    assert!(is_compound_goal("abre youtube y busca musica"));
+}
+
+#[test]
+fn secondary_cursor_flight_glides_on_curved_arc_and_arrives_cleanly() {
+    use crate::pc_overlay::CursorFlight;
+
+    let mut f = CursorFlight::default();
+    f.set_target(100.0, 400.0, 0, false);
+    f.set_target(900.0, 400.0, 1, true);
+    f.step(0.03);
+    // Curved arc lifts off the flat horizontal line mid-flight.
+    assert!((f.cur_y - 400.0).abs() > 0.5, "expected subtle arc lift, got y={}", f.cur_y);
+    assert!(f.click_scale() < 1.0, "expected click press dip");
+    for _ in 0..20 {
+        f.step(0.02);
+    }
+    assert!((f.cur_x - 900.0).abs() < 0.01);
+    assert!((f.cur_y - 400.0).abs() < 0.01);
+}

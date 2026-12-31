@@ -7,12 +7,45 @@
 //!    Gemini Pro) con snapshot ligero de ventanas + controles UIA `#id` para operar con UIA3
 //!    background (0 robo de cursor) y navegador DOM/CDP.
 
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Mutex, OnceLock};
+use std::time::{Duration, Instant};
 
 use crate::pc_control;
 
-use super::voice_reflex::is_emergency_stop_utterance;
+use super::voice_reflex::{fold_latin_diacritics, is_emergency_stop_utterance};
 use super::{LiveVoiceContext, LiveVoiceEvent};
+
+const REFLEX_REPEAT_COOLDOWN: Duration = Duration::from_millis(2_000);
+const UTTERANCE_DEDUP_WINDOW: Duration = Duration::from_millis(2_200);
+
+fn recent_utterance_slot() -> &'static Mutex<Option<(String, Instant)>> {
+    static SLOT: OnceLock<Mutex<Option<(String, Instant)>>> = OnceLock::new();
+    SLOT.get_or_init(|| Mutex::new(None))
+}
+
+fn is_duplicate_recent_utterance(raw: &str) -> bool {
+    let norm: String = fold_latin_diacritics(raw)
+        .chars()
+        .filter(|c| c.is_alphanumeric() || c.is_whitespace())
+        .collect::<String>()
+        .split_whitespace()
+        .collect::<Vec<_>>()
+        .join(" ");
+    if norm.is_empty() {
+        return true;
+    }
+    let Ok(mut g) = recent_utterance_slot().lock() else {
+        return false;
+    };
+    if let Some((ref prev, at)) = *g
+        && prev == &norm
+        && at.elapsed() <= UTTERANCE_DEDUP_WINDOW
+    {
+        return true;
+    }
+    *g = Some((norm, Instant::now()));
+    false
+}
 
 /// Determina si una transcripción de voz en Dive In contiene una orden accionable para el agente.
 pub fn should_route_to_agent(raw: &str) -> bool {
@@ -72,7 +105,7 @@ pub fn dispatch_dive_in_command(
     ev_tx: &flume::Sender<LiveVoiceEvent>,
 ) -> Result<String, String> {
     let clean = utterance.trim();
-    if !should_route_to_agent(clean) {
+    if !should_route_to_agent(clean) || is_duplicate_recent_utterance(clean) {
         return Ok(String::new());
     }
     crate::pc_overlay::check_not_aborted()?;
@@ -199,6 +232,9 @@ pub(super) fn try_fire_reflex_or_route(
         && !cfg.dry_run
         && let Some(reflex) = super::voice_reflex::parse_voice_reflex(utterance)
     {
+        if reflex_cache.is_recent_reflex(&reflex, REFLEX_REPEAT_COOLDOWN) {
+            return true;
+        }
         super::dive_agent::cancel_active_pra_run();
         reflex_cache.record(&reflex);
         let ev_c = ev_tx.clone();
