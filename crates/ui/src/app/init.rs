@@ -1391,6 +1391,7 @@ impl AgentCockpitApp {
             modal_end: cx.focus_handle().tab_index(isize::MAX),
             modal_return_focus: None,
             account_tab: AgentKind::ClaudeCode,
+            account_tab_grok: false,
             account_busy: None,
             account_choice: saved_account_choice,
             account_list: [Vec::new(), Vec::new(), Vec::new(), Vec::new()],

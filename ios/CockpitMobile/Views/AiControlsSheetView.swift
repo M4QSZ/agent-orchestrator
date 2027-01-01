@@ -7,6 +7,7 @@ struct AiControlsSheetView: View {
     @EnvironmentObject var store: CockpitStore
     @Environment(\.dismiss) private var dismiss
     @State private var searchQuery = ""
+    @State private var activeProviderTab: String? = nil
 
     private let simpleStops: [(title: String, desc: String)] = [
         (uiText("Fast", "Rápido"), uiText("Fast, direct answers to simple questions", "Respuestas directas y veloces para preguntas simples")),
@@ -176,13 +177,35 @@ struct AiControlsSheetView: View {
         }
     }
 
+    private func matchesProviderTab(_ m: ConnectedModelOpt, tab: String?) -> Bool {
+        guard let tab else { return true }
+        let b = CockpitAiBrand.resolve(provider: m.provider, model: m.label)
+        switch tab {
+        case "claude": return b == .claude
+        case "codex": return b == .openai
+        case "gemini": return b == .gemini || b == .antigravity
+        case "grok": return b == .xai
+        case "free": return m.free || b == .opencode || b == .openrouter
+        default: return true
+        }
+    }
+
     private var modelsSection: some View {
         let models = store.snapshot.models
         let q = searchQuery.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
         let filtered = models.filter {
-            q.isEmpty || $0.label.lowercased().contains(q) || $0.provider.lowercased().contains(q) || $0.id.lowercased().contains(q)
+            matchesProviderTab($0, tab: activeProviderTab)
+                && (q.isEmpty || $0.label.lowercased().contains(q) || $0.provider.lowercased().contains(q) || $0.id.lowercased().contains(q))
         }
         let providers = Array(NSOrderedSet(array: filtered.map { $0.provider })) as? [String] ?? []
+        let provTabs: [(key: String?, label: String, brand: CockpitAiBrand?)] = [
+            (nil, uiText("All", "Todos"), nil),
+            ("claude", "Claude", .claude),
+            ("codex", "Codex", .openai),
+            ("gemini", "Gemini", .gemini),
+            ("grok", "Grok", .xai),
+            ("free", "$0", .opencode),
+        ]
 
         return VStack(alignment: .leading, spacing: 8) {
             HStack {
@@ -198,6 +221,35 @@ struct AiControlsSheetView: View {
                     .padding(.vertical, 2)
                     .background(CockpitTheme.elevated)
                     .cornerRadius(8)
+            }
+
+            ScrollView(.horizontal, showsIndicators: false) {
+                HStack(spacing: 6) {
+                    ForEach(Array(provTabs.enumerated()), id: \.offset) { _, tab in
+                        let isOn = activeProviderTab == tab.key
+                        let showLabel = isOn || tab.key == nil || tab.key == "free"
+                        Button {
+                            activeProviderTab = tab.key
+                        } label: {
+                            HStack(spacing: 5) {
+                                if let brand = tab.brand {
+                                    CockpitBrandLogo(brand: brand, size: 13)
+                                }
+                                if showLabel {
+                                    Text(tab.label)
+                                        .font(.system(size: 11, weight: isOn ? .bold : .medium))
+                                        .foregroundColor(isOn ? CockpitTheme.ink : CockpitTheme.muted)
+                                }
+                            }
+                            .padding(.horizontal, showLabel ? 10 : 8)
+                            .padding(.vertical, 6)
+                            .background(isOn ? CockpitTheme.activeBg : CockpitTheme.card)
+                            .overlay(Capsule().stroke(isOn ? CockpitTheme.accent : CockpitTheme.border, lineWidth: 1))
+                            .clipShape(Capsule())
+                        }
+                        .accessibilityLabel(tab.label)
+                    }
+                }
             }
 
             if models.count > 6 {
@@ -239,10 +291,32 @@ struct AiControlsSheetView: View {
             }
 
             if providers.isEmpty {
-                Text(uiText("Connect your accounts in Cockpit Desktop or use Automatic.", "Conecta tus cuentas en Cockpit Desktop o usa Automático."))
-                    .font(.system(size: 12))
-                    .foregroundColor(CockpitTheme.muted)
-                    .padding(.vertical, 8)
+                if activeProviderTab == "grok" {
+                    HStack(spacing: 10) {
+                        CockpitBrandLogo(brand: .xai, size: 16)
+                            .frame(width: 28, height: 28)
+                            .background(CockpitTheme.elevated)
+                            .cornerRadius(8)
+                        VStack(alignment: .leading, spacing: 2) {
+                            Text("Grok · xAI")
+                                .font(.system(size: 14, weight: .bold))
+                                .foregroundColor(CockpitTheme.ink)
+                            Text(uiText("Connect Grok CLI / XAI_API_KEY on Desktop or paste xai-... in Local AI.", "Conecta Grok CLI / XAI_API_KEY en Desktop o pega xai-... en IA local."))
+                                .font(.system(size: 11))
+                                .foregroundColor(CockpitTheme.muted)
+                        }
+                        Spacer()
+                    }
+                    .padding(12)
+                    .background(CockpitTheme.card)
+                    .overlay(RoundedRectangle(cornerRadius: 12).stroke(CockpitTheme.border, lineWidth: 1))
+                    .cornerRadius(12)
+                } else {
+                    Text(uiText("Connect your accounts in Cockpit Desktop or use Automatic.", "Conecta tus cuentas en Cockpit Desktop o usa Automático."))
+                        .font(.system(size: 12))
+                        .foregroundColor(CockpitTheme.muted)
+                        .padding(.vertical, 8)
+                }
             } else {
                 ForEach(providers, id: \.self) { prov in
                     HStack(spacing: 6) {

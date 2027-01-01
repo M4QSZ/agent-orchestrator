@@ -146,24 +146,39 @@ pub(in crate::app) fn render_model_picker_stage2<V: 'static>(
                 let has_search = !search_q.is_empty();
                 let pal = crate::theme::current_palette();
                 let primary = pop_cx.theme().primary;
-                let provider_tabs: [(Option<&'static str>, &'static str, Option<&'static str>, Option<gpui::Rgba>); 5] = [
+                let grok_accent = if is_dark { rgb(0xf4f4f5) } else { rgb(0x18181b) };
+                let provider_tabs: [(Option<&'static str>, &'static str, Option<&'static str>, Option<gpui::Rgba>); 6] = [
                     (None, crate::i18n::t("All", "Todos"), None, None),
                     (Some("claude"), "Claude", Some("claude"), Some(kind_accent(AgentKind::ClaudeCode, is_dark))),
                     (Some("codex"), "Codex", Some("openai"), Some(kind_accent(AgentKind::CodexCli, is_dark))),
                     (Some("agy"), "AGY", Some("gemini"), Some(kind_accent(AgentKind::Antigravity, is_dark))),
+                    (Some("grok"), "Grok", Some("xai"), Some(grok_accent)),
                     (Some("free"), crate::i18n::t("Free", "Gratis"), Some("free"), Some(pal.ok)),
                 ];
                 let show_claude = matches!(active_provider, None | Some("claude"));
                 let show_codex = matches!(active_provider, None | Some("codex"));
                 let show_agy = matches!(active_provider, None | Some("agy"));
+                let show_grok = matches!(active_provider, None | Some("grok"));
                 let show_free = matches!(active_provider, None | Some("free"));
 
                 let claude_items = by_kind(AgentKind::ClaudeCode);
                 let codex_items = by_kind(AgentKind::CodexCli);
                 let agy_items = by_kind(AgentKind::Antigravity);
+                let grok_items: Vec<(usize, ActiveModel)> = models_list
+                    .iter()
+                    .enumerate()
+                    .filter(|(_, m)| {
+                        let hay = format!("{} {}", m.id, m.label).to_ascii_lowercase();
+                        (hay.contains("grok") || hay.contains("xai") || hay.contains("x-ai"))
+                            && matches_query(m)
+                    })
+                    .map(|(ix, m)| (ix, m.clone()))
+                    .collect();
+                let grok_empty = grok_items.is_empty();
                 let has_any_visible = (show_claude && !claude_items.is_empty())
                     || (show_codex && !codex_items.is_empty())
                     || (show_agy && !agy_items.is_empty())
+                    || show_grok
                     || (show_free
                         && (!oc_zen_free.is_empty()
                             || !oc_openrouter.is_empty()
@@ -496,6 +511,67 @@ pub(in crate::app) fn render_model_picker_stage2<V: 'static>(
                                     })
                                     .when(show_agy && !agy_items.is_empty(), |col| {
                                         col.child(render_model_picker_col(&col_ctx, "Antigravity", crate::i18n::t("Google Account · Gemini", "Cuenta Google · Gemini"), "antigravity", kind_accent(AgentKind::Antigravity, is_dark), agy_items, pop_cx))
+                                    })
+                                    .when(show_grok && !grok_empty, |col| {
+                                        col.child(render_model_picker_col(&col_ctx, "Grok", "xAI · Grok CLI / API", "xai", grok_accent, grok_items, pop_cx))
+                                    })
+                                    .when(active_provider == Some("grok") && grok_empty, |col| {
+                                        let v_grok = view.clone();
+                                        let cli_found = orchestrator_runtime::cli_catalog::resolve("grok").is_some();
+                                        col.child(
+                                            v_flex()
+                                                .w_full()
+                                                .p_3()
+                                                .gap_2()
+                                                .rounded(crate::theme::radius::control())
+                                                .border_1()
+                                                .border_color(hairline)
+                                                .bg(surface_subtle)
+                                                .child(
+                                                    h_flex()
+                                                        .items_center()
+                                                        .gap_2()
+                                                        .child(crate::usage_ring::provider_mark_by_slug("xai", grok_accent, 15.))
+                                                        .child(
+                                                            div()
+                                                                .text_xs()
+                                                                .font_weight(gpui::FontWeight::SEMIBOLD)
+                                                                .text_color(fg)
+                                                                .child("Grok · xAI"),
+                                                        ),
+                                                )
+                                                .child(
+                                                    div()
+                                                        .text_size(ui_px(11.))
+                                                        .text_color(muted)
+                                                        .child(if cli_found {
+                                                            crate::i18n::t(
+                                                                "Grok CLI detected. Add your xAI API key in Accounts to select Grok models.",
+                                                                "Grok CLI detectado. Configura tu xAI API key en Cuentas para seleccionar modelos Grok.",
+                                                            )
+                                                        } else {
+                                                            crate::i18n::t(
+                                                                "Connect Grok CLI or configure your xAI API key in Accounts.",
+                                                                "Conecta Grok CLI o configura tu clave xAI API en Cuentas.",
+                                                            )
+                                                        }),
+                                                )
+                                                .child(
+                                                    Button::new("picker-open-grok-accounts")
+                                                        .xsmall()
+                                                        .outline()
+                                                        .label(crate::i18n::t("Configure Grok", "Configurar Grok"))
+                                                        .on_click(pop_cx.listener(move |pop, _, window, cx| {
+                                                            v_grok.update(cx, |this, cx| {
+                                                                this.model_picker_browse = false;
+                                                                this.account_tab_grok = true;
+                                                                this.active_modal = Some(ActiveModal::Accounts);
+                                                                cx.notify();
+                                                            });
+                                                            dismiss(pop, window, cx);
+                                                        })),
+                                                ),
+                                        )
                                     })
                                     .when(show_free && !oc_zen_free.is_empty(), |col| {
                                         col.child(render_model_picker_col(&col_ctx, "OpenCode Zen", crate::i18n::t("Free ($0 · opencode/*)", "Gratis ($0 · opencode/*)"), "opencode", if pal.monochrome { pal.primary } else if is_dark { rgb(0xb99bf2) } else { rgb(0x7c3aed) }, oc_zen_free, pop_cx))

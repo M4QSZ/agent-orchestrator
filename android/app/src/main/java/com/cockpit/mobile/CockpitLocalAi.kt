@@ -115,11 +115,11 @@ internal fun CockpitActivity.openLocalAiKeySheet(openAfterSave: Boolean = true) 
     val existingKey = store.get("phone_ai_key").orEmpty()
     showSheet(
         uiText("AI on your phone (no PC)", "IA en el Teléfono (sin PC)"),
-        uiText("Use your OpenRouter or Gemini API key to chat directly", "Usa tu API key de OpenRouter o Gemini para chatear directo"),
+        uiText("Use your OpenRouter, Grok (xAI) or Gemini API key to chat directly", "Usa tu API key de OpenRouter, Grok (xAI) o Gemini para chatear directo"),
         hasInput = true,
     ) { dialog, body ->
         val keyInput = EditText(this).apply {
-            hint = uiText("Paste your API key (OpenRouter sk-or-... or Gemini AIza...)", "Pega tu API key (OpenRouter sk-or-... o Gemini AIza...)")
+            hint = uiText("Paste API key (sk-or-..., xai-... or AIza...)", "Pega tu API key (sk-or-..., xai-... o AIza...)")
             if (existingKey.isNotBlank()) setText(existingKey)
             setTextColor(CockpitTheme.ink)
             setHintTextColor(CockpitTheme.muted)
@@ -153,7 +153,11 @@ internal fun CockpitActivity.openLocalAiKeySheet(openAfterSave: Boolean = true) 
 
 internal fun CockpitActivity.openLocalAiControlSheet() {
     val key = store.get("phone_ai_key").orEmpty()
-    val prov = if (key.startsWith("sk-or-")) "OpenRouter (openrouter/free)" else "Gemini (gemini-2.5-flash)"
+    val prov = when {
+        key.startsWith("sk-or-") -> "OpenRouter (openrouter/free)"
+        key.startsWith("xai-") -> "Grok · xAI (grok-3-mini)"
+        else -> "Gemini (gemini-2.5-flash)"
+    }
     showSheet(uiText("Local AI on this phone", "IA local en teléfono"), prov) { dialog, body ->
         body.addView(sheetOptionCard(
             title = uiText("New local conversation", "Nueva conversación local"),
@@ -274,15 +278,18 @@ internal fun CockpitActivity.sendLocalAi(text: String) {
     worker.execute {
         val reply = runCatching {
             val isOpenRouter = key.startsWith("sk-or-")
-            if (isOpenRouter) {
+            val isXai = key.startsWith("xai-")
+            if (isOpenRouter || isXai) {
                 val msgs = JSONArray()
                 for ((mine, txt) in historySnapshot) {
                     msgs.put(JSONObject().put("role", if (mine) "user" else "assistant").put("content", txt))
                 }
+                val endpoint = if (isXai) "https://api.x.ai/v1/chat/completions" else "https://openrouter.ai/api/v1/chat/completions"
+                val model = if (isXai) "grok-3-mini" else "openrouter/free"
                 val body = JSONObject()
-                    .put("model", "openrouter/free")
+                    .put("model", model)
                     .put("messages", msgs)
-                val conn = java.net.URL("https://openrouter.ai/api/v1/chat/completions").openConnection() as HttpURLConnection
+                val conn = java.net.URL(endpoint).openConnection() as HttpURLConnection
                 try {
                     conn.connectTimeout = 8_000
                     conn.readTimeout = 30_000

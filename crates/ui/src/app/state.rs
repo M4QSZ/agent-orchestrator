@@ -405,6 +405,7 @@ pub struct AgentCockpitApp {
     pub(in crate::app) modal_end: gpui::FocusHandle,
     pub(in crate::app) modal_return_focus: Option<gpui::WeakFocusHandle>,
     pub(in crate::app) account_tab: AgentKind,
+    pub(in crate::app) account_tab_grok: bool,
     pub(in crate::app) account_busy: Option<AgentKind>,
     pub(in crate::app) account_choice: [Option<String>; 4],
     pub(in crate::app) account_list: [Vec<String>; 4],

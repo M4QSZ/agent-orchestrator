@@ -1,12 +1,12 @@
 import Foundation
 
-/// Cliente directo multi-turno de IA en el teléfono sin PC (OpenRouter `sk-or-...` o Gemini `AIza...`),
+/// Cliente directo multi-turno de IA en el teléfono sin PC (OpenRouter `sk-or-...`, Grok `xai-...` o Gemini `AIza...`),
 /// en paridad 1:1 con `CockpitLocalAi.kt` (envía historial de los últimos 12 turnos).
 enum CockpitLocalAi {
     static func send(history: [LocalAiTurn], apiKey: String) async -> String {
         let key = apiKey.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !key.isEmpty else {
-            return uiText("Set up your OpenRouter or Gemini API key to chat directly.", "Configura tu API key de OpenRouter o Gemini para usar el modo directo.")
+            return uiText("Set up your OpenRouter, Grok (xAI) or Gemini API key to chat directly.", "Configura tu API key de OpenRouter, Grok (xAI) o Gemini para usar el modo directo.")
         }
         let window = compactHistory(history)
         guard !window.isEmpty else {
@@ -14,7 +14,21 @@ enum CockpitLocalAi {
         }
         do {
             if key.hasPrefix("sk-or-") {
-                return try await callOpenRouter(history: window, apiKey: key)
+                return try await callOpenAiCompat(
+                    endpoint: "https://openrouter.ai/api/v1/chat/completions",
+                    model: "openrouter/free",
+                    providerName: "OpenRouter",
+                    history: window,
+                    apiKey: key
+                )
+            } else if key.hasPrefix("xai-") {
+                return try await callOpenAiCompat(
+                    endpoint: "https://api.x.ai/v1/chat/completions",
+                    model: "grok-3-mini",
+                    providerName: "Grok (xAI)",
+                    history: window,
+                    apiKey: key
+                )
             } else {
                 return try await callGemini(history: window, apiKey: key)
             }
@@ -23,8 +37,14 @@ enum CockpitLocalAi {
         }
     }
 
-    private static func callOpenRouter(history: [LocalAiTurn], apiKey: String) async throws -> String {
-        guard let url = URL(string: "https://openrouter.ai/api/v1/chat/completions") else {
+    private static func callOpenAiCompat(
+        endpoint: String,
+        model: String,
+        providerName: String,
+        history: [LocalAiTurn],
+        apiKey: String
+    ) async throws -> String {
+        guard let url = URL(string: endpoint) else {
             throw URLError(.badURL)
         }
         var req = URLRequest(url: url, timeoutInterval: 30)
@@ -35,7 +55,7 @@ enum CockpitLocalAi {
             ["role": $0.isUser ? "user" : "assistant", "content": $0.text]
         }
         let body: [String: Any] = [
-            "model": "openrouter/free",
+            "model": model,
             "messages": messages,
         ]
         req.httpBody = try JSONSerialization.data(withJSONObject: body)
@@ -47,9 +67,9 @@ enum CockpitLocalAi {
             return content
         }
         if let err = (json?["error"] as? [String: Any])?["message"] as? String {
-            return uiText("OpenRouter error: \(err)", "Error OpenRouter: \(err)")
+            return uiText("\(providerName) error: \(err)", "Error \(providerName): \(err)")
         }
-        return uiText("No response from OpenRouter.", "Sin respuesta de OpenRouter.")
+        return uiText("No response from \(providerName).", "Sin respuesta de \(providerName).")
     }
 
     private static func callGemini(history: [LocalAiTurn], apiKey: String) async throws -> String {

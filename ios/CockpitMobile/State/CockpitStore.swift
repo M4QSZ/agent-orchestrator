@@ -391,7 +391,9 @@ final class CockpitStore: ObservableObject {
 
     var localAiProviderLabel: String {
         let k = store.get("phone_ai_key") ?? ""
-        return k.hasPrefix("sk-or-") ? "OpenRouter" : "Gemini"
+        if k.hasPrefix("sk-or-") { return "OpenRouter" }
+        if k.hasPrefix("xai-") { return "Grok" }
+        return "Gemini"
     }
 
     var activeThreadModifiedFiles: [ModifiedFileInfo] {

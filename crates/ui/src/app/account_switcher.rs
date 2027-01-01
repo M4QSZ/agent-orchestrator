@@ -134,7 +134,142 @@ impl AgentCockpitApp {
             }
         };
 
-        let detail_col = v_flex()
+        let grok_accent = if is_dark { rgb(0xf4f4f5) } else { rgb(0x18181b) };
+        let grok_cli_installed = orchestrator_runtime::cli_catalog::resolve("grok").is_some();
+        let grok_api_configured = std::env::var("XAI_API_KEY")
+            .ok()
+            .is_some_and(|v| !v.trim().is_empty())
+            || self.custom_models.iter().any(|m| {
+                let hay = format!("{} {} {}", m.id, m.label, m.hint).to_ascii_lowercase();
+                hay.contains("grok") || hay.contains("xai") || hay.contains("x.ai")
+            });
+        let grok_connected = grok_cli_installed || grok_api_configured;
+        let grok_active = self.account_tab_grok;
+
+        let detail_col = if grok_active {
+            let grok_status_text = if grok_cli_installed && grok_api_configured {
+                crate::i18n::t("Connected (CLI + API)", "Conectado (CLI + API)")
+            } else if grok_cli_installed {
+                crate::i18n::t("CLI detected", "CLI detectado")
+            } else if grok_api_configured {
+                crate::i18n::t("API configured", "API configurada")
+            } else {
+                crate::i18n::t("Signed out", "Sin sesión")
+            };
+            let grok_dot_col = if grok_connected { theme_pal.ok } else { theme_pal.warn };
+            let grok_sub = if grok_cli_installed {
+                crate::i18n::t("SuperGrok / xAI · grok CLI installed", "SuperGrok / xAI · grok CLI instalado")
+            } else {
+                crate::i18n::t("SuperGrok / xAI API · npm i -g @vibe-kit/grok-cli", "SuperGrok / xAI API · npm i -g @vibe-kit/grok-cli")
+            };
+            v_flex()
+                .flex_1()
+                .min_w_0()
+                .gap(if compact { ui_px(8.) } else { ui_px(12.) })
+                .child(
+                    h_flex()
+                        .p(if compact { ui_px(9.) } else { ui_px(12.) })
+                        .gap_2p5()
+                        .rounded(crate::theme::radius::surface())
+                        .when(!cfg!(target_os = "windows"), |d| d.rounded_smoothing_ios())
+                        .map(|group| settings_section(group, surface, pal.hairline))
+                        .items_center()
+                        .child(
+                            div()
+                                .size(if compact { ui_px(28.) } else { ui_px(34.) })
+                                .rounded_full()
+                                .bg(pal.pill_bg)
+                                .border_1()
+                                .border_color(pal.hairline)
+                                .flex_shrink_0()
+                                .flex()
+                                .items_center()
+                                .justify_center()
+                                .child(crate::usage_ring::provider_mark_by_slug(
+                                    "xai",
+                                    grok_accent,
+                                    if compact { 14. } else { 17. },
+                                )),
+                        )
+                        .child(
+                            v_flex()
+                                .flex_1()
+                                .min_w_0()
+                                .gap_0p5()
+                                .child(
+                                    div()
+                                        .text_xs()
+                                        .font_weight(gpui::FontWeight::SEMIBOLD)
+                                        .text_color(fg)
+                                        .truncate()
+                                        .child("Grok CLI · xAI"),
+                                )
+                                .child(
+                                    h_flex()
+                                        .min_w_0()
+                                        .items_center()
+                                        .gap_1p5()
+                                        .child(status_dot(grok_dot_col))
+                                        .child(
+                                            div()
+                                                .flex_1()
+                                                .min_w_0()
+                                                .text_size(ui_px(10.5))
+                                                .text_color(muted)
+                                                .truncate()
+                                                .child(grok_sub),
+                                        ),
+                                ),
+                        )
+                        .when(!compact, |row| {
+                            row.child(settings_status_text(grok_status_text, grok_dot_col, muted))
+                        }),
+                )
+                .child(
+                    h_flex()
+                        .w_full()
+                        .items_center()
+                        .flex_wrap()
+                        .gap_1p5()
+                        .child(
+                            Button::new((prefix, 4901usize))
+                                .xsmall()
+                                .primary()
+                                .icon(LucideIconName::Plug)
+                                .label(crate::i18n::t("Configure xAI API key", "Configurar xAI API key"))
+                                .on_click(cx.listener(|this, _, _, cx| {
+                                    this.active_modal = Some(ActiveModal::Models);
+                                    cx.notify();
+                                })),
+                        )
+                        .when(!grok_cli_installed, |row| {
+                            row.child(
+                                Button::new((prefix, 4902usize))
+                                    .xsmall()
+                                    .outline()
+                                    .icon(LucideIconName::Copy)
+                                    .label(crate::i18n::t("Copy CLI install", "Copiar comando CLI"))
+                                    .on_click(cx.listener(|this, _, _, cx| {
+                                        cx.write_to_clipboard(gpui::ClipboardItem::new_string(
+                                            "npm i -g @vibe-kit/grok-cli".into(),
+                                        ));
+                                        this.account_notice = Some(
+                                            crate::i18n::t(
+                                                "Copied: npm i -g @vibe-kit/grok-cli",
+                                                "Copiado: npm i -g @vibe-kit/grok-cli",
+                                            )
+                                            .into(),
+                                        );
+                                        cx.notify();
+                                    })),
+                            )
+                        }),
+                )
+                .when_some(self.account_notice.clone(), |card, msg| {
+                    card.child(div().text_size(ui_px(10.)).text_color(muted).child(msg))
+                })
+        } else {
+            v_flex()
             .flex_1()
             .min_w_0()
             .gap(if compact { ui_px(8.) } else { ui_px(12.) })
@@ -560,7 +695,8 @@ impl AgentCockpitApp {
             )
             .when_some(self.account_notice.clone(), |card, msg| {
                 card.child(div().text_size(ui_px(10.)).text_color(muted).child(msg))
-            });
+            })
+        };
 
         if compact {
             return v_flex()
@@ -570,7 +706,7 @@ impl AgentCockpitApp {
                         .w_full()
                         .flex_wrap()
                         .children(engine_list.into_iter().enumerate().map(|(ix, k)| {
-                            let active = k == kind;
+                            let active = !grok_active && k == kind;
                             let tip = self.exact_engine_hover_summary(k);
                             let lbl = engine_label(k);
                             settings_segment((prefix, ix), active, lbl, is_dark, fg, muted)
@@ -579,12 +715,25 @@ impl AgentCockpitApp {
                                 .tooltip(move |w, cx| make_wrapped_tooltip(tip.clone(), w, cx))
                                 .on_click(cx.listener(move |this, _, _, cx| {
                                     this.account_tab = k;
+                                    this.account_tab_grok = false;
                                     this.account_notice = None;
                                     cx.notify();
                                 }))
                                 .child(engine_icon(k))
                                 .child(lbl)
-                        })),
+                        }))
+                        .child(
+                            settings_segment((prefix, 99usize), grok_active, "Grok", is_dark, fg, muted)
+                                .text_size(ui_px(11.))
+                                .px_2()
+                                .on_click(cx.listener(|this, _, _, cx| {
+                                    this.account_tab_grok = true;
+                                    this.account_notice = None;
+                                    cx.notify();
+                                }))
+                                .child(crate::usage_ring::provider_mark_by_slug("xai", grok_accent, 14.))
+                                .child("Grok"),
+                        ),
                 )
                 .child(detail_col)
                 .into_any_element();
@@ -600,7 +749,7 @@ impl AgentCockpitApp {
             .when(!cfg!(target_os = "windows"), |d| d.rounded_smoothing_ios())
             .map(|g| settings_section(g, surface, pal.hairline))
             .children(engine_list.into_iter().enumerate().map(|(ix, k)| {
-                let active = k == kind;
+                let active = !grok_active && k == kind;
                 let tip = self.exact_engine_hover_summary(k);
                 let lbl = engine_label(k);
                 let connected = self.account_telemetry[kind_slot(k)]
@@ -626,6 +775,7 @@ impl AgentCockpitApp {
                     .tooltip(move |w, cx| make_wrapped_tooltip(tip.clone(), w, cx))
                     .on_click(cx.listener(move |this, _, _, cx| {
                         this.account_tab = k;
+                        this.account_tab_grok = false;
                         this.account_notice = None;
                         cx.notify();
                     }))
@@ -652,7 +802,56 @@ impl AgentCockpitApp {
                             ),
                     )
                     .child(status_dot(dot_col))
-            }));
+            }))
+            .child({
+                let grok_lbl = if self.simple_mode { "Grok" } else { "Grok CLI" };
+                let grok_dot = if grok_connected { theme_pal.ok } else { theme_pal.warn };
+                let grok_tip = crate::i18n::t(
+                    "Grok CLI · xAI (SuperGrok / XAI_API_KEY)",
+                    "Grok CLI · xAI (SuperGrok / XAI_API_KEY)",
+                );
+                h_flex()
+                    .id((prefix, 99usize))
+                    .w_full()
+                    .px_2p5()
+                    .py(ui_px(7.))
+                    .rounded(crate::theme::radius::control())
+                    .items_center()
+                    .justify_between()
+                    .gap_2()
+                    .cursor_pointer()
+                    .when(grok_active, |d| d.bg(seg_active_bg))
+                    .when(!grok_active, |d| d.hover(move |s| s.bg(seg_hover_bg)))
+                    .tooltip(move |w, cx| make_wrapped_tooltip(grok_tip.into(), w, cx))
+                    .on_click(cx.listener(|this, _, _, cx| {
+                        this.account_tab_grok = true;
+                        this.account_notice = None;
+                        cx.notify();
+                    }))
+                    .child(
+                        h_flex()
+                            .flex_1()
+                            .min_w_0()
+                            .items_center()
+                            .gap_2()
+                            .child(crate::usage_ring::provider_mark_by_slug("xai", grok_accent, 14.))
+                            .child(
+                                div()
+                                    .flex_1()
+                                    .min_w_0()
+                                    .truncate()
+                                    .text_xs()
+                                    .font_weight(if grok_active {
+                                        gpui::FontWeight::SEMIBOLD
+                                    } else {
+                                        gpui::FontWeight::MEDIUM
+                                    })
+                                    .text_color(if grok_active { fg } else { muted })
+                                    .child(grok_lbl),
+                            ),
+                    )
+                    .child(status_dot(grok_dot))
+            });
 
         h_flex()
             .w_full()

@@ -290,11 +290,11 @@ struct LocalAiKeySheetView: View {
         let _ = store.themeRevision
         NavigationStack {
             VStack(alignment: .leading, spacing: 14) {
-                Text(uiText("Use your OpenRouter or Gemini API key to chat without a PC. Your key is encrypted in the iOS Keychain.", "Usa tu API key de OpenRouter o Gemini para chatear sin PC. Se guarda cifrada en el Keychain de iOS."))
+                Text(uiText("Use your OpenRouter, Grok (xAI) or Gemini API key to chat without a PC. Your key is encrypted in the iOS Keychain.", "Usa tu API key de OpenRouter, Grok (xAI) o Gemini para chatear sin PC. Se guarda cifrada en el Keychain de iOS."))
                     .font(.system(size: 13))
                     .foregroundColor(CockpitTheme.muted)
 
-                SecureField(uiText("Paste your API key (sk-or-... or AIza...)", "Pega tu API key (sk-or-... o AIza...)"), text: $apiKey)
+                SecureField(uiText("Paste API key (sk-or-..., xai-... or AIza...)", "Pega tu API key (sk-or-..., xai-... o AIza...)"), text: $apiKey)
                     .textInputAutocapitalization(.never)
                     .autocorrectionDisabled()
                     .font(.system(size: 14, design: .monospaced))
@@ -347,7 +347,9 @@ struct LocalAiControlSheetView: View {
     var body: some View {
         let _ = store.themeRevision
         let key = store.store.get("phone_ai_key") ?? ""
-        let prov = key.hasPrefix("sk-or-") ? "OpenRouter (openrouter/free)" : "Gemini (gemini-2.5-flash)"
+        let prov = key.hasPrefix("sk-or-")
+            ? "OpenRouter (openrouter/free)"
+            : (key.hasPrefix("xai-") ? "Grok · xAI (grok-3-mini)" : "Gemini (gemini-2.5-flash)")
 
         NavigationStack {
             ScrollView {

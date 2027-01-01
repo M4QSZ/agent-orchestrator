@@ -1,3 +1,4 @@
+// cockpit-size: Android AI controls unify simple/pro sheets, provider filter strip, slider, and profile picker in one activity extension file.
 package com.cockpit.mobile
 
 import android.graphics.Color
@@ -240,13 +241,50 @@ private fun CockpitActivity.openSimpleAiSheet(connected: List<ConnectedModelOpt>
         body.addView(autoRow, LinearLayout.LayoutParams(-1, -2).apply { bottomMargin = dp(10) })
 
         val listBox = column()
+        var activeProvTab: String? = null
+        var lastQuery = ""
+        val provStrip = android.widget.HorizontalScrollView(this).apply { isHorizontalScrollBarEnabled = false }
+        val provRow = row().apply { gravity = Gravity.CENTER_VERTICAL }
+        provStrip.addView(provRow)
+        val provTabs: List<Triple<String?, String, CockpitAiBrand?>> = listOf(
+            Triple(null, uiText("All", "Todos"), null),
+            Triple("claude", "Claude", CockpitAiBrand.CLAUDE),
+            Triple("codex", "Codex", CockpitAiBrand.OPENAI),
+            Triple("gemini", "Gemini", CockpitAiBrand.GEMINI),
+            Triple("grok", "Grok", CockpitAiBrand.XAI),
+            Triple("free", "$0", CockpitAiBrand.OPENCODE),
+        )
+        fun matchesProvTab(m: ConnectedModelOpt, tab: String?): Boolean {
+            if (tab == null) return true
+            val b = CockpitBrandIcons.resolve(m.provider, m.label)
+            return when (tab) {
+                "claude" -> b == CockpitAiBrand.CLAUDE
+                "codex" -> b == CockpitAiBrand.OPENAI
+                "gemini" -> b == CockpitAiBrand.GEMINI || b == CockpitAiBrand.ANTIGRAVITY
+                "grok" -> b == CockpitAiBrand.XAI
+                "free" -> m.free || b == CockpitAiBrand.OPENCODE || b == CockpitAiBrand.OPENROUTER
+                else -> true
+            }
+        }
+        lateinit var renderProvTabs: () -> Unit
         fun populate(query: String) {
+            lastQuery = query
             listBox.removeAllViews()
             val q = query.trim().lowercase()
             val grouped = LinkedHashMap<String, MutableList<ConnectedModelOpt>>()
             for (m in connected) {
+                if (!matchesProvTab(m, activeProvTab)) continue
                 if (q.isNotEmpty() && !m.label.lowercase().contains(q) && !m.provider.lowercase().contains(q)) continue
                 grouped.getOrPut(m.provider) { mutableListOf() }.add(m)
+            }
+            if (activeProvTab == "grok" && grouped.isEmpty()) {
+                listBox.addView(sheetOptionCard(
+                    title = "Grok · xAI",
+                    subtitle = uiText("Connect Grok CLI / XAI_API_KEY on Desktop or paste xai-... in Local AI.", "Conecta Grok CLI / XAI_API_KEY en Desktop o pega xai-... en IA local."),
+                    selectedItem = false,
+                    leadingDrawable = CockpitBrandIcons.drawable(CockpitAiBrand.XAI, dp(16)),
+                ) { dialog.dismiss() }, LinearLayout.LayoutParams(-1, -2).apply { topMargin = dp(4) })
+                return
             }
             for ((prov, items) in grouped) {
                 val provBrand = CockpitBrandIcons.resolve(prov, items.firstOrNull()?.label)
@@ -297,6 +335,45 @@ private fun CockpitActivity.openSimpleAiSheet(connected: List<ConnectedModelOpt>
                 })
             }
         }
+        renderProvTabs = {
+            provRow.removeAllViews()
+            for ((key, lbl, brand) in provTabs) {
+                val isOn = activeProvTab == key
+                val showText = isOn || key == null || key == "free"
+                val chip = row().apply {
+                    gravity = Gravity.CENTER_VERTICAL
+                    background = cardDrawable(
+                        if (isOn) CockpitTheme.activeBg else CockpitTheme.card,
+                        if (isOn) CockpitTheme.accent else CockpitTheme.border,
+                        99,
+                    )
+                    setPadding(dp(if (showText) 10 else 8), dp(6), dp(if (showText) 10 else 8), dp(6))
+                    contentDescription = lbl
+                    setOnClickListener {
+                        activeProvTab = key
+                        renderProvTabs()
+                        populate(lastQuery)
+                    }
+                }
+                if (brand != null) {
+                    chip.addView(
+                        android.widget.ImageView(this@openSimpleAiSheet).apply {
+                            setImageDrawable(CockpitBrandIcons.drawable(brand, dp(13)))
+                            scaleType = android.widget.ImageView.ScaleType.FIT_CENTER
+                        },
+                        LinearLayout.LayoutParams(dp(13), dp(13)).apply { if (showText) rightMargin = dp(5) },
+                    )
+                }
+                if (showText) {
+                    chip.addView(text(lbl, 11, if (isOn) CockpitTheme.ink else CockpitTheme.muted).apply {
+                        if (isOn) typeface = Typeface.DEFAULT_BOLD
+                    })
+                }
+                provRow.addView(chip, LinearLayout.LayoutParams(-2, -2).apply { rightMargin = dp(6) })
+            }
+        }
+        renderProvTabs()
+        body.addView(provStrip, LinearLayout.LayoutParams(-1, -2).apply { bottomMargin = dp(8) })
         if (connected.size > 8) {
             body.addView(searchField(uiText("Search models…", "Buscar modelo…")) { populate(it) }, LinearLayout.LayoutParams(-1, -2).apply { bottomMargin = dp(8) })
         }
@@ -415,10 +492,37 @@ internal fun CockpitActivity.pickModel() {
     val connected = connectedModelsFromSnapshot()
     showSheet(uiText("Available AI models", "Tus IAs disponibles"), (if (MobileLanguage.english) "${connected.size} connected" else "${connected.size} conectadas"), hasInput = connected.size > 6) { dialog, body ->
         val listBox = column()
+        var activeProvTab: String? = null
+        var lastQuery = ""
+        val provStrip = android.widget.HorizontalScrollView(this).apply { isHorizontalScrollBarEnabled = false }
+        val provRow = row().apply { gravity = Gravity.CENTER_VERTICAL }
+        provStrip.addView(provRow)
+        val provTabs: List<Triple<String?, String, CockpitAiBrand?>> = listOf(
+            Triple(null, uiText("All", "Todos"), null),
+            Triple("claude", "Claude", CockpitAiBrand.CLAUDE),
+            Triple("codex", "Codex", CockpitAiBrand.OPENAI),
+            Triple("gemini", "Gemini", CockpitAiBrand.GEMINI),
+            Triple("grok", "Grok", CockpitAiBrand.XAI),
+            Triple("free", "$0", CockpitAiBrand.OPENCODE),
+        )
+        fun matchesProvTab(m: ConnectedModelOpt, tab: String?): Boolean {
+            if (tab == null) return true
+            val b = CockpitBrandIcons.resolve(m.provider, m.label)
+            return when (tab) {
+                "claude" -> b == CockpitAiBrand.CLAUDE
+                "codex" -> b == CockpitAiBrand.OPENAI
+                "gemini" -> b == CockpitAiBrand.GEMINI || b == CockpitAiBrand.ANTIGRAVITY
+                "grok" -> b == CockpitAiBrand.XAI
+                "free" -> m.free || b == CockpitAiBrand.OPENCODE || b == CockpitAiBrand.OPENROUTER
+                else -> true
+            }
+        }
+        lateinit var renderProvTabs: () -> Unit
         fun populate(query: String) {
+            lastQuery = query
             listBox.removeAllViews()
             val q = query.trim().lowercase()
-            if (q.isEmpty() || uiText("automatic", "automático").contains(q) || "auto".contains(q)) {
+            if (activeProvTab == null && (q.isEmpty() || uiText("automatic", "automático").contains(q) || "auto".contains(q))) {
                 listBox.addView(sheetOptionCard(
                     title = uiText("Automatic", "Automático"),
                     subtitle = uiText("Cockpit chooses the best connected model for your quota and task", "Cockpit elige el mejor modelo conectado según cuota y tarea"),
@@ -432,8 +536,11 @@ internal fun CockpitActivity.pickModel() {
                     dialog.dismiss()
                 }, LinearLayout.LayoutParams(-1, -2).apply { bottomMargin = dp(8) })
             }
+            var shown = 0
             for (m in connected) {
+                if (!matchesProvTab(m, activeProvTab)) continue
                 if (q.isNotEmpty() && !m.label.lowercase().contains(q) && !m.provider.lowercase().contains(q) && !(m.id?.lowercase()?.contains(q) == true)) continue
+                shown += 1
                 val isCur = selectedModelId == m.id
                 val mBrand = CockpitBrandIcons.resolve(m.provider, m.label)
                 val remStr = m.remainingPct?.let { " · $it%" }.orEmpty()
@@ -454,7 +561,54 @@ internal fun CockpitActivity.pickModel() {
                 }
                 listBox.addView(card, LinearLayout.LayoutParams(-1, -2).apply { bottomMargin = dp(6) })
             }
+            if (activeProvTab == "grok" && shown == 0) {
+                listBox.addView(sheetOptionCard(
+                    title = "Grok · xAI",
+                    subtitle = uiText("Connect Grok CLI / XAI_API_KEY on Desktop or paste xai-... in Local AI.", "Conecta Grok CLI / XAI_API_KEY en Desktop o pega xai-... en IA local."),
+                    selectedItem = false,
+                    leadingDrawable = CockpitBrandIcons.drawable(CockpitAiBrand.XAI, dp(16)),
+                ) { dialog.dismiss() }, LinearLayout.LayoutParams(-1, -2).apply { topMargin = dp(4) })
+            }
         }
+        renderProvTabs = {
+            provRow.removeAllViews()
+            for ((key, lbl, brand) in provTabs) {
+                val isOn = activeProvTab == key
+                val showText = isOn || key == null || key == "free"
+                val chip = row().apply {
+                    gravity = Gravity.CENTER_VERTICAL
+                    background = cardDrawable(
+                        if (isOn) CockpitTheme.activeBg else CockpitTheme.card,
+                        if (isOn) CockpitTheme.accent else CockpitTheme.border,
+                        99,
+                    )
+                    setPadding(dp(if (showText) 10 else 8), dp(6), dp(if (showText) 10 else 8), dp(6))
+                    contentDescription = lbl
+                    setOnClickListener {
+                        activeProvTab = key
+                        renderProvTabs()
+                        populate(lastQuery)
+                    }
+                }
+                if (brand != null) {
+                    chip.addView(
+                        android.widget.ImageView(this@pickModel).apply {
+                            setImageDrawable(CockpitBrandIcons.drawable(brand, dp(13)))
+                            scaleType = android.widget.ImageView.ScaleType.FIT_CENTER
+                        },
+                        LinearLayout.LayoutParams(dp(13), dp(13)).apply { if (showText) rightMargin = dp(5) },
+                    )
+                }
+                if (showText) {
+                    chip.addView(text(lbl, 11, if (isOn) CockpitTheme.ink else CockpitTheme.muted).apply {
+                        if (isOn) typeface = Typeface.DEFAULT_BOLD
+                    })
+                }
+                provRow.addView(chip, LinearLayout.LayoutParams(-2, -2).apply { rightMargin = dp(6) })
+            }
+        }
+        renderProvTabs()
+        body.addView(provStrip, LinearLayout.LayoutParams(-1, -2).apply { bottomMargin = dp(8) })
         if (connected.size > 6) {
             val searchRow = searchField(uiText("Filter models…", "Filtrar modelo…")) { populate(it) }
             body.addView(searchRow, LinearLayout.LayoutParams(-1, -2).apply { bottomMargin = dp(10) })
