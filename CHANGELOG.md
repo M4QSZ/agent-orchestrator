@@ -2,6 +2,10 @@
 
 All notable changes to **Cockpit (`agent-orchestrator`)** will be documented in this file.
 
+## 0.2.288 (2027-01-01)
+
+- **UI, Android & iOS:** Add Grok (xAI logo & name) across Desktop, Kotlin, and Swift.
+
 ## 0.2.287 (2027-01-01)
 
 - **UI:** Scalable provider layouts (picker 1A, accounts rail 2B, smart quota tooltip 4, onboarding banner+2x2 5).
