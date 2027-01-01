@@ -2,6 +2,10 @@
 
 All notable changes to **Cockpit (`agent-orchestrator`)** will be documented in this file.
 
+## 0.2.285 (2027-01-01)
+
+- **UI:** Default Session & performance panel to session scope and include live pending usage.
+
 ## 0.2.284 (2027-01-01)
 
 - **Persistence:** Default persistent mode to opt-in (off) and migrate legacy spaces.
