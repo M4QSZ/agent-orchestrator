@@ -2,6 +2,10 @@
 
 All notable changes to **Cockpit (`agent-orchestrator`)** will be documented in this file.
 
+## 0.2.287 (2027-01-01)
+
+- **UI:** Scalable provider layouts (picker 1A, accounts rail 2B, smart quota tooltip 4, onboarding banner+2x2 5).
+
 ## 0.2.286 (2027-01-01)
 
 - **Auto Resume:** Resume immediately on quota recovery and trim reset margin.
