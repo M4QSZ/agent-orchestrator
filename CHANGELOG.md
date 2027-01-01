@@ -2,6 +2,10 @@
 
 All notable changes to **Cockpit (`agent-orchestrator`)** will be documented in this file.
 
+## 0.2.286 (2027-01-01)
+
+- **Auto Resume:** Resume immediately on quota recovery and trim reset margin.
+
 ## 0.2.285 (2027-01-01)
 
 - **UI:** Default Session & performance panel to session scope and include live pending usage.
