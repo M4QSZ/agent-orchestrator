@@ -2,6 +2,10 @@
 
 All notable changes to **Cockpit (`agent-orchestrator`)** will be documented in this file.
 
+## 0.2.284 (2027-01-01)
+
+- **Persistence:** Default persistent mode to opt-in (off) and migrate legacy spaces.
+
 ## 0.2.283 (2027-01-01)
 
 - **Dive In:** Visual screen perception, HiDPI 4x SSAA cursor, unclipped HUD, pet dedup and chat log.
