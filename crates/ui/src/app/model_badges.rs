@@ -431,17 +431,18 @@ pub(in crate::app) fn aggregate_thread_model_breakdown(
     finalize_breakdown_summary(by_model.into_values().collect(), true)
 }
 
-pub(in crate::app) fn aggregate_session_model_breakdown(
-    events: &[accounts::UsageEvent],
+pub(in crate::app) fn aggregate_session_model_breakdown<'a>(
+    events: &'a [accounts::UsageEvent],
     session_started_utc: i64,
-    fallback_threads: &[ChatThread],
+    pending: impl IntoIterator<Item = &'a accounts::UsageEvent>,
 ) -> ModelBreakdownSummary {
     let mut by_model: HashMap<String, ModelBreakdownRow> = HashMap::new();
     let mut matched_any = false;
-    for ev in events {
-        if ev.ts_utc < session_started_utc {
-            continue;
-        }
+    let iter = events
+        .iter()
+        .filter(|ev| ev.ts_utc >= session_started_utc)
+        .chain(pending);
+    for ev in iter {
         matched_any = true;
         let (kind, model_label) = parse_model_key(&ev.model_key);
         let tok = if kind == Some(AgentKind::CodexCli) {
@@ -478,9 +479,6 @@ pub(in crate::app) fn aggregate_session_model_breakdown(
     if matched_any {
         return finalize_breakdown_summary(by_model.into_values().collect(), true);
     }
-    // Never mislabel all-time thread history as current-session usage: only use
-    // `fallback_threads` if a thread was explicitly updated at/after `session_started_utc`.
-    let _ = fallback_threads;
     ModelBreakdownSummary::default()
 }
 

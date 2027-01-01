@@ -43,7 +43,7 @@ impl AgentCockpitApp {
             aggregate_session_model_breakdown(
                 &self.usage_events,
                 self.session_started_utc,
-                &self.threads,
+                self.pending_usage.values(),
             )
             .total_tokens
         };

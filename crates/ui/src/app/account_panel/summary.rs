@@ -53,12 +53,12 @@ pub(super) fn render(
                         .children(
                             [
                                 (
-                                    BreakdownScope::ActiveChat,
-                                    crate::i18n::tr(lang, "This chat", "Este chat"),
-                                ),
-                                (
                                     BreakdownScope::CurrentSession,
                                     crate::i18n::tr(lang, "Session", "Sesión"),
+                                ),
+                                (
+                                    BreakdownScope::ActiveChat,
+                                    crate::i18n::tr(lang, "This chat", "Este chat"),
                                 ),
                             ]
                             .into_iter()

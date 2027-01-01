@@ -792,13 +792,37 @@ mod breakdown_tests {
             steered: false,
             task_category: None,
         };
-        let s = aggregate_session_model_breakdown(&[old.clone(), cur], 2_000, &[]);
+        let live = accounts::UsageEvent {
+            ts_utc: 2_600,
+            model_key: "Codex · gpt-6.3-astra".into(),
+            input: 300,
+            output: 100,
+            cache: 250,
+            thinking: 0,
+            api_cost_usd: 0.02,
+            is_free: false,
+            project: None,
+            latency_ms: 0,
+            succeeded: false,
+            undone: false,
+            steered: false,
+            task_category: None,
+        };
+        let s = aggregate_session_model_breakdown(
+            &[old.clone(), cur.clone()],
+            2_000,
+            std::iter::empty(),
+        );
         assert_eq!(s.rows.len(), 1);
         assert_eq!(s.rows[0].kind, Some(AgentKind::Antigravity));
         assert_eq!(s.rows[0].model_label, "gemini-4-neon");
         assert_eq!(s.total_tokens, 750);
 
-        let empty = aggregate_session_model_breakdown(&[old], 2_000, &[]);
+        let with_live = aggregate_session_model_breakdown(&[old.clone(), cur], 2_000, [&live]);
+        assert_eq!(with_live.rows.len(), 2);
+        assert_eq!(with_live.total_tokens, 750 + 400);
+
+        let empty = aggregate_session_model_breakdown(&[old], 2_000, std::iter::empty());
         assert!(empty.rows.is_empty());
         assert_eq!(empty.total_tokens, 0);
     }

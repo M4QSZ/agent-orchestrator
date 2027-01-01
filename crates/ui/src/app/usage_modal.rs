@@ -620,7 +620,7 @@ impl AgentCockpitApp {
             BreakdownScope::CurrentSession => aggregate_session_model_breakdown(
                 &self.usage_events,
                 self.session_started_utc,
-                &self.threads,
+                self.pending_usage.values(),
             ),
             BreakdownScope::Period => aggregate_period_model_breakdown(period_summary),
         };

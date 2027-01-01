@@ -1555,7 +1555,7 @@ impl AgentCockpitApp {
             spaces_modal_tab: SpacesModalTab::Modes,
             session_started_utc: chrono::Utc::now().timestamp(),
             usage_breakdown_scope: BreakdownScope::CurrentSession,
-            right_panel_breakdown_scope: BreakdownScope::ActiveChat,
+            right_panel_breakdown_scope: BreakdownScope::CurrentSession,
             peer_stats: Vec::new(),
             telemetry_events: Vec::new(),
             eval_cases: Vec::new(),
