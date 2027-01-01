@@ -71,6 +71,7 @@ mod assistant_bot_modal;
 mod desktop_pet;
 mod attachments_diff;
 mod autocomplete;
+mod auto_resume_quota;
 mod bridges_actions;
 mod bug_modal;
 mod incident_inbox;

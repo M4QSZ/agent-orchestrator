@@ -1,4 +1,5 @@
 //! Conmutación automática por límite de cuota, reanudación programada y temporizadores.
+// cockpit-size: Hot-failover routing, auto-resume dispatch, and long-run watchdog timers share thread recovery state.
 
 use super::*;
 
@@ -345,6 +346,7 @@ impl AgentCockpitApp {
             .cloned()
             .unwrap_or_else(|| self.current_model());
         let kind = model.kind;
+        self.engine_fail_cooldowns[kind_slot(kind)] = None;
         self.dispatch_turn_in_thread(
             Some(thread_id),
             prompt,
@@ -397,6 +399,7 @@ impl AgentCockpitApp {
             return;
         }
         let kind = model.kind;
+        self.engine_fail_cooldowns[kind_slot(kind)] = None;
         self.dispatch_turn_in_thread(
             Some(thread_id),
             prompt,

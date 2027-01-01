@@ -4,6 +4,9 @@ use chrono::{DateTime, Datelike as _, Local, NaiveDate, NaiveDateTime, NaiveTime
 
 use crate::accounts::PlanQuotaWindow;
 
+/// Margen mínimo (segundos) tras el timestamp de reinicio para evitar rebotar en el segundo 0.
+pub const RATE_LIMIT_RESUME_MARGIN_SECS: i64 = 5;
+
 fn parse_duration_secs_after(text: &str) -> Option<i64> {
     let lower = text.to_ascii_lowercase();
     let markers = [
@@ -195,7 +198,7 @@ fn parse_try_again_at_utc(text: &str, now_local: DateTime<Local>) -> Option<i64>
     Some(local_dt.with_timezone(&Utc).timestamp())
 }
 
-/// Extrae una marca explícita de reinicio de cuota (sin aplicar el fallback genérico de 65s).
+/// Extrae una marca explícita de reinicio de cuota (sin aplicar el fallback genérico).
 pub fn parse_explicit_rate_limit_reset_utc_at(
     err_text: &str,
     windows: &[PlanQuotaWindow],
@@ -207,8 +210,11 @@ pub fn parse_explicit_rate_limit_reset_utc_at(
     }
 
     if let Some(secs) = parse_duration_secs_after(err_text) {
-        let target = now_utc.timestamp() + secs + 60;
-        return Some((target, format!("Reinicio en {secs}s + 60s margen")));
+        let target = now_utc.timestamp() + secs + RATE_LIMIT_RESUME_MARGIN_SECS;
+        return Some((
+            target,
+            format!("Reinicio en {secs}s + {RATE_LIMIT_RESUME_MARGIN_SECS}s margen"),
+        ));
     }
 
     // Buscar timestamps ISO RFC3339 embebidos en el JSON de error de la API.
@@ -220,17 +226,26 @@ pub fn parse_explicit_rate_limit_reset_utc_at(
         {
             let ts = dt.with_timezone(&Utc).timestamp();
             if ts >= now_utc.timestamp() && ts <= now_utc.timestamp() + 86_400 * 10 {
-                return Some((ts + 60, "Reinicio exacto + 60s".into()));
+                return Some((
+                    ts + RATE_LIMIT_RESUME_MARGIN_SECS,
+                    format!("Reinicio exacto + {RATE_LIMIT_RESUME_MARGIN_SECS}s"),
+                ));
             }
         }
     }
 
     let now_local = now_utc.with_timezone(&Local);
     if let Some(ts) = parse_try_again_at_utc(err_text, now_local) {
-        return Some((ts + 60, "Reinicio programado + 60s".into()));
+        return Some((
+            ts + RATE_LIMIT_RESUME_MARGIN_SECS,
+            format!("Reinicio programado + {RATE_LIMIT_RESUME_MARGIN_SECS}s"),
+        ));
     }
     if let Some(ts) = parse_clock_reset_utc(err_text, now_local) {
-        return Some((ts + 60, "Reinicio horario + 60s".into()));
+        return Some((
+            ts + RATE_LIMIT_RESUME_MARGIN_SECS,
+            format!("Reinicio horario + {RATE_LIMIT_RESUME_MARGIN_SECS}s"),
+        ));
     }
 
     for w in windows {
@@ -238,7 +253,10 @@ pub fn parse_explicit_rate_limit_reset_utc_at(
             && let Some(lbl) = w.reset_label.as_deref()
             && let Some(ts) = parse_ddmm_hhmm_utc(lbl, now_local)
         {
-            return Some((ts + 60, format!("{} ({lbl}) + 60s", w.label)));
+            return Some((
+                ts + RATE_LIMIT_RESUME_MARGIN_SECS,
+                format!("{} ({lbl}) + {RATE_LIMIT_RESUME_MARGIN_SECS}s", w.label),
+            ));
         }
     }
 
@@ -254,7 +272,7 @@ pub fn parse_explicit_rate_limit_reset_utc(
 }
 
 /// Detecta un límite temporal recuperable de cuota/rate-limit y devuelve el timestamp UTC
-/// de reanudación (`hora_de_reinicio + 60s` de margen) junto con una etiqueta legible.
+/// de reanudación (`hora_de_reinicio + RATE_LIMIT_RESUME_MARGIN_SECS`) junto con una etiqueta legible.
 pub fn parse_rate_limit_resume_utc_at(
     err_text: &str,
     windows: &[PlanQuotaWindow],
@@ -268,10 +286,10 @@ pub fn parse_rate_limit_resume_utc_at(
         return Some(found);
     }
 
-    // Límite transitorio RPM/TPM/429 sin marca explícita: esperar 1m05s.
+    // Límite transitorio RPM/TPM/429 sin marca explícita: esperar 30s.
     Some((
-        now_utc.timestamp() + 65,
-        "Espera segura de 1m05s por límite".into(),
+        now_utc.timestamp() + 30,
+        "Espera segura de 30s por límite".into(),
     ))
 }
 
@@ -302,7 +320,7 @@ mod rate_limit_tests {
             .unwrap()
             .with_timezone(&Utc)
             .timestamp()
-            + 60;
+            + RATE_LIMIT_RESUME_MARGIN_SECS;
         assert_eq!(ts, expected);
     }
 }

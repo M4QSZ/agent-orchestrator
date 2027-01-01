@@ -1,4 +1,5 @@
 //! Acciones de cuentas, telemetría de cuotas en vivo, VPN y registro de diagnósticos.
+// cockpit-size: Account login flows, telemetry refresh, and VPN/profile actions share AgentCockpitApp state transitions.
 
 use super::*;
 
@@ -307,13 +308,28 @@ impl AgentCockpitApp {
             let (telemetry, gh, pstats) = task.await;
             let _ = weak_self.update(cx, |this, cx| {
                 this.accounts_refresh_in_flight = false;
+                let kinds = [
+                    AgentKind::ClaudeCode,
+                    AgentKind::CodexCli,
+                    AgentKind::Antigravity,
+                    AgentKind::OpenCode,
+                ];
                 for (slot, next) in telemetry.into_iter().enumerate() {
                     if let Some(next) = next
                         && this.last_accounts_refresh_at[slot] == refresh_at[slot]
                     {
+                        let kind = kinds[slot];
                         let previous = this.account_telemetry[slot].take();
-                        this.account_telemetry[slot] =
-                            Some(Self::merge_account_telemetry(previous, next));
+                        let prev_for_wake = this
+                            .has_waiting_auto_resume_for(kind)
+                            .then(|| previous.clone())
+                            .flatten();
+                        let merged = Self::merge_account_telemetry(previous, next);
+                        let fresh_for_wake = prev_for_wake.is_some().then(|| merged.clone());
+                        this.account_telemetry[slot] = Some(merged);
+                        if let (Some(prev), Some(fresh)) = (prev_for_wake, fresh_for_wake) {
+                            this.wake_auto_resume_on_quota_recovery(kind, Some(&prev), &fresh, cx);
+                        }
                     }
                 }
                 this.github_user = gh;
@@ -380,6 +396,9 @@ impl AgentCockpitApp {
                 if this.last_accounts_refresh_at[slot] != Some(refresh_at) {
                     return;
                 }
+                let prev_for_wake = (!clear_prev && this.has_waiting_auto_resume_for(kind))
+                    .then(|| this.account_telemetry[slot].clone())
+                    .flatten();
                 if clear_prev {
                     this.account_telemetry[slot] = None;
                 }
@@ -420,7 +439,11 @@ impl AgentCockpitApp {
                     };
                     this.account_notice = Some(status_line);
                 }
+                let fresh_for_wake = prev_for_wake.is_some().then(|| merged.clone());
                 this.account_telemetry[slot] = Some(merged);
+                if let (Some(prev), Some(fresh)) = (prev_for_wake, fresh_for_wake) {
+                    this.wake_auto_resume_on_quota_recovery(kind, Some(&prev), &fresh, cx);
+                }
                 if completes_action {
                     this.account_busy = None;
                 }

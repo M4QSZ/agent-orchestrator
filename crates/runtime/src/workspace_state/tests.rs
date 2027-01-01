@@ -16,7 +16,7 @@ fn computes_exact_resume_timestamps_with_one_minute_margin() {
         now,
     )
     .unwrap();
-    assert_eq!(ts, now.timestamp() + 24 + 60);
+    assert_eq!(ts, now.timestamp() + 24 + RATE_LIMIT_RESUME_MARGIN_SECS);
 
     let (ts2, _) = parse_rate_limit_resume_utc_at(
         "Rate limit exceeded, resets_at: \"2026-11-17T16:10:00Z\"",
@@ -28,7 +28,7 @@ fn computes_exact_resume_timestamps_with_one_minute_margin() {
         .with_ymd_and_hms(2026, 11, 17, 16, 10, 0)
         .unwrap()
         .timestamp()
-        + 60;
+        + RATE_LIMIT_RESUME_MARGIN_SECS;
     assert_eq!(ts2, exp);
 
     assert!(parse_rate_limit_resume_utc_at(

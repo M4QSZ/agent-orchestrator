@@ -55,8 +55,9 @@ pub use mirrors::{
     load_all_peer_mirrors_in, load_peer_mirror_in, merge_workspace_threads, save_peer_mirror_in,
 };
 pub use rate_limit::{
-    parse_explicit_rate_limit_reset_utc, parse_explicit_rate_limit_reset_utc_at,
-    parse_rate_limit_resume_utc, parse_rate_limit_resume_utc_at,
+    RATE_LIMIT_RESUME_MARGIN_SECS, parse_explicit_rate_limit_reset_utc,
+    parse_explicit_rate_limit_reset_utc_at, parse_rate_limit_resume_utc,
+    parse_rate_limit_resume_utc_at,
 };
 pub use recovery::{recover_cli_threads, recover_cli_threads_in};
 pub use split_store::{

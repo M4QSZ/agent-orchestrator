@@ -128,9 +128,15 @@ pub(in crate::app) fn spawn_app_background_tasks(
             loop {
                 let hidden_now = crate::tray::is_hidden_in_tray();
                 let agy_active = accounts::agy_login_status().phase.is_active();
-                let (unfocused_idle_now, has_running_now, live_subagent_view) = weak_self
+                let (unfocused_idle_now, has_running_now, live_subagent_view, imminent_auto_resume) = weak_self
                     .read_with(cx, |this, _| {
+                        let now_ts = chrono::Utc::now().timestamp();
                         let running = this.threads.iter().any(|t| t.active_run_id.is_some());
+                        let imminent_resume = this.threads.iter().any(|t| {
+                            !t.is_trashed()
+                                && !t.is_running()
+                                && t.auto_resume_at.is_some_and(|ts| ts <= now_ts + 30)
+                        });
                         let viewing_running_sub = this.right_panel_open
                             && this.subagent_view.as_deref().is_some_and(|rid| {
                                 this.delegated
@@ -144,11 +150,13 @@ pub(in crate::app) fn spawn_app_background_tasks(
                                             )
                                     })
                             });
-                        (!this.window_active && !running, running, viewing_running_sub)
+                        (!this.window_active && !running, running, viewing_running_sub, imminent_resume)
                     })
-                    .unwrap_or((false, false, false));
+                    .unwrap_or((false, false, false, false));
                 let delay = if agy_active {
                     std::time::Duration::from_millis(1200)
+                } else if imminent_auto_resume {
+                    std::time::Duration::from_secs(2)
                 } else if hidden_now && !has_running_now {
                     std::time::Duration::from_secs(20)
                 } else if unfocused_idle_now {
@@ -462,10 +470,15 @@ pub(in crate::app) fn spawn_app_background_tasks(
                     || has_running_threads
                     || has_imminent_timer
                     || active_procs.as_ref().is_some_and(|p| !p.is_empty());
-                let should_refresh_quotas = !crate::showcase_mode() && !bg_throttled
+                let should_refresh_quotas = !crate::showcase_mode()
+                    && !bg_throttled
                     && wants_quota_tick
                     && last_quota_refresh.elapsed() >= std::time::Duration::from_secs(60);
-                if should_refresh_quotas {
+                let should_poll_resume_quotas = !crate::showcase_mode()
+                    && has_auto_resume
+                    && !should_refresh_quotas
+                    && last_quota_refresh.elapsed() >= std::time::Duration::from_secs(60);
+                if should_refresh_quotas || should_poll_resume_quotas {
                     last_quota_refresh = std::time::Instant::now();
                 }
                 let should_refresh_models = !crate::showcase_mode()
@@ -496,6 +509,8 @@ pub(in crate::app) fn spawn_app_background_tasks(
                     .update(cx, |this, cx| {
                         if should_refresh_quotas {
                             this.refresh_all_accounts_telemetry(cx);
+                        } else if should_poll_resume_quotas {
+                            this.refresh_waiting_auto_resume_quotas(cx);
                         }
                         if should_refresh_models {
                             this.sync_discovered_models_async(cx);
