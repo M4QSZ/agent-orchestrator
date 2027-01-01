@@ -2,6 +2,10 @@
 
 All notable changes to **Cockpit (`agent-orchestrator`)** will be documented in this file.
 
+## 0.2.283 (2027-01-01)
+
+- **Dive In:** Visual screen perception, HiDPI 4x SSAA cursor, unclipped HUD, pet dedup and chat log.
+
 ## 0.2.282 (2026-12-31)
 
 - **Dive In:** Instant live-steer routing, zero duplicate launches, fast probes and Skydive cursor.
