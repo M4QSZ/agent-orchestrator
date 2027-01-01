@@ -414,3 +414,29 @@ fn sidebar_eq_bars_keep_phase_and_freeze_when_paused() {
     assert_eq!(eq_waves(0.3, false)[0], 1.0);
     assert_eq!(eq_waves(99.0, true), [0.45, 0.85, 0.60]);
 }
+
+#[test]
+fn tooltip_smart_filter_keeps_active_and_connected_and_collapses_signed_out() {
+    use super::tooltip::partition_tooltip_slots;
+    use orchestrator_core::AgentKind;
+    use orchestrator_runtime::accounts::AccountTelemetry;
+
+    let mut connected = AccountTelemetry::default();
+    connected.logged_in = true;
+    let signed_out = AccountTelemetry::default();
+
+    let telemetry = [
+        Some(connected.clone()), // 0: Claude
+        Some(signed_out.clone()), // 1: Codex
+        Some(connected), // 2: Antigravity
+        Some(signed_out), // 3: OpenCode
+    ];
+    let (visible, collapsed) = partition_tooltip_slots(&telemetry, Some(AgentKind::CodexCli));
+    assert_eq!(visible, vec![1, 0, 2], "active Codex + connected Claude & Antigravity");
+    assert_eq!(collapsed, vec!["OpenCode"]);
+
+    let all_off: [Option<AccountTelemetry>; 4] = [None, None, None, None];
+    let (vis_all, col_none) = partition_tooltip_slots(&all_off, None);
+    assert_eq!(vis_all, vec![0, 1, 2, 3], "never empty when all signed out");
+    assert!(col_none.is_empty());
+}

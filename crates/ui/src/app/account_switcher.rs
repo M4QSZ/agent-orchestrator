@@ -101,67 +101,43 @@ impl AgentCockpitApp {
             .as_ref()
             .is_some_and(|s| s.phase.is_active());
 
-        v_flex()
+        let engine_list = [
+            AgentKind::ClaudeCode,
+            AgentKind::CodexCli,
+            AgentKind::Antigravity,
+            AgentKind::OpenCode,
+        ];
+        let engine_label = |k: AgentKind| -> &'static str {
+            if self.simple_mode {
+                match k {
+                    AgentKind::ClaudeCode => "Claude",
+                    AgentKind::CodexCli => "ChatGPT",
+                    AgentKind::Antigravity => "Gemini",
+                    AgentKind::OpenCode => crate::i18n::t("Free", "Gratis"),
+                }
+            } else if compact {
+                kind_short(k)
+            } else {
+                k.display_name()
+            }
+        };
+        let engine_icon = |k: AgentKind| -> gpui::AnyElement {
+            if self.simple_mode && k == AgentKind::Antigravity {
+                crate::usage_ring::provider_mark_by_slug("gemini", kind_accent(k, is_dark), 14.)
+            } else if self.simple_mode && k == AgentKind::OpenCode {
+                Icon::new(LucideIconName::Sparkles)
+                    .size(ui_px(13.))
+                    .text_color(gpui::rgb_to_hsla(theme_pal.ok))
+                    .into_any_element()
+            } else {
+                crate::usage_ring::provider_mark(k, kind_accent(k, is_dark), 14.)
+            }
+        };
+
+        let detail_col = v_flex()
+            .flex_1()
+            .min_w_0()
             .gap(if compact { ui_px(8.) } else { ui_px(12.) })
-            .child(
-                settings_segmented_shell(is_dark)
-                    .w_full()
-                    .flex_wrap()
-                    .children(
-                        [
-                            AgentKind::ClaudeCode,
-                            AgentKind::CodexCli,
-                            AgentKind::Antigravity,
-                            AgentKind::OpenCode,
-                        ]
-                        .into_iter()
-                        .enumerate()
-                        .map(|(ix, k)| {
-                            let active = k == kind;
-                            let tip = self.exact_engine_hover_summary(k);
-                            let lbl = if self.simple_mode {
-                                match k {
-                                    AgentKind::ClaudeCode => "Claude",
-                                    AgentKind::CodexCli => "ChatGPT",
-                                    AgentKind::Antigravity => "Gemini",
-                                    AgentKind::OpenCode => crate::i18n::t("Free", "Gratis"),
-                                }
-                            } else if compact {
-                                kind_short(k)
-                            } else {
-                                k.display_name()
-                            };
-                            settings_segment((prefix, ix), active, lbl, is_dark, fg, muted)
-                                .when(!compact, |d| d.flex_1().min_w(ui_px(110.)))
-                                .when(compact, |d| d.text_size(ui_px(11.)).px_2())
-                                .tooltip(move |w, cx| make_wrapped_tooltip(tip.clone(), w, cx))
-                                .on_click(cx.listener(move |this, _, _, cx| {
-                                    this.account_tab = k;
-                                    this.account_notice = None;
-                                    cx.notify();
-                                }))
-                                .child(if self.simple_mode && k == AgentKind::Antigravity {
-                                    crate::usage_ring::provider_mark_by_slug(
-                                        "gemini",
-                                        kind_accent(k, is_dark),
-                                        14.,
-                                    )
-                                } else if self.simple_mode && k == AgentKind::OpenCode {
-                                    Icon::new(LucideIconName::Sparkles)
-                                        .size(ui_px(13.))
-                                        .text_color(gpui::rgb_to_hsla(theme_pal.ok))
-                                        .into_any_element()
-                                } else {
-                                    crate::usage_ring::provider_mark(
-                                        k,
-                                        kind_accent(k, is_dark),
-                                        14.,
-                                    )
-                                })
-                                .child(lbl)
-                        }),
-                    ),
-            )
             .child(
                 h_flex()
                     .p(if compact { ui_px(9.) } else { ui_px(12.) })
@@ -584,7 +560,107 @@ impl AgentCockpitApp {
             )
             .when_some(self.account_notice.clone(), |card, msg| {
                 card.child(div().text_size(ui_px(10.)).text_color(muted).child(msg))
-            })
+            });
+
+        if compact {
+            return v_flex()
+                .gap(ui_px(8.))
+                .child(
+                    settings_segmented_shell(is_dark)
+                        .w_full()
+                        .flex_wrap()
+                        .children(engine_list.into_iter().enumerate().map(|(ix, k)| {
+                            let active = k == kind;
+                            let tip = self.exact_engine_hover_summary(k);
+                            let lbl = engine_label(k);
+                            settings_segment((prefix, ix), active, lbl, is_dark, fg, muted)
+                                .text_size(ui_px(11.))
+                                .px_2()
+                                .tooltip(move |w, cx| make_wrapped_tooltip(tip.clone(), w, cx))
+                                .on_click(cx.listener(move |this, _, _, cx| {
+                                    this.account_tab = k;
+                                    this.account_notice = None;
+                                    cx.notify();
+                                }))
+                                .child(engine_icon(k))
+                                .child(lbl)
+                        })),
+                )
+                .child(detail_col)
+                .into_any_element();
+        }
+
+        // Option B: Scalable vertical rail (left) + detail pane (right)
+        let rail = v_flex()
+            .w(ui_px(164.))
+            .flex_shrink_0()
+            .p_1()
+            .gap_0p5()
+            .rounded(crate::theme::radius::surface())
+            .when(!cfg!(target_os = "windows"), |d| d.rounded_smoothing_ios())
+            .map(|g| settings_section(g, surface, pal.hairline))
+            .children(engine_list.into_iter().enumerate().map(|(ix, k)| {
+                let active = k == kind;
+                let tip = self.exact_engine_hover_summary(k);
+                let lbl = engine_label(k);
+                let connected = self.account_telemetry[kind_slot(k)]
+                    .as_ref()
+                    .is_some_and(|t| t.logged_in);
+                let dot_col = if connected {
+                    theme_pal.ok
+                } else {
+                    theme_pal.warn
+                };
+                h_flex()
+                    .id((prefix, ix))
+                    .w_full()
+                    .px_2p5()
+                    .py(ui_px(7.))
+                    .rounded(crate::theme::radius::control())
+                    .items_center()
+                    .justify_between()
+                    .gap_2()
+                    .cursor_pointer()
+                    .when(active, |d| d.bg(seg_active_bg))
+                    .when(!active, |d| d.hover(move |s| s.bg(seg_hover_bg)))
+                    .tooltip(move |w, cx| make_wrapped_tooltip(tip.clone(), w, cx))
+                    .on_click(cx.listener(move |this, _, _, cx| {
+                        this.account_tab = k;
+                        this.account_notice = None;
+                        cx.notify();
+                    }))
+                    .child(
+                        h_flex()
+                            .flex_1()
+                            .min_w_0()
+                            .items_center()
+                            .gap_2()
+                            .child(engine_icon(k))
+                            .child(
+                                div()
+                                    .flex_1()
+                                    .min_w_0()
+                                    .truncate()
+                                    .text_xs()
+                                    .font_weight(if active {
+                                        gpui::FontWeight::SEMIBOLD
+                                    } else {
+                                        gpui::FontWeight::MEDIUM
+                                    })
+                                    .text_color(if active { fg } else { muted })
+                                    .child(lbl),
+                            ),
+                    )
+                    .child(status_dot(dot_col))
+            }));
+
+        h_flex()
+            .w_full()
+            .items_start()
+            .gap_3()
+            .child(rail)
+            .child(detail_col)
+            .into_any_element()
     }
 
     pub(in crate::app) fn render_engine_login_assistant(

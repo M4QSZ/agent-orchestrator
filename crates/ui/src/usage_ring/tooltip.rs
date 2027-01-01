@@ -26,6 +26,32 @@ pub(super) fn ordered_provider_slots(active_kind: Option<AgentKind>) -> [usize; 
     slots
 }
 
+/// Option 4 smart filter: keep active + connected providers expanded, collapse disconnected ones into a 1-line summary.
+pub(super) fn partition_tooltip_slots(
+    telemetry: &[Option<AccountTelemetry>; 4],
+    active_kind: Option<AgentKind>,
+) -> (Vec<usize>, Vec<&'static str>) {
+    let ordered = ordered_provider_slots(active_kind);
+    let mut visible = Vec::with_capacity(ordered.len());
+    let mut disconnected = Vec::new();
+    for slot in ordered {
+        let (kind, name) = PROVIDER_META[slot];
+        let is_active = active_kind == Some(kind);
+        let is_connected = telemetry[slot]
+            .as_ref()
+            .is_some_and(|t| t.logged_in || !t.windows.is_empty());
+        if is_active || is_connected {
+            visible.push(slot);
+        } else {
+            disconnected.push(name);
+        }
+    }
+    if visible.is_empty() {
+        return (ordered.to_vec(), Vec::new());
+    }
+    (visible, disconnected)
+}
+
 pub(super) fn ordered_windows_for_provider<'a>(
     kind: AgentKind,
     windows: &'a [PlanQuotaWindow],
@@ -114,7 +140,8 @@ pub fn tooltip(
         let track_bg = pal.row_active;
         let pill_bg = pal.pill_bg;
         let pill_active_bg = pal.pill_active_bg;
-        let ordered_slots = ordered_provider_slots(active_kind);
+        let (visible_slots, disconnected_names) =
+            partition_tooltip_slots(&telemetry, active_kind);
 
         v_flex()
             .w(ui_px(340.))
@@ -152,7 +179,7 @@ pub fn tooltip(
                             .child(crate::i18n::t("Click to see usage", "Clic → Usos")),
                     ),
             )
-            .children(ordered_slots.into_iter().map(|slot| {
+            .children(visible_slots.into_iter().map(|slot| {
                 let (kind, name) = PROVIDER_META[slot];
                 let color = crate::catalog::kind_accent(kind, is_dark);
                 let is_active = active_kind == Some(kind);
@@ -294,6 +321,22 @@ pub fn tooltip(
                             )
                     }))
             }))
+            .when(!disconnected_names.is_empty(), |col| {
+                let count = disconnected_names.len();
+                let joined = disconnected_names.join(", ");
+                col.child(
+                    div()
+                        .pt_1p5()
+                        .border_t_1()
+                        .border_color(border)
+                        .text_size(ui_px(10.5))
+                        .text_color(muted)
+                        .child(crate::i18n::format_text!(
+                            "+{count} signed out ({joined})",
+                            "+{count} sin sesión ({joined})"
+                        )),
+                )
+            })
     })
     .rounded(crate::theme::radius::surface())
     .when(!cfg!(target_os = "windows"), |d| d.rounded_smoothing_ios())

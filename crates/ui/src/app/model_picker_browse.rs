@@ -1,3 +1,4 @@
+// cockpit-size: Etapa 2 del selector de modelos unifica búsqueda, filtros por proveedor y secciones del catálogo en una sola vista.
 //! Etapa 2 del selector avanzado de modelos: buscador, pestañas por proveedor y catálogo.
 
 use crate::readability::ui_px;
@@ -334,14 +335,22 @@ pub(in crate::app) fn render_model_picker_stage2<V: 'static>(
                             ),
                     )
                     .child(
-                        // Flat borderless provider filter chips (zero nested box chrome)
+                        // Flat borderless provider filter chips (Option A: icon-only inactive + active/All/$0 expanded)
                         h_flex()
                             .w_full()
                             .px_0p5()
                             .items_center()
+                            .justify_between()
                             .gap(ui_px(3.))
                             .children(provider_tabs.into_iter().enumerate().map(|(pi, (pkey, plabel, pslug, pdot))| {
                                 let is_on = active_provider == pkey;
+                                let keep_text = pkey.is_none() || pkey == Some("free");
+                                let show_label = is_on || keep_text;
+                                let chip_label = if pkey == Some("free") && !is_on {
+                                    "$0"
+                                } else {
+                                    plabel
+                                };
                                 let vp = view.clone();
                                 let icon_col = pdot.unwrap_or(pal.fg);
                                 let tab_bg: gpui::Hsla = if is_on {
@@ -359,7 +368,9 @@ pub(in crate::app) fn render_model_picker_stage2<V: 'static>(
                                 };
                                 h_flex()
                                     .id(("model-prov-tab", pi))
-                                    .flex_1()
+                                    .flex_shrink_0()
+                                    .min_w(ui_px(30.))
+                                    .px(if show_label { ui_px(10.) } else { ui_px(8.) })
                                     .py(ui_px(4.5))
                                     .rounded_full()
                                     .border_1()
@@ -370,6 +381,9 @@ pub(in crate::app) fn render_model_picker_stage2<V: 'static>(
                                     .gap_1()
                                     .cursor_pointer()
                                     .when(!is_on, |d| d.hover(move |s| s.bg(hover_bg)))
+                                    .when(!show_label, |d| {
+                                        d.tooltip(move |w, cx| make_wrapped_tooltip(plabel.into(), w, cx))
+                                    })
                                     .on_click(pop_cx.listener(move |_, _, _, cx| {
                                         vp.update(cx, |this, cx| {
                                             this.model_provider_tab = pkey;
@@ -387,18 +401,20 @@ pub(in crate::app) fn render_model_picker_stage2<V: 'static>(
                                         };
                                         tab.child(mark)
                                     })
-                                    .child(
-                                        div()
-                                            .text_size(ui_px(10.5))
-                                            .line_height(ui_px(14.))
-                                            .font_weight(if is_on {
-                                                gpui::FontWeight::SEMIBOLD
-                                            } else {
-                                                gpui::FontWeight::MEDIUM
-                                            })
-                                            .text_color(if is_on { fg } else { muted })
-                                            .child(plabel),
-                                    )
+                                    .when(show_label, |tab| {
+                                        tab.child(
+                                            div()
+                                                .text_size(ui_px(10.5))
+                                                .line_height(ui_px(14.))
+                                                .font_weight(if is_on {
+                                                    gpui::FontWeight::SEMIBOLD
+                                                } else {
+                                                    gpui::FontWeight::MEDIUM
+                                                })
+                                                .text_color(if is_on { fg } else { muted })
+                                                .child(chip_label),
+                                        )
+                                    })
                             })),
                     )
                     .when_some(model_notice, |col, notice| {

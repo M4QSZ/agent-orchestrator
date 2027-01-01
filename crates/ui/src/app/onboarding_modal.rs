@@ -1,3 +1,4 @@
+// cockpit-size: Modal de bienvenida acopla selección de modo, banner gratis, grid de motores y extras con estado compartido.
 //! Modal de bienvenida inicial sobrio y minimalista para elegir modo y conectar motores en 1 clic.
 
 use crate::readability::ui_px;
@@ -245,127 +246,255 @@ impl AgentCockpitApp {
                                 )
                             }),
                     )
-                    .child(
-                        v_flex()
-                            .rounded(crate::theme::radius::surface()).when(!cfg!(target_os = "windows"), |d| d.rounded_smoothing_ios())
+                    // Option 5: Top Free ($0) banner + symmetric 2-column grid for subscription engines
+                    .child({
+                        let (free_label, free_desc, free_btn, free_kind, free_zero) = engines[0];
+                        let ready = self.account_telemetry[kind_slot(free_kind)]
+                            .as_ref()
+                            .is_some_and(|t| t.logged_in);
+                        let is_busy = connecting_kind == Some(free_kind);
+                        let installed = self.detected_clis.map(|v| v[kind_slot(free_kind)]);
+                        let ok_col = theme_pal.ok;
+                        let dot_col = if ready { ok_col } else { rgba(0x71717a99) };
+                        let banner_bg = gpui::rgb_to_hsla(gpui::Rgba {
+                            alpha: if is_dark { 0.10 } else { 0.08 },
+                            ..ok_col
+                        });
+                        let banner_border = gpui::rgb_to_hsla(gpui::Rgba {
+                            alpha: if is_dark { 0.34 } else { 0.38 },
+                            ..ok_col
+                        });
+                        h_flex()
+                            .w_full()
+                            .justify_between()
+                            .items_center()
+                            .gap_3()
+                            .px_3p5()
+                            .py_2p5()
+                            .rounded(crate::theme::radius::surface())
+                            .when(!cfg!(target_os = "windows"), |d| d.rounded_smoothing_ios())
                             .border_1()
-                            .border_color(pal.hairline)
-                            .bg(surface)
-                            .overflow_hidden()
-                            .children(engines.into_iter().enumerate().map(|(ix, (label, desc, btn_label, kind, free_zero))| {
-                                let ready = self.account_telemetry[kind_slot(kind)]
-                                    .as_ref()
-                                    .is_some_and(|t| t.logged_in);
-                                let is_busy = connecting_kind == Some(kind);
-                                let installed = self.detected_clis.map(|v| v[kind_slot(kind)]);
-                                let brand = crate::usage_ring::brand_accent_for_model(kind, "", is_dark);
-                                let dot_col = if ready { theme_pal.ok } else { rgba(0x71717a99) };
-                                let icon_el = match kind {
-                                    AgentKind::Antigravity => {
-                                        crate::usage_ring::provider_mark_by_slug("gemini", brand, 17.0)
-                                    }
-                                    AgentKind::OpenCode if simple => {
-                                        Icon::new(LucideIconName::Sparkles)
-                                            .size(ui_px(15.5))
-                                            .text_color(gpui::rgb_to_hsla(theme_pal.ok))
-                                            .into_any_element()
-                                    }
-                                    _ => crate::usage_ring::provider_mark_for_model(kind, "", brand, 17.0),
-                                };
+                            .border_color(banner_border)
+                            .bg(banner_bg)
+                            .child(
                                 h_flex()
-                                    .justify_between()
+                                    .flex_1()
+                                    .min_w_0()
                                     .items_center()
-                                    .gap_3()
-                                    .px_3p5()
-                                    .py_2p5()
-                                    .when(ix > 0, |row| row.border_t_1().border_color(pal.hairline))
+                                    .gap_2p5()
                                     .child(
-                                        h_flex()
-                                            .flex_1()
-                                            .min_w_0()
+                                        div()
+                                            .size(ui_px(28.))
+                                            .rounded(crate::theme::radius::control())
+                                            .bg(pal.pill_bg)
+                                            .border_1()
+                                            .border_color(banner_border)
+                                            .flex_shrink_0()
+                                            .flex()
                                             .items_center()
-                                            .gap_2p5()
+                                            .justify_center()
                                             .child(
-                                                div()
-                                                    .size(ui_px(28.))
-                                                    .rounded(crate::theme::radius::control())
-                                                    .bg(pal.pill_bg)
-                                                    .border_1()
-                                                    .border_color(pal.hairline)
-                                                    .flex_shrink_0()
-                                                    .flex()
-                                                    .items_center()
-                                                    .justify_center()
-                                                    .child(icon_el),
-                                            )
-                                            .child(
-                                                v_flex()
-                                                    .flex_1()
-                                                    .min_w_0()
-                                                    .gap_0p5()
-                                                    .child(
-                                                        h_flex()
-                                                            .items_center()
-                                                            .gap_1p5()
-                                                            .child(
-                                                                div()
-                                                                    .text_xs()
-                                                                    .font_weight(gpui::FontWeight::SEMIBOLD)
-                                                                    .text_color(fg)
-                                                                    .child(label),
-                                                            )
-                                                            .child(status_dot(dot_col))
-                                                            .when(ready, |r| {
-                                                                r.child(
-                                                                    div()
-                                                                        .text_size(ui_px(10.5))
-                                                                        .text_color(gpui::rgb_to_hsla(theme_pal.ok))
-                                                                        .child(crate::i18n::t("Ready", "Listo")),
-                                                                )
-                                                            })
-                                                            .when(!any_ready && free_zero && !ready, |r| {
-                                                                r.child(menu_pill_badge(crate::i18n::t("Easiest", "Más fácil"), true, false, is_dark, fg, muted))
-                                                            }),
-                                                    )
-                                                    .child(
-                                                        div()
-                                                            .text_size(ui_px(11.))
-                                                            .text_color(muted)
-                                                            .truncate()
-                                                            .child(match (ready, installed) {
-                                                                (false, Some(true)) => crate::i18n::t("CLI detected. Activate to connect.", "CLI detectada. Actívala para conectar."),
-                                                                (false, Some(false)) if kind == AgentKind::Antigravity => crate::i18n::t("Install Google CLI, then sign in", "Instala la CLI de Google e inicia sesión"),
-                                                                (false, Some(false)) if cfg!(target_os = "macos") => crate::i18n::t("Installs Homebrew and Node if needed", "Instala Homebrew y Node si faltan"),
-                                                                (false, Some(false)) => crate::i18n::t("Installs Node and the CLI if needed", "Instala Node y la CLI si faltan"),
-                                                                _ => desc,
-                                                            }),
-                                                    ),
+                                                Icon::new(LucideIconName::Sparkles)
+                                                    .size(ui_px(15.5))
+                                                    .text_color(gpui::rgb_to_hsla(ok_col)),
                                             ),
                                     )
                                     .child(
-                                        Button::new(("onboard-connect-engine", ix))
-                                            .xsmall()
-                                            .rounded_full()
-                                            .disabled(connecting_kind.is_some())
-                                            .loading(is_busy)
-                                            .when(!ready && free_zero && !any_ready, |b| b.primary())
-                                            .when(!ready && !(free_zero && !any_ready), |b| b.outline())
-                                            .when(ready, |b| b.ghost())
-                                            .label(if is_busy {
-                                                crate::i18n::t("Preparing…", "Preparando…")
-                                            } else if ready {
-                                                crate::i18n::t("Reconnect", "Reconectar")
-                                            } else {
-                                                match installed {
-                                                    Some(true) => crate::i18n::t("Activate CLI", "Activar CLI"),
-                                                    Some(false) => crate::i18n::t("Install & connect", "Instalar y conectar"),
-                                                    None => btn_label,
-                                                }
-                                            })
-                                            .on_click(cx.listener(move |this, _, _, cx| {
-                                                this.start_onboarding_engine_connect(kind, free_zero, cx);
-                                            })),
-                                    )
+                                        v_flex()
+                                            .flex_1()
+                                            .min_w_0()
+                                            .gap_0p5()
+                                            .child(
+                                                h_flex()
+                                                    .items_center()
+                                                    .gap_1p5()
+                                                    .child(
+                                                        div()
+                                                            .text_xs()
+                                                            .font_weight(gpui::FontWeight::SEMIBOLD)
+                                                            .text_color(fg)
+                                                            .child(free_label),
+                                                    )
+                                                    .child(status_dot(dot_col))
+                                                    .when(ready, |r| {
+                                                        r.child(
+                                                            div()
+                                                                .text_size(ui_px(10.5))
+                                                                .text_color(gpui::rgb_to_hsla(ok_col))
+                                                                .child(crate::i18n::t("Ready", "Listo")),
+                                                        )
+                                                    })
+                                                    .when(!any_ready && !ready, |r| {
+                                                        r.child(menu_pill_badge(
+                                                            crate::i18n::t("Easiest", "Más fácil"),
+                                                            true,
+                                                            false,
+                                                            is_dark,
+                                                            fg,
+                                                            muted,
+                                                        ))
+                                                    }),
+                                            )
+                                            .child(
+                                                div()
+                                                    .text_size(ui_px(11.))
+                                                    .text_color(muted)
+                                                    .truncate()
+                                                    .child(match (ready, installed) {
+                                                        (false, Some(true)) => crate::i18n::t("CLI detected. Activate to connect.", "CLI detectada. Actívala para conectar."),
+                                                        (false, Some(false)) if cfg!(target_os = "macos") => crate::i18n::t("Installs Homebrew and Node if needed", "Instala Homebrew y Node si faltan"),
+                                                        (false, Some(false)) => crate::i18n::t("Installs Node and the CLI if needed", "Instala Node y la CLI si faltan"),
+                                                        _ => free_desc,
+                                                    }),
+                                            ),
+                                    ),
+                            )
+                            .child(
+                                Button::new(("onboard-connect-engine", 0usize))
+                                    .xsmall()
+                                    .rounded_full()
+                                    .disabled(connecting_kind.is_some())
+                                    .loading(is_busy)
+                                    .when(!ready && !any_ready, |b| b.primary())
+                                    .when(!ready && any_ready, |b| b.outline())
+                                    .when(ready, |b| b.ghost())
+                                    .label(if is_busy {
+                                        crate::i18n::t("Preparing…", "Preparando…")
+                                    } else if ready {
+                                        crate::i18n::t("Reconnect", "Reconectar")
+                                    } else {
+                                        match installed {
+                                            Some(true) => crate::i18n::t("Activate CLI", "Activar CLI"),
+                                            Some(false) => crate::i18n::t("Install & connect", "Instalar y conectar"),
+                                            None => free_btn,
+                                        }
+                                    })
+                                    .on_click(cx.listener(move |this, _, _, cx| {
+                                        this.start_onboarding_engine_connect(free_kind, free_zero, cx);
+                                    })),
+                            )
+                    })
+                    .child(
+                        v_flex()
+                            .w_full()
+                            .gap_2()
+                            .children(engines[1..].chunks(2).enumerate().map(|(row_ix, pair)| {
+                                h_flex()
+                                    .w_full()
+                                    .gap_2()
+                                    .children(pair.iter().enumerate().map(|(col_ix, &(label, desc, btn_label, kind, free_zero))| {
+                                        let ix = 1 + row_ix * 2 + col_ix;
+                                        let ready = self.account_telemetry[kind_slot(kind)]
+                                            .as_ref()
+                                            .is_some_and(|t| t.logged_in);
+                                        let is_busy = connecting_kind == Some(kind);
+                                        let installed = self.detected_clis.map(|v| v[kind_slot(kind)]);
+                                        let brand = crate::usage_ring::brand_accent_for_model(kind, "", is_dark);
+                                        let dot_col = if ready { theme_pal.ok } else { rgba(0x71717a99) };
+                                        let icon_el = match kind {
+                                            AgentKind::Antigravity => {
+                                                crate::usage_ring::provider_mark_by_slug("gemini", brand, 16.0)
+                                            }
+                                            _ => crate::usage_ring::provider_mark_for_model(kind, "", brand, 16.0),
+                                        };
+                                        h_flex()
+                                            .flex_1()
+                                            .min_w_0()
+                                            .justify_between()
+                                            .items_center()
+                                            .gap_2()
+                                            .p_2p5()
+                                            .rounded(crate::theme::radius::surface())
+                                            .when(!cfg!(target_os = "windows"), |d| d.rounded_smoothing_ios())
+                                            .border_1()
+                                            .border_color(pal.hairline)
+                                            .bg(surface)
+                                            .child(
+                                                h_flex()
+                                                    .flex_1()
+                                                    .min_w_0()
+                                                    .items_center()
+                                                    .gap_2()
+                                                    .child(
+                                                        div()
+                                                            .size(ui_px(26.))
+                                                            .rounded(crate::theme::radius::control())
+                                                            .bg(pal.pill_bg)
+                                                            .border_1()
+                                                            .border_color(pal.hairline)
+                                                            .flex_shrink_0()
+                                                            .flex()
+                                                            .items_center()
+                                                            .justify_center()
+                                                            .child(icon_el),
+                                                    )
+                                                    .child(
+                                                        v_flex()
+                                                            .flex_1()
+                                                            .min_w_0()
+                                                            .gap_0p5()
+                                                            .child(
+                                                                h_flex()
+                                                                    .items_center()
+                                                                    .gap_1()
+                                                                    .child(
+                                                                        div()
+                                                                            .min_w_0()
+                                                                            .truncate()
+                                                                            .text_xs()
+                                                                            .font_weight(gpui::FontWeight::SEMIBOLD)
+                                                                            .text_color(fg)
+                                                                            .child(label),
+                                                                    )
+                                                                    .child(status_dot(dot_col))
+                                                                    .when(ready, |r| {
+                                                                        r.child(
+                                                                            div()
+                                                                                .text_size(ui_px(10.))
+                                                                                .text_color(gpui::rgb_to_hsla(theme_pal.ok))
+                                                                                .child(crate::i18n::t("Ready", "Listo")),
+                                                                        )
+                                                                    }),
+                                                            )
+                                                            .child(
+                                                                div()
+                                                                    .text_size(ui_px(10.5))
+                                                                    .text_color(muted)
+                                                                    .truncate()
+                                                                    .child(match (ready, installed) {
+                                                                        (false, Some(true)) => crate::i18n::t("CLI detected. Activate to connect.", "CLI detectada. Actívala para conectar."),
+                                                                        (false, Some(false)) if kind == AgentKind::Antigravity => crate::i18n::t("Install Google CLI, then sign in", "Instala la CLI de Google e inicia sesión"),
+                                                                        (false, Some(false)) if cfg!(target_os = "macos") => crate::i18n::t("Installs Homebrew and Node if needed", "Instala Homebrew y Node si faltan"),
+                                                                        (false, Some(false)) => crate::i18n::t("Installs Node and the CLI if needed", "Instala Node y la CLI si faltan"),
+                                                                        _ => desc,
+                                                                    }),
+                                                            ),
+                                                    ),
+                                            )
+                                            .child(
+                                                Button::new(("onboard-connect-engine", ix))
+                                                    .xsmall()
+                                                    .rounded_full()
+                                                    .disabled(connecting_kind.is_some())
+                                                    .loading(is_busy)
+                                                    .when(!ready, |b| b.outline())
+                                                    .when(ready, |b| b.ghost())
+                                                    .label(if is_busy {
+                                                        crate::i18n::t("Preparing…", "Preparando…")
+                                                    } else if ready {
+                                                        crate::i18n::t("Reconnect", "Reconectar")
+                                                    } else {
+                                                        match installed {
+                                                            Some(true) => crate::i18n::t("Activate", "Activar"),
+                                                            Some(false) => crate::i18n::t("Install", "Instalar"),
+                                                            None => btn_label,
+                                                        }
+                                                    })
+                                                    .on_click(cx.listener(move |this, _, _, cx| {
+                                                        this.start_onboarding_engine_connect(kind, free_zero, cx);
+                                                    })),
+                                            )
+                                    }))
                             })),
                     )
                     .when_some(
