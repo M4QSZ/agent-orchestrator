@@ -2,6 +2,10 @@
 
 All notable changes to **Cockpit (`agent-orchestrator`)** will be documented in this file.
 
+## 0.2.289 (2027-01-01)
+
+- **Icons:** Use official Grok orbital SVG logo across Desktop, Web, Android, and iOS.
+
 ## 0.2.288 (2027-01-01)
 
 - **UI, Android & iOS:** Add Grok (xAI logo & name) across Desktop, Kotlin, and Swift.
