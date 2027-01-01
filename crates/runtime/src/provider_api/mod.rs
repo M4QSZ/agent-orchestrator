@@ -11,6 +11,7 @@
 
 mod decisions;
 mod gemini;
+mod gemini_vision;
 mod gmail;
 mod http;
 pub mod local_ai;
@@ -25,6 +26,7 @@ pub use gemini::{
     GEMINI_IMAGE_MODELS, GeminiChatMessage, GeminiChatResponse, GeminiImageResponse, gemini_chat,
     gemini_generate_image, gemini_plan, resolve_gemini_api_key_any,
 };
+pub use gemini_vision::gemini_chat_with_image;
 pub use gmail::gmail_search;
 pub use local_ai::{
     LocalAiEngine, LocalEngineStatus, LocalModelEntry, discover_local_ai_engines,

@@ -77,7 +77,13 @@ pub fn build_dive_in_agent_prompt(
         "EJECUCIÓN SILENCIOSA DIVE IN: Actúa directamente usando `pc_act` (`#id` o nombre; usa UIA3 background sin robar el cursor del usuario), navegador DOM/CDP para web, o `pc_launch_app`/`pc_focus_window`/`pc_keyboard`. Usa `pc_screenshot` solo si faltan controles UIA. Verifica tras actuar y responde en <=2 líneas."
     };
 
-    let mut out = format!("[Dive In · Voz] {}\n{mode_rule}", utterance.trim());
+    let visual_hint = if super::dive_agent::needs_visual_perception(utterance, controls.len(), false) {
+        "\nPETICIÓN VISUAL DETECTADA: llama INMEDIATAMENTE a `pc_screenshot` para inspeccionar la pantalla real (miniaturas, imágenes, texto visual, diseño) antes de responder o hacer clic."
+    } else {
+        ""
+    };
+
+    let mut out = format!("[Dive In · Voz] {}\n{mode_rule}{visual_hint}", utterance.trim());
     if let Some(win) = active_window.map(str::trim).filter(|s| !s.is_empty()) {
         out.push_str(&format!("\nVentana activa: {win}"));
     }

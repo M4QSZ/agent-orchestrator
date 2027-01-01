@@ -11,7 +11,7 @@ use gpui::{
 };
 use gpui_kit::assets::IconName as LucideIconName;
 use gpui_kit::component::{
-    ActiveTheme as _, Icon, Sizable as _,
+    ActiveTheme as _, Sizable as _,
     button::{Button, ButtonVariants as _},
     h_flex, v_flex,
 };
@@ -19,12 +19,13 @@ use orchestrator_runtime::live_voice::LiveVoiceState;
 
 use super::AgentCockpitApp;
 use super::desktop_pet::{self, PetPlayback};
+use super::dive_in_hud_window::hud_icon_btn;
 use super::dive_in_ui::{DiveFeedEntry, DiveFeedKind};
 use super::ui_primitives::floating_palette;
 use crate::readability::ui_px;
 
-pub(super) const HUD_WIDTH: f32 = 368.0;
-pub(super) const HUD_HEIGHT: f32 = 216.0;
+pub(super) const HUD_WIDTH: f32 = 420.0;
+pub(super) const HUD_HEIGHT: f32 = 304.0;
 const PET_SIZE: f32 = 70.0;
 
 pub(super) struct DiveInHudView {
@@ -220,8 +221,9 @@ impl Render for DiveInHudView {
         };
         let show_ctrls = self.hovered || !mic_active || state == LiveVoiceState::Error;
 
+        let max_feed = if has_partial || live_action_label.is_some() || paused_or_confirm { 2 } else { 3 };
         let visible_feed: Vec<&DiveFeedEntry> =
-            feed.iter().rev().take(3).collect::<Vec<_>>().into_iter().rev().collect();
+            feed.iter().rev().take(max_feed).collect::<Vec<_>>().into_iter().rev().collect();
         let feed_len = visible_feed.len();
         let (owner_mic, owner_stop, owner_resume) = (self.owner.clone(), self.owner.clone(), self.owner.clone());
 
@@ -298,10 +300,13 @@ impl Render for DiveInHudView {
             .child(
                 v_flex()
                     .w(ui_px(HUD_WIDTH - 20.0))
+                    .pb(ui_px(8.))
+                    .overflow_hidden()
                     .items_center()
                     .gap(px(4.))
                     .children(visible_feed.into_iter().enumerate().map(|(ix, entry)| {
                         let depth = feed_len.saturating_sub(1).saturating_sub(ix);
+                        let is_latest = depth == 0;
                         let op = match depth {
                             0 if !has_partial => 0.96,
                             0 => 0.78,
@@ -314,20 +319,25 @@ impl Render for DiveInHudView {
                             DiveFeedKind::Status => ("· ", muted, glass_border),
                             DiveFeedKind::Error => ("", err_hsla, err_hsla.opacity(0.45)),
                         };
-                        div()
+                        let limit = if is_latest { 210 } else { 64 };
+                        let label = if entry.text.chars().count() > limit {
+                            format!("{prefix}{}…", entry.text.chars().take(limit - 1).collect::<String>())
+                        } else {
+                            format!("{prefix}{}", entry.text)
+                        };
+                        let pill = div()
                             .max_w_full()
-                            .px(ui_px(11.))
-                            .py(ui_px(4.))
-                            .rounded_full()
+                            .px(ui_px(12.))
+                            .py(ui_px(if is_latest { 5. } else { 3.5 }))
                             .bg(glass_bg)
                             .border_1()
                             .border_color(bdr)
                             .opacity(op)
-                            .truncate()
                             .text_size(ui_px(11.5))
                             .line_height(ui_px(15.5))
                             .text_color(col)
-                            .child(format!("{prefix}{}", entry.text))
+                            .child(label);
+                        if is_latest { pill.rounded(px(14.)).text_center().whitespace_normal() } else { pill.rounded_full().truncate() }
                     }))
                     .when_some(live_action_label, |col, act_lbl| {
                         col.child(
@@ -465,29 +475,4 @@ impl Render for DiveInHudView {
             )
             .into_any_element()
     }
-}
-
-fn hud_icon_btn(
-    id: &'static str,
-    bg: gpui::Hsla,
-    border: gpui::Hsla,
-    hover_bg: gpui::Hsla,
-    opacity: f32,
-    fg: gpui::Hsla,
-    icon: LucideIconName,
-) -> gpui::Stateful<gpui::Div> {
-    div()
-        .id(id)
-        .size(ui_px(26.))
-        .rounded_full()
-        .bg(bg)
-        .border_1()
-        .border_color(border)
-        .flex()
-        .items_center()
-        .justify_center()
-        .cursor_pointer()
-        .opacity(opacity)
-        .hover(move |s| s.bg(hover_bg))
-        .child(Icon::new(icon).size(ui_px(12.5)).text_color(fg))
 }

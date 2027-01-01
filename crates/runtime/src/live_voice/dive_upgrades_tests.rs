@@ -360,6 +360,8 @@ fn pra_dedup_key_and_compound_goal_prevent_repeated_launches() {
     let a1 = PraAction {
         action: "Browser_Tab".into(),
         target: "https://youtube.com".into(),
+        x: None,
+        y: None,
         text: String::new(),
         keys: String::new(),
         delta: 0,
@@ -392,4 +394,73 @@ fn secondary_cursor_flight_glides_on_curved_arc_and_arrives_cleanly() {
     }
     assert!((f.cur_x - 900.0).abs() < 0.01);
     assert!((f.cur_y - 400.0).abs() < 0.01);
+}
+
+#[test]
+fn visual_requests_trigger_screenshot_and_are_not_hijacked_by_app_reflex() {
+    use super::dive_agent::{needs_visual_perception, normalized_to_screen_xy, parse_pra_action};
+    use super::dive_router::build_dive_in_agent_prompt;
+
+    // Visual queries like "ver una miniatura" must trigger multimodal screen inspection.
+    assert!(needs_visual_perception("ve esa miniatura", 12, false));
+    assert!(needs_visual_perception("mira la miniatura de youtube", 12, false));
+    assert!(needs_visual_perception("qué dice esta imagen", 12, false));
+    assert!(needs_visual_perception("abre la miniatura", 12, false));
+    assert!(needs_visual_perception("haz clic", 2, false)); // sparse UIA
+    assert!(needs_visual_perception("haz clic", 12, true)); // error fallback
+    assert!(!needs_visual_perception("sube el volumen", 12, false));
+
+    // Must NOT be hijacked as LaunchApp/FocusWindow reflexes.
+    assert!(parse_voice_reflex("abre la miniatura").is_none());
+    assert!(parse_voice_reflex("ve a la miniatura").is_none());
+    assert!(parse_voice_reflex("abre ese video").is_none());
+    assert!(parse_voice_reflex("abre esta foto").is_none());
+    assert!(matches!(parse_voice_reflex("abre chrome"), Some(VoiceReflex::LaunchApp { .. })));
+
+    // Coordinate actions parse and map normalized 0..=1000 accurately.
+    let act = parse_pra_action(r#"{"action":"click_xy","x":250,"y":750,"label":"Clic en miniatura"}"#)
+        .expect("should parse click_xy");
+    assert_eq!(act.action, "click_xy");
+    assert_eq!(act.x, Some(250));
+    assert_eq!(act.y, Some(750));
+    assert_eq!(normalized_to_screen_xy(250, 750, (-1920, 0, 1920, 1080)), (-1440, 810));
+
+    // Chat fallback prompt must demand immediate pc_screenshot for visual queries.
+    let controls = vec!["#1 [Button] Search".to_string(); 8];
+    let prompt = build_dive_in_agent_prompt(
+        "mira esta miniatura y dime qué opinas",
+        Some("YouTube"),
+        &[],
+        &controls,
+        false,
+        false,
+    );
+    assert!(prompt.contains("pc_screenshot"));
+    assert!(prompt.contains("PETICIÓN VISUAL DETECTADA"));
+}
+
+#[test]
+fn cursor_ssaa_renders_crisp_hidpi_premultiplied_bitmap() {
+    use crate::pc_overlay::{
+        CURSOR_CANVAS_LOGICAL, CursorRenderParams, PixelFormat, render_cursor_bitmap,
+    };
+
+    for sf in [1.0f32, 1.5, 2.0] {
+        let dim = ((CURSOR_CANVAS_LOGICAL as f32) * sf).round() as u32;
+        let mut buf = vec![0u8; (dim * dim * 4) as usize];
+        render_cursor_bitmap(&mut buf, dim, dim, sf, CursorRenderParams::default(), PixelFormat::BgraPremul);
+        let mut opaque = 0usize;
+        let mut aa_edge = 0usize;
+        for px in buf.chunks_exact(4) {
+            let (b, g, r, a) = (px[0], px[1], px[2], px[3]);
+            assert!(b <= a && g <= a && r <= a, "invalid premul at sf={sf}");
+            if a >= 250 {
+                opaque += 1;
+            } else if a > 10 && a < 245 {
+                aa_edge += 1;
+            }
+        }
+        assert!(opaque > 40, "expected crisp opaque cursor body at sf={sf}, got {opaque}");
+        assert!(aa_edge > 20, "expected smooth AA edges/glow at sf={sf}, got {aa_edge}");
+    }
 }

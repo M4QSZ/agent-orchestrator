@@ -24,16 +24,19 @@ const MAX_PRA_STEPS: usize = 6;
 static DIVE_RUN_GEN: AtomicU64 = AtomicU64::new(1);
 
 const DIVE_PRA_SYSTEM_PROMPT: &str = "\
-You are Cockpit Dive In, a fast desktop automation worker (Windows/macOS/Linux).
+You are Cockpit Dive In, a fast multimodal desktop automation & vision worker (Windows/macOS/Linux).
 Respond ONLY with a single JSON object (no markdown fences, no prose):
-{\"action\":\"click|type|hotkey|scroll|launch|focus|browser_tab|browser_search|annotate|done|ask_code_agent\",\
-\"target\":\"#id or control/app/window/url/query\",\"text\":\"optional\",\"keys\":\"optional\",\
-\"delta\":-6,\"engine\":\"google|youtube|github\",\"label\":\"short ES/EN status\"}
+{\"action\":\"click|click_xy|double_click_xy|right_click_xy|move_xy|type|hotkey|scroll|launch|focus|browser_tab|browser_search|annotate|annotate_xy|done|ask_code_agent\",\
+\"target\":\"#id or control/app/window/url/query\",\"x\":500,\"y\":500,\"text\":\"optional\",\"keys\":\"optional\",\
+\"delta\":-6,\"engine\":\"google|youtube|github\",\"label\":\"clear ES/EN status or visual answer\"}
 Rules:
-- Prefer `#id` from UIA controls for `click`/`type` (runs background UIA3 without stealing cursor).
+- Prefer `#id` from UIA controls for `click`/`type` when the target is listed in Controls.
+- When a screenshot is attached, INSPECT IT CAREFULLY (thumbnails/miniaturas, images, icons, text, layout):
+  - For visual questions/reviews (e.g. 'mira/ve esta miniatura', 'qué dice', 'qué opinas'), return `done` with a concrete, helpful `label` describing what you actually see (<=180 chars, user's language).
+  - For clicking/opening/pointing at a visual element (thumbnail, video, image, canvas button) not in UIA, use `click_xy`/`double_click_xy`/`move_xy`/`annotate_xy` with normalized `x,y` in `0..=1000` (0,0=top-left, 1000,1000=bottom-right).
 - Use `browser_tab` (target=url or 'new'/'close'/'next'/'prev') or `browser_search` (target=query, engine=google|youtube|github) for web tasks.
-- Use `annotate` in guide_only mode (never click/type in guide_only).
-- Return `done` with a short `label` once the user's goal is achieved.
+- Use `annotate`/`annotate_xy` in guide_only mode (never click/type in guide_only).
+- Return `done` with a clear `label` once the user's goal is achieved.
 - Return `ask_code_agent` ONLY if the task requires editing code files or running terminal commands.";
 
 #[derive(Debug, Clone, Deserialize, PartialEq, Eq)]
@@ -41,6 +44,10 @@ pub(super) struct PraAction {
     pub action: String,
     #[serde(default)]
     pub target: String,
+    #[serde(default)]
+    pub x: Option<i32>,
+    #[serde(default)]
+    pub y: Option<i32>,
     #[serde(default)]
     pub text: String,
     #[serde(default)]
@@ -107,11 +114,39 @@ pub(super) fn is_compound_goal(utterance: &str) -> bool {
         .any(|sep| low.contains(sep))
 }
 
-fn is_terminal_single_shot_action(kind: &str) -> bool {
-    matches!(kind, "launch" | "browser_tab" | "browser_search" | "hotkey" | "annotate")
+pub(super) fn needs_visual_perception(utterance: &str, controls_count: usize, last_had_error: bool) -> bool {
+    if last_had_error || controls_count < 4 {
+        return true;
+    }
+    let low = fold_latin_diacritics(utterance);
+    [
+        "miniatura", "thumbnail", "imagen", "foto", "picture", "image", "video",
+        "pantalla", "captura", "mira", "ve ", "ver ", "ves", "observa", "revisa",
+        "analiza", "describe", "que dice", "que ves", "que hay", "que opinas",
+        "como se ve", "color", "diseno", "icono", "icon", "look", "see ", "view ",
+        "watch", "inspect", "what is", "what does", "arriba", "abajo", "izquierda",
+        "derecha", "centro", "esquina", "rojo", "azul", "verde", "primer", "segund",
+        "tercer", "ultim", "left", "right", "top", "bottom",
+    ]
+    .iter()
+    .any(|kw| low.contains(kw))
 }
 
-fn perceive_desktop_compact() -> String {
+pub(super) fn normalized_to_screen_xy(nx: i32, ny: i32, bounds: (i32, i32, i32, i32)) -> (i32, i32) {
+    let (sx, sy, sw, sh) = bounds;
+    let cx = sx + (nx.clamp(0, 1000) as i64 * sw.max(1) as i64 / 1000) as i32;
+    let cy = sy + (ny.clamp(0, 1000) as i64 * sh.max(1) as i64 / 1000) as i32;
+    (cx, cy)
+}
+
+fn is_terminal_single_shot_action(kind: &str) -> bool {
+    matches!(
+        kind,
+        "launch" | "browser_tab" | "browser_search" | "hotkey" | "annotate" | "annotate_xy" | "move_xy"
+    )
+}
+
+fn perceive_desktop_compact() -> (String, usize) {
     let windows: Vec<String> = pc_control::list_windows()
         .into_iter()
         .take(6)
@@ -164,6 +199,7 @@ fn perceive_desktop_compact() -> String {
     if !tabs.is_empty() {
         out.push_str(&format!("ChromeTabs: {}\n", tabs.join(" | ")));
     }
+    let controls_count = controls.len();
     if !controls.is_empty() {
         out.push_str("Controls:\n");
         for c in controls {
@@ -172,20 +208,48 @@ fn perceive_desktop_compact() -> String {
             out.push('\n');
         }
     }
-    out
+    (out, controls_count)
 }
 
 fn execute_pra_step(act: &PraAction, guide_only: bool) -> Result<String, String> {
     let kind = act.action.trim().to_ascii_lowercase();
-    if guide_only && !matches!(kind.as_str(), "annotate" | "done" | "ask_code_agent") {
-        let (sx, sy, sw, sh) = pc_control::screen_bounds();
-        let rect = [sx + sw / 2 - 120, sy + sh / 2 - 24, 240, 48];
+    let bounds = pc_control::screen_bounds();
+    if guide_only && !matches!(kind.as_str(), "annotate" | "annotate_xy" | "done" | "ask_code_agent") {
+        let (rx, ry) = match (act.x, act.y) {
+            (Some(nx), Some(ny)) => normalized_to_screen_xy(nx, ny, bounds),
+            _ => (bounds.0 + bounds.2 / 2, bounds.1 + bounds.3 / 2),
+        };
+        let rect = [rx - 90, ry - 28, 180, 56];
         let lbl = if act.label.is_empty() { &act.target } else { &act.label };
         crate::pc_overlay::set_annotation(rect, lbl, 4_000);
         return Ok(format!("Guía: {lbl}"));
     }
     match kind.as_str() {
         "click" => pc_control::act_on_ui_control(None, &act.target, None, "click", None),
+        "click_xy" | "double_click_xy" | "right_click_xy" | "move_xy" => {
+            let (nx, ny) = (
+                act.x.ok_or_else(|| "Missing `x` for coordinate action.".to_string())?,
+                act.y.ok_or_else(|| "Missing `y` for coordinate action.".to_string())?,
+            );
+            let (px, py) = normalized_to_screen_xy(nx, ny, bounds);
+            let ma = match kind.as_str() {
+                "double_click_xy" => MouseAction::DoubleClick,
+                "right_click_xy" => MouseAction::RightClick,
+                "move_xy" => MouseAction::Move,
+                _ => MouseAction::Click,
+            };
+            pc_control::mouse_action(ma, px, py, None, None, 0)?;
+            Ok(format!("{kind} ({px},{py})"))
+        }
+        "annotate_xy" => {
+            let (nx, ny) = (act.x.unwrap_or(500), act.y.unwrap_or(500));
+            let (px, py) = normalized_to_screen_xy(nx, ny, bounds);
+            let rect = [px - 90, py - 50, 180, 100];
+            let lbl = if act.label.is_empty() { &act.target } else { &act.label };
+            crate::pc_overlay::set_annotation(rect, lbl, 5_000);
+            crate::pc_overlay::set_cursor_target(px, py, Some(rect), "annotate", false);
+            Ok(format!("Señalado `{lbl}` en ({px},{py})."))
+        }
         "type" => {
             if !act.target.trim().is_empty() {
                 pc_control::act_on_ui_control(None, &act.target, None, "type", Some(&act.text))
@@ -265,6 +329,7 @@ pub fn run_in_process_pra(
     let mut history: Vec<String> = Vec::new();
     let mut seen_actions: HashSet<(String, String)> = HashSet::new();
     let compound_goal = is_compound_goal(utterance);
+    let mut last_had_error = false;
     let mut final_summary = String::new();
 
     for step in 1..=MAX_PRA_STEPS {
@@ -278,7 +343,13 @@ pub fn run_in_process_pra(
         }
 
         let _ = crate::pc_overlay::begin_pc_action(&format!("Pensando ({step}/{MAX_PRA_STEPS})…"));
-        let perception = perceive_desktop_compact();
+        let (perception, controls_count) = perceive_desktop_compact();
+        let use_vision = needs_visual_perception(utterance, controls_count, last_had_error);
+        let screen_cap = if use_vision {
+            pc_control::capture_screen_opt_quiet(1024, 68, None).ok()
+        } else {
+            None
+        };
         let mode_str = if guide_only {
             "guide_only"
         } else if dry_run {
@@ -286,12 +357,20 @@ pub fn run_in_process_pra(
         } else {
             "drive"
         };
+        let vision_note = if screen_cap.is_some() {
+            "Screenshot: attached (use normalized x,y in 0..=1000 for visual elements/thumbnails)\n"
+        } else {
+            ""
+        };
         let prompt = format!(
-            "Goal: {utterance}\nMode: {mode_str}\nStep: {step}/{MAX_PRA_STEPS}\nPrior: {}\n{perception}",
+            "Goal: {utterance}\nMode: {mode_str}\nStep: {step}/{MAX_PRA_STEPS}\nPrior: {}\n{vision_note}{perception}",
             if history.is_empty() { "none".into() } else { history.join(" -> ") }
         );
 
-        let reply = match call_fast_pra_model(DIVE_PRA_SYSTEM_PROMPT, &prompt) {
+        let image_ref = screen_cap
+            .as_ref()
+            .map(|c| (c.mime_type.as_str(), c.base64_data.as_str()));
+        let reply = match call_fast_pra_model(DIVE_PRA_SYSTEM_PROMPT, &prompt, image_ref) {
             Ok(r) => r,
             Err(e) if e == "no_direct_provider" => {
                 let _ = ev_tx.send(LiveVoiceEvent::StateChanged(LiveVoiceState::Listening));
@@ -344,6 +423,7 @@ pub fn run_in_process_pra(
 
         match execute_pra_step(&act, guide_only) {
             Ok(res) => {
+                last_had_error = false;
                 history.push(format!("{}: {res}", act.action));
                 final_summary = step_label;
                 if !compound_goal && is_terminal_single_shot_action(&dedup_key.0) {
@@ -351,6 +431,7 @@ pub fn run_in_process_pra(
                 }
             }
             Err(err) => {
+                last_had_error = true;
                 history.push(format!("ERR({}): {err}", act.action));
                 final_summary = err;
             }

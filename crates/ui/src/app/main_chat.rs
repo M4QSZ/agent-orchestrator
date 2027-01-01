@@ -357,6 +357,8 @@ impl AgentCockpitApp {
         } else {
             Some(live_state)
         };
+        let dive_in_out =
+            self.dive_in.is_hud_alive() && profile_id == self.assistant_bots.primary.profile_id;
         let is_out = self.is_companion_visible(profile_id, Some(thread_id));
 
         let status_dot = match live_state {
@@ -371,6 +373,7 @@ impl AgentCockpitApp {
             "permission" => Some(crate::i18n::t("Review needed", "Revisión")),
             "error" => Some(crate::i18n::t("Error", "Error")),
             _ if !bot.enabled => Some(crate::i18n::t("Paused", "En pausa")),
+            _ if dive_in_out => Some(crate::i18n::t("Dive In active", "Dive In activo")),
             _ if is_out => Some(crate::i18n::t("On screen", "En pantalla")),
             _ => None,
         };
@@ -378,7 +381,12 @@ impl AgentCockpitApp {
         let side = if compact { 44. } else { 54. };
         let halo_outer = side + 16.;
         let halo_inner = side + 8.;
-        let pet_tip = if is_out {
+        let pet_tip = if dive_in_out {
+            crate::i18n::t(
+                "In Dive In mode — click to stop Dive In and bring back",
+                "En modo Dive In — haz clic para detener Dive In y volver",
+            )
+        } else if is_out {
             crate::i18n::t(
                 "On screen — click to tuck back in",
                 "En pantalla — haz clic para guardarla",
@@ -443,7 +451,13 @@ impl AgentCockpitApp {
                             pet_tip,
                         },
                         cx.listener(move |this, _, w, cx| {
-                            this.toggle_companion(profile_id, Some(thread_id), w, cx);
+                            if this.dive_in.is_hud_alive()
+                                && profile_id == this.assistant_bots.primary.profile_id
+                            {
+                                this.stop_dive_in(cx);
+                            } else {
+                                this.toggle_companion(profile_id, Some(thread_id), w, cx);
+                            }
                         }),
                         cx,
                     )),

@@ -267,6 +267,79 @@ impl AgentCockpitApp {
         }
     }
 
+    fn record_dive_in_chat_log(&mut self, is_user: bool, text: &str, is_error: bool) {
+        let clean = text.trim();
+        if clean.is_empty() {
+            return;
+        }
+        let target_tid = self
+            .dive_in
+            .pinned_thread
+            .or(self.active_thread)
+            .or_else(|| self.threads.iter().find(|t| t.is_assistant_bot).map(|t| t.id));
+        let Some(tid) = target_tid else { return };
+        let Some(t_ix) = self.threads.iter().position(|t| t.id == tid) else { return };
+        let next_id = self.next_turn_uid;
+        let cwd = self.threads[t_ix].working_dir.clone();
+        let kind = self.threads[t_ix].last_kind;
+        if !is_user
+            && let Some(last) = self.threads[t_ix].turns.last_mut()
+            && !last.is_user
+            && last.model_label == "Dive In"
+        {
+            if last.markdown_text.lines().last().is_some_and(|l| l.trim_start_matches("- ").trim() == clean) {
+                return;
+            }
+            if !last.markdown_text.is_empty() {
+                last.markdown_text.push('\n');
+            }
+            last.markdown_text.push_str(&format!("- {clean}"));
+            if is_error {
+                last.error_text = Some(clean.to_string());
+                last.status = AgentStatus::Error;
+            }
+            last.frozen_markdown = None;
+            last.markdown_state = None;
+            self.save_workspace_snapshot();
+            return;
+        }
+        self.next_turn_uid = self.next_turn_uid.saturating_add(1);
+        self.threads[t_ix].turns.push(ChatTurn {
+            id: next_id,
+            is_user,
+            user_text: if is_user { format!("[Dive In] {clean}") } else { String::new() },
+            attachments: Vec::new(),
+            kind,
+            model_label: "Dive In".into(),
+            working_dir: cwd,
+            status: if is_error { AgentStatus::Error } else { AgentStatus::Completed },
+            status_reason: None,
+            thinking_text: String::new(),
+            show_thinking: false,
+            analyzed_files: Vec::new(),
+            show_analyzed: false,
+            modified_files: Vec::new(),
+            show_diffs: false,
+            markdown_text: if is_user { String::new() } else { format!("- {clean}") },
+            frozen_markdown: None,
+            markdown_state: None,
+            ansi_parser: None,
+            ansi_lines: Vec::new(),
+            show_raw: false,
+            tools: Vec::new(),
+            process_logs: Vec::new(),
+            show_tools: false,
+            usage: UsageTotals::default(),
+            error_text: is_error.then(|| clean.to_string()),
+            cached_image_paths: Vec::new(),
+            task_plan: None,
+            show_tasks: false,
+            compacted_note: None,
+            starred: false,
+        });
+        self.save_workspace_snapshot();
+    }
+
     fn apply_dive_in_event(&mut self, ev: LiveVoiceEvent, cx: &mut Context<Self>) {
         match ev {
             LiveVoiceEvent::StateChanged(st) => {
@@ -301,20 +374,27 @@ impl AgentCockpitApp {
             }
             LiveVoiceEvent::InputTranscript(txt) => {
                 self.dive_in.input_partial.clear();
-                self.dive_in.push_feed(DiveFeedKind::UserSpeech, txt);
+                self.dive_in.push_feed(DiveFeedKind::UserSpeech, txt.clone());
+                self.record_dive_in_chat_log(true, &txt, false);
             }
             LiveVoiceEvent::OutputTranscript(_) => {}
             LiveVoiceEvent::ToolDispatched { tool, summary } => {
-                if tool == "dive_in_agent" || tool == "dispatch_to_cockpit" {
+                let is_chat_agent = tool == "dive_in_agent" || tool == "dispatch_to_cockpit";
+                if is_chat_agent {
                     self.tick_local_dispatch(cx);
                     self.sync_dive_in_context(cx);
+                } else {
+                    self.record_dive_in_chat_log(false, &summary, false);
                 }
                 self.dive_in.push_feed(DiveFeedKind::Dispatched, summary.clone());
                 self.dive_in.notice = Some(summary);
             }
             LiveVoiceEvent::Notice(msg) => {
                 self.dive_in.push_feed(DiveFeedKind::Status, msg.clone());
-                self.dive_in.notice = Some(msg);
+                self.dive_in.notice = Some(msg.clone());
+                if !msg.starts_with("TinyASR ·") {
+                    self.record_dive_in_chat_log(false, &msg, false);
+                }
             }
             LiveVoiceEvent::Error(err) => {
                 self.dive_in.handle = None;
@@ -325,6 +405,7 @@ impl AgentCockpitApp {
                 self.dive_in.state = LiveVoiceState::Error;
                 self.dive_in.error = Some(err.clone());
                 self.dive_in.push_feed(DiveFeedKind::Error, err.clone());
+                self.record_dive_in_chat_log(false, &err, true);
                 self.computer_control_notice = Some(err);
                 orchestrator_runtime::pc_overlay::set_dive_in_pet_hud(false);
             }

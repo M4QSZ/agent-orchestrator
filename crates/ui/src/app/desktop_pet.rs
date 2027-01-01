@@ -279,6 +279,9 @@ impl AgentCockpitApp {
     }
 
     pub(super) fn is_companion_visible(&self, profile: u64, thread_id: Option<ThreadId>) -> bool {
+        if self.dive_in.is_hud_alive() && profile == self.assistant_bots.primary.profile_id {
+            return true;
+        }
         #[cfg(target_os = "linux")]
         if self.embedded_profiles.contains(&profile) {
             return true;

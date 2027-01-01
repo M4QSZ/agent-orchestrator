@@ -577,8 +577,15 @@ impl AgentCockpitApp {
         let halo_inner = pet_side + 16.;
         let title_px = if compact { 22. } else { 27. };
 
+        let dive_in_out =
+            self.dive_in.is_hud_alive() && profile_id == self.assistant_bots.primary.profile_id;
         let is_out = self.is_companion_visible(profile_id, self.active_thread);
-        let pet_tip = if is_out {
+        let pet_tip = if dive_in_out {
+            crate::i18n::t(
+                "In Dive In mode — click to stop Dive In and bring back",
+                "En modo Dive In — haz clic para detener Dive In y volver",
+            )
+        } else if is_out {
             crate::i18n::t(
                 "On screen — click to tuck back in",
                 "En pantalla — haz clic para guardarla",
@@ -695,7 +702,13 @@ impl AgentCockpitApp {
                     pet_tip,
                 },
                 cx.listener(move |this, _, w, cx| {
-                    this.toggle_companion(profile_id, this.active_thread, w, cx);
+                    if this.dive_in.is_hud_alive()
+                        && profile_id == this.assistant_bots.primary.profile_id
+                    {
+                        this.stop_dive_in(cx);
+                    } else {
+                        this.toggle_companion(profile_id, this.active_thread, w, cx);
+                    }
                 }),
                 cx,
             ))

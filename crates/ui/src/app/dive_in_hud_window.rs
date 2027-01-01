@@ -5,13 +5,41 @@
 //! mutable de `AgentCockpitApp` para evitar panics reentrantes en `WM_PAINT` / `SetWindowPos`.
 
 use gpui::{
-    AppContext as _, Bounds, Context, Styled as _, WindowBounds, WindowDecorations, WindowKind,
-    WindowOptions, point, px, size,
+    AppContext as _, Bounds, Context, InteractiveElement as _, ParentElement as _, Styled as _,
+    WindowBounds, WindowDecorations, WindowKind, WindowOptions, div, point, px, size,
 };
+use gpui_kit::assets::IconName as LucideIconName;
+use gpui_kit::component::Icon;
 
 use super::AgentCockpitApp;
 use super::desktop_pet;
 use super::dive_in_hud::{DiveInHudView, HUD_HEIGHT, HUD_WIDTH};
+use crate::readability::ui_px;
+
+pub(super) fn hud_icon_btn(
+    id: &'static str,
+    bg: gpui::Hsla,
+    border: gpui::Hsla,
+    hover_bg: gpui::Hsla,
+    opacity: f32,
+    fg: gpui::Hsla,
+    icon: LucideIconName,
+) -> gpui::Stateful<gpui::Div> {
+    div()
+        .id(id)
+        .size(ui_px(26.))
+        .rounded_full()
+        .bg(bg)
+        .border_1()
+        .border_color(border)
+        .flex()
+        .items_center()
+        .justify_center()
+        .cursor_pointer()
+        .opacity(opacity)
+        .hover(move |s| s.bg(hover_bg))
+        .child(Icon::new(icon).size(ui_px(12.5)).text_color(fg))
+}
 
 /// Calcula los límites top-center centrados en la pantalla primaria/activa.
 pub(super) fn top_center_bounds(area: Bounds<gpui::Pixels>) -> Bounds<gpui::Pixels> {

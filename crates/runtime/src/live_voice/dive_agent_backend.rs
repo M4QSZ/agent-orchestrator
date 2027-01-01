@@ -44,8 +44,13 @@ fn is_tcp_reachable(url: &str, timeout: Duration) -> bool {
 }
 
 /// Resolves the fastest available direct LLM backend (Gemini -> custom -> builtin -> local Ollama).
+/// When `image` (`(mime_type, base64)`) is provided, uses multimodal Gemini Vision if available.
 /// Returns `Err("no_direct_provider")` immediately (`<1ms`) if a recent probe found no live backend.
-pub(super) fn call_fast_pra_model(system: &str, user_prompt: &str) -> Result<String, String> {
+pub(super) fn call_fast_pra_model(
+    system: &str,
+    user_prompt: &str,
+    image: Option<(&str, &str)>,
+) -> Result<String, String> {
     if let Ok(g) = no_provider_cache().lock()
         && let Some(since) = *g
         && since.elapsed() < NO_PROVIDER_CACHE_TTL
@@ -54,12 +59,27 @@ pub(super) fn call_fast_pra_model(system: &str, user_prompt: &str) -> Result<Str
     }
 
     if provider_api::resolve_gemini_api_key_any().is_ok() {
+        if let Some((mime, b64)) = image {
+            return provider_api::gemini_chat_with_image(
+                Some("gemini-2.5-flash"),
+                Some(system),
+                user_prompt,
+                mime,
+                b64,
+            )
+            .map(|r| r.text);
+        }
         let msgs = [GeminiChatMessage {
             role: "user".into(),
             text: user_prompt.to_string(),
         }];
         return provider_api::gemini_chat(Some("gemini-2.5-flash"), Some(system), &msgs)
             .map(|r| r.text);
+    }
+    // If the user explicitly needs vision (e.g. inspect a thumbnail) and we have no direct Gemini
+    // vision key, escalate cleanly to the active chat agent which can call `pc_screenshot`.
+    if image.is_some() {
+        return Err("no_direct_provider".into());
     }
 
     let u_msgs = [UniversalChatMessage {

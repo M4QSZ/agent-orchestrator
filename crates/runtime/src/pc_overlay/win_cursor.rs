@@ -12,13 +12,14 @@ use super::state::PcControlState;
 use super::win_ffi::{
     AC_SRC_ALPHA, AC_SRC_OVER, BI_RGB, BITMAPINFO, BITMAPINFOHEADER, BLENDFUNCTION,
     CreateCompatibleDC, CreateDIBSection, DIB_RGB_COLORS, DeleteDC, DeleteObject, GetDC,
-    HWND_TOPMOST, POINT, ReleaseDC, SIZE, SWP_NOACTIVATE, SWP_SHOWWINDOW, SW_SHOWNOACTIVATE,
-    SelectObject, SetWindowDisplayAffinity, SetWindowPos, ShowWindow, ULW_ALPHA,
-    UpdateLayeredWindow, WDA_EXCLUDEFROMCAPTURE,
+    GetDeviceCaps, HWND_TOPMOST, LOGPIXELSY, POINT, ReleaseDC, SIZE, SWP_NOACTIVATE,
+    SWP_SHOWWINDOW, SW_SHOWNOACTIVATE, SelectObject, SetWindowDisplayAffinity, SetWindowPos,
+    ShowWindow, ULW_ALPHA, UpdateLayeredWindow, WDA_EXCLUDEFROMCAPTURE,
 };
 
 pub(super) struct CursorSurface {
     pub size: i32,
+    dpi_scale: f32,
     hdc: isize,
     hbm: isize,
     old_obj: isize,
@@ -32,12 +33,14 @@ pub(super) struct CursorSurface {
 
 impl CursorSurface {
     pub(super) unsafe fn create() -> Option<Self> {
-        let size = CURSOR_CANVAS_LOGICAL as i32;
         unsafe {
             let screen_dc = GetDC(0);
             if screen_dc == 0 {
                 return None;
             }
+            let dpi = GetDeviceCaps(screen_dc, LOGPIXELSY);
+            let dpi_scale = if dpi >= 96 { (dpi as f32 / 96.0).clamp(1.0, 3.0) } else { 1.0 };
+            let size = ((CURSOR_CANVAS_LOGICAL as f32) * dpi_scale).round() as i32;
             let hdc = CreateCompatibleDC(screen_dc);
             ReleaseDC(0, screen_dc);
             if hdc == 0 {
@@ -69,6 +72,7 @@ impl CursorSurface {
             std::ptr::write_bytes(bits as *mut u8, 0, (size as usize) * (size as usize) * 4);
             Some(Self {
                 size,
+                dpi_scale,
                 hdc,
                 hbm,
                 old_obj,
@@ -110,7 +114,7 @@ impl CursorSurface {
             slice,
             dim,
             dim,
-            1.0,
+            self.dpi_scale,
             CursorRenderParams {
                 accent_hex: st.theme_accent_hex,
                 glow_hex: st.theme_glow_hex,
@@ -128,8 +132,9 @@ impl CursorSurface {
             PixelFormat::BgraPremul,
         );
 
-        let win_x = (self.flight.cur_x - CURSOR_HOTSPOT_LOGICAL).round() as i32;
-        let win_y = (self.flight.cur_y - CURSOR_HOTSPOT_LOGICAL).round() as i32;
+        let hot = CURSOR_HOTSPOT_LOGICAL * self.dpi_scale;
+        let win_x = (self.flight.cur_x - hot).round() as i32;
+        let win_y = (self.flight.cur_y - hot).round() as i32;
         let dst_pt = POINT { x: win_x, y: win_y };
         let src_pt = POINT { x: 0, y: 0 };
         let sz = SIZE {

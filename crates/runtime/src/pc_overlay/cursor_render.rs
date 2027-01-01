@@ -125,12 +125,12 @@ fn sd_triangle(px: f32, py: f32, p0: (f32, f32), p1: (f32, f32), p2: (f32, f32))
 /// in normalized cursor coordinates where `(0.0, 0.0)` is the top-left tip hotspot
 /// and the cursor spans roughly `(0.0..=1.0, 0.0..=1.0)`.
 pub fn sd_cockpit_cursor(nx: f32, ny: f32) -> f32 {
-    // Inner core vertices inset by `corner_r` so rounding puts the visual tip at (0.0, 0.0).
-    let corner_r = 0.092f32;
-    let tip = (0.115, 0.115);
-    let right_wing = (0.875, 0.340);
-    let bottom_wing = (0.340, 0.875);
-    let notch = (0.565, 0.565);
+    // Inner core vertices inset by `corner_r` for a razor-sharp yet sleek rounded-tip pointer.
+    let corner_r = 0.062f32;
+    let tip = (0.082, 0.082);
+    let right_wing = (0.905, 0.325);
+    let bottom_wing = (0.325, 0.905);
+    let notch = (0.555, 0.555);
 
     let d1 = sd_triangle(nx, ny, tip, right_wing, notch);
     let d2 = sd_triangle(nx, ny, tip, notch, bottom_wing);
@@ -179,9 +179,10 @@ pub fn render_cursor_bitmap(
     let sf = scale_factor.clamp(0.5, 4.0);
     let hot_x = CURSOR_HOTSPOT_LOGICAL * sf;
     let hot_y = CURSOR_HOTSPOT_LOGICAL * sf;
-    let cursor_px = 20.5 * sf * params.scale.clamp(0.65, 1.45);
+    let cursor_px = 23.0 * sf * params.scale.clamp(0.65, 1.45);
     let inv_cursor = 1.0 / cursor_px.max(1.0);
-    let aa = (1.15 / cursor_px).max(0.006);
+    let aa = (0.68 / cursor_px).max(0.004);
+    let border_w = (1.15 / cursor_px).max(0.032);
 
     let (ar, ag, ab) = hex_to_rgb_f32(params.accent_hex);
     let (gr, gg, gb) = hex_to_rgb_f32(params.glow_hex);
@@ -269,38 +270,76 @@ pub fn render_cursor_bitmap(
                 blend_over_premul(&mut dr, &mut dg, &mut db, &mut da, 0.02, 0.04, 0.09, sh_a);
             }
 
-            // 4. Rounded triangular pointer SDF body (rotated around tip by flight tilt).
-            let rx = fx - hot_x;
-            let ry = fy - hot_y;
-            let lx = (rx * cos_t + ry * sin_t) * inv_cursor;
-            let ly = (-rx * sin_t + ry * cos_t) * inv_cursor;
-            if lx > -0.25 && lx < 1.25 && ly > -0.25 && ly < 1.25 {
-                let d = sd_cockpit_cursor(lx, ly);
-                if d < aa * 2.5 {
-                    let body_cov = ((aa - d) / (2.0 * aa)).clamp(0.0, 1.0);
-                    if body_cov > 0.001 {
-                        // Diagonal gradient matching @shot-2.png (luminous top-left -> rich bottom-right).
-                        let grad_t = ((lx * 0.58 + ly * 0.58) - 0.04).clamp(0.0, 1.0);
-                        let mut cr = light_r * (1.0 - grad_t) + deep_r * grad_t;
-                        let mut cg = light_g * (1.0 - grad_t) + deep_g * grad_t;
-                        let mut cb = light_b * (1.0 - grad_t) + deep_b * grad_t;
+            // 4. Rounded triangular pointer SDF body with 2x2 SSAA + crisp contrast border.
+            let rx0 = fx - hot_x;
+            let ry0 = fy - hot_y;
+            let lx0 = (rx0 * cos_t + ry0 * sin_t) * inv_cursor;
+            let ly0 = (-rx0 * sin_t + ry0 * cos_t) * inv_cursor;
+            if lx0 > -0.22 && lx0 < 1.22 && ly0 > -0.22 && ly0 < 1.22 {
+                const SSAA: [(f32, f32); 4] = [
+                    (-0.25, -0.25),
+                    (0.25, -0.25),
+                    (-0.25, 0.25),
+                    (0.25, 0.25),
+                ];
+                let mut acc_r = 0.0f32;
+                let mut acc_g = 0.0f32;
+                let mut acc_b = 0.0f32;
+                let mut acc_a = 0.0f32;
+                for (ox, oy) in SSAA {
+                    let rx = rx0 + ox;
+                    let ry = ry0 + oy;
+                    let lx = (rx * cos_t + ry * sin_t) * inv_cursor;
+                    let ly = (-rx * sin_t + ry * cos_t) * inv_cursor;
+                    let d = sd_cockpit_cursor(lx, ly);
+                    if d < border_w + aa {
+                        let mut sr = 0.0f32;
+                        let mut sg = 0.0f32;
+                        let mut sb = 0.0f32;
+                        let mut sa = 0.0f32;
+                        // Subtle crisp dark-ink outer halo for high contrast on white & dark UIs.
+                        let outer_cov = ((border_w + aa - d) / (2.0 * aa)).clamp(0.0, 1.0);
+                        if outer_cov > 0.001 {
+                            blend_over_premul(&mut sr, &mut sg, &mut sb, &mut sa, 0.04, 0.06, 0.11, outer_cov * 0.88);
+                        }
+                        let body_cov = ((aa - d) / (2.0 * aa)).clamp(0.0, 1.0);
+                        if body_cov > 0.001 {
+                            let grad_t = ((lx * 0.58 + ly * 0.58) - 0.04).clamp(0.0, 1.0);
+                            let mut cr = light_r * (1.0 - grad_t) + deep_r * grad_t;
+                            let mut cg = light_g * (1.0 - grad_t) + deep_g * grad_t;
+                            let mut cb = light_b * (1.0 - grad_t) + deep_b * grad_t;
 
-                        // Subtle glossy specular sheen near the upper-left tip & bevel rim.
-                        let sheen = (1.0 - ((lx - 0.22).hypot(ly - 0.18) * 1.9)).clamp(0.0, 1.0);
-                        let sheen_k = sheen * sheen * 0.24;
-                        cr = (cr + (1.0 - cr) * sheen_k).min(1.0);
-                        cg = (cg + (1.0 - cg) * sheen_k).min(1.0);
-                        cb = (cb + (1.0 - cb) * sheen_k).min(1.0);
+                            let sheen = (1.0 - ((lx - 0.20).hypot(ly - 0.16) * 1.9)).clamp(0.0, 1.0);
+                            let sheen_k = sheen * sheen * 0.26;
+                            cr = (cr + (1.0 - cr) * sheen_k).min(1.0);
+                            cg = (cg + (1.0 - cg) * sheen_k).min(1.0);
+                            cb = (cb + (1.0 - cb) * sheen_k).min(1.0);
 
-                        // Crisp inner rim highlight so cursor reads effortlessly on dark & light UIs.
-                        let rim_band = (1.0 - ((d + 0.028).abs() / 0.032)).clamp(0.0, 1.0);
-                        let rim_k = rim_band * 0.36;
-                        cr = (cr + (1.0 - cr) * rim_k).min(1.0);
-                        cg = (cg + (1.0 - cg) * rim_k).min(1.0);
-                        cb = (cb + (1.0 - cb) * rim_k).min(1.0);
+                            // Crisp white-tinted inner specular rim.
+                            let rim_band = (1.0 - ((d + 0.022).abs() / 0.026)).clamp(0.0, 1.0);
+                            let rim_k = rim_band * 0.48;
+                            cr = (cr + (1.0 - cr) * rim_k).min(1.0);
+                            cg = (cg + (1.0 - cg) * rim_k).min(1.0);
+                            cb = (cb + (1.0 - cb) * rim_k).min(1.0);
 
-                        blend_over_premul(&mut dr, &mut dg, &mut db, &mut da, cr, cg, cb, body_cov);
+                            blend_over_premul(&mut sr, &mut sg, &mut sb, &mut sa, cr, cg, cb, body_cov);
+                        }
+                        acc_r += sr;
+                        acc_g += sg;
+                        acc_b += sb;
+                        acc_a += sa;
                     }
+                }
+                if acc_a > 0.001 {
+                    let sr = acc_r * 0.25;
+                    let sg = acc_g * 0.25;
+                    let sb = acc_b * 0.25;
+                    let sa = (acc_a * 0.25).clamp(0.0, 1.0);
+                    let inv = 1.0 - sa;
+                    dr = sr + dr * inv;
+                    dg = sg + dg * inv;
+                    db = sb + db * inv;
+                    da = sa + da * inv;
                 }
             }
 

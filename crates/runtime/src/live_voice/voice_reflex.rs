@@ -109,6 +109,19 @@ fn looks_compound_instruction(folded: &str) -> bool {
         .any(|sep| folded.contains(sep))
 }
 
+fn is_visual_or_ui_object_phrase(folded: &str) -> bool {
+    let trimmed = folded.trim();
+    [
+        "esta ", "este ", "esa ", "ese ", "esto ", "aquel ", "aquella ",
+        "this ", "that ", "the first ", "the second ", "la primer", "el primer",
+        "miniatura", "thumbnail", "imagen", "foto", "picture", "image", "video",
+        "enlace", "link", "boton", "button", "tarjeta", "card", "banner",
+        "icono", "icon", "pantalla", "captura", "menu", "opcion", "archivo",
+    ]
+    .iter()
+    .any(|kw| trimmed.contains(kw))
+}
+
 fn strip_command_punctuation(raw: &str) -> String {
     raw.chars()
         .map(|c| {
@@ -246,6 +259,7 @@ pub fn parse_voice_reflex(raw: &str) -> Option<VoiceReflex> {
             if words >= 1
                 && words <= 4
                 && !looks_compound_instruction(rest)
+                && !is_visual_or_ui_object_phrase(rest)
                 && !rest.starts_with("a ")
                 && !rest.starts_with("un ")
                 && !rest.starts_with("una ")
@@ -263,7 +277,11 @@ pub fn parse_voice_reflex(raw: &str) -> Option<VoiceReflex> {
             && let Some(query) = strip_folded_prefix(&cleaned, &low, prefix)
         {
             let words = query.split_whitespace().count();
-            if words >= 1 && words <= 4 && !looks_compound_instruction(rest) {
+            if words >= 1
+                && words <= 4
+                && !looks_compound_instruction(rest)
+                && !is_visual_or_ui_object_phrase(rest)
+            {
                 return Some(VoiceReflex::FocusWindow {
                     query: normalize_app_target(&query),
                 });
