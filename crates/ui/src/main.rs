@@ -11,6 +11,7 @@
 static GLOBAL: mimalloc::MiMalloc = mimalloc::MiMalloc;
 
 mod app;
+mod app_icon;
 mod chat_clipboard;
 mod readability;
 mod assets;
@@ -341,6 +342,7 @@ fn main() {
                 }
             }
 
+            app_icon::configure(&mut options, cx);
             cx.open_window(options, |window, cx| {
                 window.set_window_title(window_title());
                 #[cfg(target_os = "macos")]

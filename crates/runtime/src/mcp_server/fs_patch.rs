@@ -144,7 +144,7 @@ pub(super) fn validate_fs_patch_path(
         };
         if !in_ws && !in_tmp {
             return Err(format!(
-                "Escritura bloqueada por seguridad: `{}` queda fuera del workspace activo `{}`. Usa una ruta dentro del workspace activo o un comando shell para archivos temporales.",
+                "Escritura bloqueada por seguridad: `{}` queda fuera del workspace activo `{}`. No se modificó el archivo. Abre su proyecto o usa una ruta relativa del proyecto activo.",
                 target.display(),
                 ws_canon.display()
             ));
@@ -154,16 +154,28 @@ pub(super) fn validate_fs_patch_path(
     Ok(canon)
 }
 
+pub(super) fn patch_workspace() -> Option<std::path::PathBuf> {
+    std::env::var("COCKPIT_PROJECT_ROOT")
+        .ok()
+        .filter(|s| !s.trim().is_empty())
+        .map(std::path::PathBuf::from)
+        .or_else(|| std::env::current_dir().ok())
+}
+
+pub(super) fn patch_scope_note(canon: &std::path::Path, root: &std::path::Path) -> &'static str {
+    if is_path_within(canon, &canonicalize_for_security(root)) {
+        ""
+    } else {
+        "[Solo lectura para fs_patch. Fuera del proyecto activo. Abre el proyecto de origen antes de editar.]\n"
+    }
+}
+
 pub(super) fn handle_fs_patch(args: &serde_json::Value) -> serde_json::Value {
     let Some(path) = args.get("path").and_then(|v| v.as_str()) else {
         return err_text("Missing `path`".into());
     };
     let resolved = resolve_fs_path(Some(path));
-    let workspace_root = std::env::var("COCKPIT_PROJECT_ROOT")
-        .ok()
-        .filter(|s| !s.trim().is_empty())
-        .map(std::path::PathBuf::from)
-        .or_else(|| std::env::current_dir().ok());
+    let workspace_root = patch_workspace();
     let allow_sensitive = args
         .get("allow_sensitive")
         .and_then(|v| v.as_bool())

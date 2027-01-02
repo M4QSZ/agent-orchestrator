@@ -67,6 +67,13 @@ pub fn sanitize_error_snippet(raw: &str, max_chars: usize) -> String {
     clip_str(&collapsed, max_chars)
 }
 
+/// A rejected project path stays in the permission log with its recovery
+/// instructions. It does not represent a new application fault.
+pub fn is_workspace_boundary(entry: &Entry) -> bool {
+    entry.category == super::Category::Permission
+        && matches!(super::recovery::for_entry(entry), Some(super::recovery::Recovery::WorkspaceBoundary))
+}
+
 /// Genera un reporte compacto y deduplicado optimizado para gastar pocos tokens al pegarlo en una IA.
 pub fn format_compact_report(entries: &[Entry]) -> String {
     if entries.is_empty() {
@@ -104,11 +111,16 @@ pub fn format_compact_report(entries: &[Entry]) -> String {
         }
     }
 
+    let title = if entries.iter().all(is_workspace_boundary) {
+        "Permisos del proyecto"
+    } else {
+        "Bugs"
+    };
     let mut buf = if groups.len() == entries.len() {
-        format!("### Cockpit · Bugs ({})\n", entries.len())
+        format!("### Cockpit · {title} ({})\n", entries.len())
     } else {
         format!(
-            "### Cockpit · Bugs ({} únicos / {} totales)\n",
+            "### Cockpit · {title} ({} únicos / {} totales)\n",
             groups.len(),
             entries.len()
         )

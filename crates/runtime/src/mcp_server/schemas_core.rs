@@ -637,7 +637,7 @@ fn build_catalog(scope: CatalogScope) -> Vec<Value> {
         }),
         json!({
             "name": "fs_patch",
-            "description": "Surgical search-and-replace edit (empty `target` creates a new file, or pass `edits` array for atomic multi-hunk edits).",
+            "description": "Edit only inside the active project. Prefer relative paths. Empty `target` creates a file. Use `edits` for atomic multi-hunk changes.",
             "inputSchema": {
                 "type": "object",
                 "properties": {

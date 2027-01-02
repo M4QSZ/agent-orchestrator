@@ -25,7 +25,7 @@ mod tests_cockpit_tools;
 use serde::{Deserialize, Serialize};
 
 pub use classify::{FailureKind, classify, classify_failure, prefer_failure_text, reclassify};
-pub use compact::{format_compact_report, sanitize_error_snippet};
+pub use compact::{format_compact_report, is_workspace_boundary, sanitize_error_snippet};
 pub use redact::{redact_entry, redact_secrets};
 pub use report::{HumanSummary, humanize_entry};
 pub use store::{

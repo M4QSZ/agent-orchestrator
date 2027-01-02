@@ -1119,6 +1119,7 @@ impl AgentCockpitApp {
             .w_full()
             .gap_4()
             .child(controls_card)
+            .child(crate::app_icon::picker(width, is_en, cx))
             .child(picker)
     }
 }

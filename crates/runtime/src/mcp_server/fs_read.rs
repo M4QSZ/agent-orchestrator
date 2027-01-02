@@ -1,3 +1,4 @@
+// cockpit-size: Range and symbol readers share cache keys, line numbering and incremental read accounting.
 //! Lectura paginada con hashlines/dedup (`fs_read_range`) y esqueletos de código (`fs_skeleton`).
 
 use super::*;
@@ -103,6 +104,11 @@ pub(super) fn handle_fs_read_range(args: &serde_json::Value) -> serde_json::Valu
             )
         });
     }
+    let scope = if resolved_spill.is_none() {
+        patch_workspace().map(|root| patch_scope_note(&canon_path, &root)).unwrap_or_default()
+    } else {
+        ""
+    };
     let force = args.get("force").and_then(|v| v.as_bool()).unwrap_or(false);
     let thread_id = std::env::var("COCKPIT_THREAD_ID").unwrap_or_default();
     let (dedup_scope, persist_dedup) = current_dedup_scope();
@@ -279,7 +285,7 @@ pub(super) fn handle_fs_read_range(args: &serde_json::Value) -> serde_json::Valu
                 crate::telemetry::record_token_saving("symbol_read", text.len(), numbered.len(), path);
                 record_mcp_file_touch(path, false);
                 ok_text(format!(
-                    "# {path} · symbol `{sym}` (L{s_start}-L{s_end})\n{numbered}"
+                    "# {path} · symbol `{sym}` (L{s_start}-L{s_end})\n{scope}{numbered}"
                 ))
             }
             Err(e) => err_text(e),
@@ -479,7 +485,7 @@ pub(super) fn handle_fs_read_range(args: &serde_json::Value) -> serde_json::Valu
         .filter(|notes| !notes.is_empty())
         .map(|notes| format!("[Inmunidad: {}]\n", notes.join(" | ")))
         .unwrap_or_default();
-    ok_text(format!("# {path} (L{start}-L{end} of {total})\n{immunity_prefix}{slice}"))
+    ok_text(format!("# {path} (L{start}-L{end} of {total})\n{scope}{immunity_prefix}{slice}"))
 }
 
 pub(super) fn handle_fs_skeleton(args: &serde_json::Value) -> serde_json::Value {
@@ -554,6 +560,24 @@ pub(super) fn handle_fs_skeleton(args: &serde_json::Value) -> serde_json::Value 
     }
     record_mcp_file_touch(path, false);
     ok_text(format!("# skeleton {path}\n{skel}"))
+}
+
+#[cfg(test)]
+mod scope_tests {
+    use super::*;
+
+    #[test]
+    fn workspace_advisory_matches_the_patch_boundary() {
+        let temp = tempfile::tempdir().unwrap();
+        let project = temp.path().join("active");
+        std::fs::create_dir(&project).unwrap();
+        let inside = canonicalize_for_security(&project.join("file.rs"));
+        let outside = canonicalize_for_security(&temp.path().join("active-copy/file.rs"));
+        assert_eq!(patch_scope_note(&inside, &project), "");
+        assert!(patch_scope_note(&outside, &project).contains("Solo lectura"));
+        assert!(validate_fs_patch_path(&outside, Some(&project), false, false).is_err());
+        assert!(!outside.exists());
+    }
 }
 
 #[cfg(test)]

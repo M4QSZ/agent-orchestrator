@@ -86,11 +86,12 @@ impl AgentCockpitApp {
         }
         orchestrator_runtime::diagnostics::append_async(diag.clone());
         let id = self.alloc_turn_id();
+        let notify_bug = !orchestrator_runtime::diagnostics::is_workspace_boundary(&diag);
         self.bug_logs.insert(0, BugReportEntry { id, kind: Some(kind), diag });
         if self.bug_logs.len() > 80 {
             self.bug_logs.truncate(80);
         }
-        if self.active_modal != Some(ActiveModal::BugReport) {
+        if notify_bug && self.active_modal != Some(ActiveModal::BugReport) {
             self.unseen_bug_count = self.unseen_bug_count.saturating_add(1);
         }
         self.bug_copied = false;

@@ -1,3 +1,4 @@
+// cockpit-size: Window discovery and icon fallback must share the native callback context and resource ownership.
 //! Integración nativa con el shell de Windows (AppUserModelID e ícono de barra de tareas).
 //! Compilado únicamente en `target_os = "windows"`.
 
@@ -232,6 +233,8 @@ pub(crate) fn apply_windows_taskbar_icon() -> isize {
                             h_small = if emb_small != 0 { emb_small } else { h_big };
                         }
                     }
+                    h_big = crate::app_icon::windows::selected(1).unwrap_or(h_big);
+                    h_small = crate::app_icon::windows::selected(0).unwrap_or(h_small);
                     if h_big != 0 {
                         SetClassLongPtrW(hwnd, GCLP_HICON, h_big);
                         SendMessageW(hwnd, WM_SETICON, ICON_BIG, h_big);

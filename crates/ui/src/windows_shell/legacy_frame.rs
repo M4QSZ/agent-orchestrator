@@ -1,3 +1,4 @@
+// cockpit-size: The subclass owns the frame message lifecycle and must restore its icons across DPI transitions.
 //! Eliminates the invisible 7–8px Win32 `WS_THICKFRAME` non-client border halo on both
 //! Windows 10 and Windows 11 while preserving native resize hit-tests, Aero Snap,
 //! and continuous Acrylic blur across maximize, minimize, restore, and focus transitions.
@@ -452,6 +453,9 @@ pub(super) fn clip_legacy_window(hwnd: isize, disable_rounding: bool) {
 const WM_GETICON: u32 = 0x007f;
 const WM_SETICON: u32 = 0x0080;
 fn app_icon(hwnd: isize, kind: usize) -> isize {
+    if let Some(icon) = crate::app_icon::windows::selected(kind) {
+        return icon;
+    }
     #[link(name = "kernel32")]
     unsafe extern "system" {
         fn GetModuleHandleW(name: *const u16) -> isize;

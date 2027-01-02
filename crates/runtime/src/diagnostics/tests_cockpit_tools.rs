@@ -107,7 +107,9 @@ fn classifies_workspace_security_block_as_permission_with_recovery() {
     let summary = humanize_entry(&entry);
     assert_eq!(summary.tag, "Workspace · Seguridad");
     assert_eq!(recovery::for_entry(&entry), Some(recovery::Recovery::WorkspaceBoundary));
+    assert!(is_workspace_boundary(&entry));
     let report = format_compact_report(&[entry]);
+    assert!(report.starts_with("### Cockpit · Permisos del proyecto"));
     assert!(report.contains("[Workspace · Seguridad]"), "{report}");
     assert!(report.contains("workspace activo"), "{report}");
 
@@ -118,6 +120,7 @@ fn classifies_workspace_security_block_as_permission_with_recovery() {
     );
     protected.category = reclassify(&protected).unwrap();
     assert_eq!(protected.category, Category::Permission);
+    assert!(!is_workspace_boundary(&protected));
     assert_eq!(humanize_entry(&protected).tag, "Seguridad · Escritura");
     assert_eq!(recovery::for_entry(&protected), None);
 }
