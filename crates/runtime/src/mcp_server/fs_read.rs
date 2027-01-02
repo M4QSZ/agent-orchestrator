@@ -2,6 +2,59 @@
 
 use super::*;
 
+/// Detects common raster image extensions so `fs_read_range` can return a multimodal image block
+/// instead of failing with a UTF-8 `InvalidData` error when agents inspect attachment screenshots.
+fn image_mime_for_path(path: &std::path::Path) -> Option<&'static str> {
+    let ext = path.extension()?.to_str()?.to_ascii_lowercase();
+    match ext.as_str() {
+        "png" => Some("image/png"),
+        "jpg" | "jpeg" => Some("image/jpeg"),
+        "webp" => Some("image/webp"),
+        "gif" => Some("image/gif"),
+        "bmp" => Some("image/bmp"),
+        _ => None,
+    }
+}
+
+fn try_read_image_response(raw_path: &str, path: &std::path::Path) -> Option<serde_json::Value> {
+    let mime = image_mime_for_path(path)?;
+    let bytes = match std::fs::read(path) {
+        Ok(b) => b,
+        Err(e) => return Some(err_text(read_error_text(raw_path, path, &e))),
+    };
+    const MAX_INLINE_IMAGE_BYTES: usize = 4 * 1024 * 1024;
+    if bytes.len() <= MAX_INLINE_IMAGE_BYTES {
+        use base64::Engine as _;
+        let b64 = base64::engine::general_purpose::STANDARD.encode(&bytes);
+        return Some(json!({
+            "content": [
+                { "type": "image", "data": b64, "mimeType": mime },
+                { "type": "text", "text": format!("# {raw_path}\nImagen ({mime}, {} bytes) devuelta directamente por fs_read_range.", bytes.len()) }
+            ]
+        }));
+    }
+    // Downscale large images (>4 MB) to JPEG so MCP payloads stay compact.
+    if let Ok(img) = image::load_from_memory(&bytes) {
+        let resized = img.thumbnail(1440, 1440);
+        let mut out = std::io::Cursor::new(Vec::new());
+        if resized.write_to(&mut out, image::ImageFormat::Jpeg).is_ok() {
+            use base64::Engine as _;
+            let jpeg = out.into_inner();
+            let b64 = base64::engine::general_purpose::STANDARD.encode(&jpeg);
+            return Some(json!({
+                "content": [
+                    { "type": "image", "data": b64, "mimeType": "image/jpeg" },
+                    { "type": "text", "text": format!("# {raw_path}\nImagen redimensionada ({}x{}, {} bytes JPEG desde {} bytes originales).", resized.width(), resized.height(), jpeg.len(), bytes.len()) }
+                ]
+            }));
+        }
+    }
+    Some(ok_text(format!(
+        "# {raw_path}\nArchivo de imagen ({mime}, {} bytes; excede el límite inline de 4 MB).",
+        bytes.len()
+    )))
+}
+
 /// Actionable read error: reason + resolved path + cwd so agents stop retrying blind.
 fn read_error_text(shown: &str, path: &std::path::Path, e: &std::io::Error) -> String {
     let abs = if path.is_absolute() {
@@ -142,6 +195,9 @@ pub(super) fn handle_fs_read_range(args: &serde_json::Value) -> serde_json::Valu
                 }
             }
         }
+    }
+    if let Some(img_resp) = try_read_image_response(raw_path, path_ref) {
+        return img_resp;
     }
     let text = match std::fs::read_to_string(path) {
         Ok(text) => text,
@@ -498,5 +554,28 @@ pub(super) fn handle_fs_skeleton(args: &serde_json::Value) -> serde_json::Value 
     }
     record_mcp_file_touch(path, false);
     ok_text(format!("# skeleton {path}\n{skel}"))
+}
+
+#[cfg(test)]
+mod image_read_tests {
+    use super::*;
+
+    #[test]
+    fn fs_read_range_returns_image_content_for_png() {
+        let dir = tempfile::tempdir().unwrap();
+        let img_path = dir.path().join("sample.png");
+        // Minimal 1x1 PNG header + data
+        let img = image::RgbaImage::from_pixel(1, 1, image::Rgba([255, 0, 0, 255]));
+        img.save(&img_path).unwrap();
+        let res = handle_fs_read_range(&json!({
+            "path": img_path.to_string_lossy(),
+            "start_line": 1,
+            "end_line": 50
+        }));
+        assert_ne!(res.get("isError").and_then(Value::as_bool), Some(true), "res={res}");
+        assert_eq!(res["content"][0]["type"], "image");
+        assert_eq!(res["content"][0]["mimeType"], "image/png");
+        assert!(!res["content"][0]["data"].as_str().unwrap_or("").is_empty());
+    }
 }
 

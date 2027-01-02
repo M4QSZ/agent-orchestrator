@@ -19,25 +19,52 @@ struct CachedUiTree {
 }
 
 static LAST_UI_TREE: OnceLock<Mutex<Option<CachedUiTree>>> = OnceLock::new();
-const UI_TREE_CACHE_TTL: Duration = Duration::from_secs(15);
+const UI_TREE_CACHE_TTL: Duration = Duration::from_secs(45);
+
+#[derive(serde::Serialize, serde::Deserialize)]
+struct PersistedUiTree {
+    captured_at_ms: i64,
+    snapshot: UiTreeSnapshot,
+}
+
+fn ui_tree_cache_file() -> std::path::PathBuf {
+    std::env::temp_dir().join("cockpit_last_ui_tree.json")
+}
 
 pub fn store_cached_ui_tree(snapshot: UiTreeSnapshot) {
     let lock = LAST_UI_TREE.get_or_init(|| Mutex::new(None));
     if let Ok(mut g) = lock.lock() {
         *g = Some(CachedUiTree {
-            snapshot,
+            snapshot: snapshot.clone(),
             captured_at: Instant::now(),
         });
     }
+    let payload = PersistedUiTree {
+        captured_at_ms: chrono::Utc::now().timestamp_millis(),
+        snapshot,
+    };
+    if let Ok(bytes) = serde_json::to_vec(&payload) {
+        let _ = std::fs::write(ui_tree_cache_file(), bytes);
+    }
 }
 
-/// Returns the most recently inspected `UiTreeSnapshot` if still fresh (`<= 15s`).
+/// Returns the most recently inspected `UiTreeSnapshot` if still fresh (`<= 45s`),
+/// falling back to the cross-process temp cache so `#id` targets stay O(1) across MCP restarts.
 pub fn cached_ui_tree() -> Option<UiTreeSnapshot> {
     let lock = LAST_UI_TREE.get_or_init(|| Mutex::new(None));
-    let g = lock.lock().ok()?;
-    let entry = g.as_ref()?;
-    if entry.captured_at.elapsed() <= UI_TREE_CACHE_TTL {
-        Some(entry.snapshot.clone())
+    if let Ok(g) = lock.lock()
+        && let Some(entry) = g.as_ref()
+        && entry.captured_at.elapsed() <= UI_TREE_CACHE_TTL
+    {
+        return Some(entry.snapshot.clone());
+    }
+    let raw = std::fs::read(ui_tree_cache_file()).ok()?;
+    let persisted: PersistedUiTree = serde_json::from_slice(&raw).ok()?;
+    let age_ms = chrono::Utc::now()
+        .timestamp_millis()
+        .saturating_sub(persisted.captured_at_ms);
+    if age_ms >= 0 && (age_ms as u64) <= UI_TREE_CACHE_TTL.as_millis() as u64 {
+        Some(persisted.snapshot)
     } else {
         None
     }

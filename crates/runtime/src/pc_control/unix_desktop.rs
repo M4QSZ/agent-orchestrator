@@ -1239,13 +1239,21 @@ if (selected && selected.error) {{
   var nodes = [];
   if (selected.win) {{
     try {{ var wt = String(selected.win.name() || ""); if (wt) winTitle = winTitle + " — " + wt; }} catch (e) {{}}
-    var elems = [];
-    try {{ elems = selected.win.entireContents(); }} catch (e) {{}}
+    var queue = [selected.win];
+    var qHead = 0;
+    var visited = 0;
     var nextId = 1;
     var startMs = Date.now();
-    for (var idx = 0; idx < elems.length && nodes.length < limit; idx++) {{
-      if ((idx & 31) === 31 && (Date.now() - startMs) > 8000) break;
-      var el = elems[idx];
+    while (qHead < queue.length && nodes.length < limit && visited < 600) {{
+      if ((visited & 15) === 15 && (Date.now() - startMs) > 8000) break;
+      var el = queue[qHead++];
+      visited++;
+      var children = [];
+      try {{ children = el.uiElements(); }} catch (e) {{ children = []; }}
+      for (var c = 0; c < children.length && queue.length < 900; c++) {{
+        queue.push(children[c]);
+      }}
+      if (el === selected.win) continue;
       var role = "";
       try {{ role = String(el.role() || ""); }} catch (e) {{ continue; }}
       var keep = role === "AXButton" || role === "AXTextField" || role === "AXTextArea"
@@ -1279,10 +1287,20 @@ if (selected && selected.error) {{
     cmd.args(["-l", "JavaScript", "-e", &script]);
     let out = run_command_with_timeout(&mut cmd, 15, "osascript UI tree")?;
     if !out.status.success() {
-        let stderr = String::from_utf8_lossy(&out.stderr);
+        let stderr = String::from_utf8_lossy(&out.stderr).trim().to_string();
+        let stdout = String::from_utf8_lossy(&out.stdout).trim().to_string();
+        let detail = if !stderr.is_empty() {
+            stderr
+        } else if !stdout.is_empty() {
+            stdout.chars().take(200).collect()
+        } else {
+            format!(
+                "exit {:?} sin salida (si es una pestaña web como Colab/Chrome, usa cockpit_browser o chrome-devtools)",
+                out.status.code()
+            )
+        };
         return Err(format!(
-            "No se pudo leer el árbol UI en macOS (activa Accesibilidad en Ajustes del Sistema → Privacidad y seguridad → Accesibilidad → Cockpit): {}",
-            stderr.trim()
+            "No se pudo leer el árbol UI en macOS (activa Accesibilidad en Ajustes del Sistema → Privacidad y seguridad → Accesibilidad → Cockpit): {detail}"
         ));
     }
     let raw = String::from_utf8_lossy(&out.stdout).trim().to_string();
