@@ -2,6 +2,12 @@
 
 All notable changes to **Cockpit (`agent-orchestrator`)** will be documented in this file.
 
+## 0.2.291 (2027-01-02)
+
+- Choose Original, Candy, Hologram, Neon, Fluted, Schoolbook or Spectrum under Personalization → App icon. Cockpit remembers the choice on this device and keeps the logo inside the app unchanged.
+- The new icon appears in the macOS Dock, on the Windows taskbar and in supported Linux desktops. Wayland needs a relaunch and a compositor with toplevel icon support.
+- Cockpit flags files outside the active project before editing. Blocked edits stay in the permissions log without raising a new bug alert.
+
 ## 0.2.290 (2027-01-02)
 
 - **Runtime:** Bounded BFS for macOS pc_ui_tree, cross-process #id cache, and inline image support in fs_read_range.
