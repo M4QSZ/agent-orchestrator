@@ -2,6 +2,10 @@
 
 All notable changes to **Cockpit (`agent-orchestrator`)** will be documented in this file.
 
+## 0.2.290 (2027-01-02)
+
+- **Runtime:** Bounded BFS for macOS pc_ui_tree, cross-process #id cache, and inline image support in fs_read_range.
+
 ## 0.2.289 (2027-01-01)
 
 - **Icons:** Use official Grok orbital SVG logo across Desktop, Web, Android, and iOS.
